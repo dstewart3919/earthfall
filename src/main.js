@@ -68,17 +68,17 @@ function readInput(dt) {
   if (!MOBILE) Ship.boost = !!k[' '];
 }
 // strike view: the same world from orbit. Drag to turn, pinch to zoom, tap or hold the Earth to fire.
-let weapon = 'asteroid', pointerDir = null, holding = false;
+let weapon = 'asteroid', pointerDir = null, holding = false; const HOLD = w => ['laser', 'powerful', 'mega', 'cryo', 'arc'].includes(w); // held down and dragged
 const ptrs = new Map(); let pinch = 0, moved = 0;
 function screenDir(x, y) { const nx = (x / innerWidth) * 2 - 1, ny = 1 - (y / innerHeight) * 2, t = Math.tan((camera.fov * Math.PI) / 360); return new V3(nx * t * camera.aspect, ny * t, -1).normalize().applyQuaternion(camera.quaternion); }
 canvas.addEventListener('pointerdown', e => { if (state.mode !== 'strike') return; canvas.setPointerCapture(e.pointerId); ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY }); moved = 0; holding = ptrs.size === 1; pointerDir = Destroy.pick(eye, screenDir(e.clientX, e.clientY)); });
 canvas.addEventListener('pointermove', e => { const p = ptrs.get(e.pointerId); if (!p) return; const dx = e.clientX - p.x, dy = e.clientY - p.y; p.x = e.clientX; p.y = e.clientY;
   if (ptrs.size === 2) { const [a, b] = [...ptrs.values()], d = Math.hypot(a.x - b.x, a.y - b.y); if (pinch) Destroy.orbit.dist *= pinch / d; pinch = d; holding = false; return; }
   moved += Math.abs(dx) + Math.abs(dy);
-  if (weapon === 'laser' && pointerDir) { pointerDir = Destroy.pick(eye, screenDir(e.clientX, e.clientY)); return; }
+  if (HOLD(weapon) && pointerDir) { pointerDir = Destroy.pick(eye, screenDir(e.clientX, e.clientY)); return; }
   if (moved > 8) { Destroy.orbit.yaw -= dx * 0.005; Destroy.orbit.pitch += dy * 0.005; holding = false; } });
 const pUp = e => { if (!ptrs.delete(e.pointerId)) return; pinch = 0;
-  if (state.mode === 'strike' && moved < 9 && pointerDir && weapon !== 'laser') Destroy.Weapons[weapon](pointerDir);
+  if (state.mode === 'strike' && moved < 9 && pointerDir && !HOLD(weapon)) Destroy.Weapons[weapon](pointerDir);
   holding = false; pointerDir = null; };
 canvas.addEventListener('pointerup', pUp); canvas.addEventListener('pointercancel', pUp);
 canvas.addEventListener('wheel', e => { if (state.mode === 'strike') Destroy.orbit.dist *= Math.exp(e.deltaY * 0.001); }, { passive: true });
@@ -94,7 +94,7 @@ function fireFromShip() {
 function setMode(m) {
   state.mode = m; const fl = m === 'flight';
   for (const id of ['auto', 'stick', 'thr', 'boost', 'read', 'bFire']) $(id).hidden = !fl;
-  $('weap').hidden = $('integ').hidden = fl; $('bMode').textContent = fl ? 'Strike view' : 'Flight view';
+  $('weap').hidden = $('integ').hidden = fl; if (!fl) { const b = $('wrow').querySelector('.on'), w = $('wrow'); w.scrollLeft = b.offsetLeft - w.offsetLeft - (w.clientWidth - b.offsetWidth) / 2; } $('bMode').textContent = fl ? 'Strike view' : 'Flight view';
   if (!fl) { Destroy.startOrbitFrom(Ship.pos); Destroy.Weapons.laser(null); }
   tip(fl ? (MOBILE ? 'Left stick steers. Slide the throttle up to take off, or tap Launch to orbit. Fire drops a rock where you point.' : 'W/S pitch, A/D turn, Shift/Ctrl throttle, Space boost, F fire. L launches to orbit, R returns and lands.') : 'Same world, seen from orbit. Drag to turn, pinch to zoom, tap the Earth to fire. The green dot is your ship.');
 }
@@ -115,7 +115,7 @@ function step(dt) {
   if (state.mode === 'flight') readInput(dt);
   Ship.update(dt);
   if (state.mode === 'flight') { eye.copy(Ship.camPos); camera.quaternion.copy(Ship.camQ); }
-  else { Destroy.cameraUpdate(camera); if (weapon === 'laser') Destroy.Weapons.laser(holding ? pointerDir : null, dt, camera); }
+  else { Destroy.cameraUpdate(camera); if (HOLD(weapon)) Destroy.Weapons.laser(holding ? pointerDir : null, dt, camera, weapon); else Destroy.Weapons.laser(null); }
   Ship.anchor(); Destroy.showShip(Ship.pos, state.mode !== 'flight');
   Destroy.update(dt, camera);
   if (state.shake > 0.001) camera.quaternion.multiply(_q.setFromEuler(_e.set((Math.random() - 0.5) * 0.012 * state.shake, (Math.random() - 0.5) * 0.012 * state.shake, 0)));

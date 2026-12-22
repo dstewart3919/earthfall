@@ -30,7 +30,8 @@ button.on{border-color:var(--hot);color:var(--hot)}
 #thr span{position:absolute;left:0;right:0;top:6px;text-align:center;font-size:11px;color:var(--dim)}
 #boost{right:80px;bottom:max(12px,env(safe-area-inset-bottom));width:76px;height:76px;border-radius:50%}
 #bFire{right:80px;bottom:calc(max(12px,env(safe-area-inset-bottom)) + 88px);width:76px;height:56px;border-radius:14px;border-color:var(--hot);color:var(--hot)}
-#weap{left:50%;bottom:max(12px,env(safe-area-inset-bottom));transform:translateX(-50%);display:flex;gap:8px;flex-wrap:wrap;justify-content:center;width:min(96%,600px)}
+#weap{left:50%;bottom:max(12px,env(safe-area-inset-bottom));transform:translateX(-50%);display:flex;flex-direction:column;align-items:center;gap:8px;width:min(100%,760px)}
+#wrow{display:flex;gap:8px;overflow-x:auto;max-width:100%;padding:2px 10px;scrollbar-width:none;-webkit-overflow-scrolling:touch}#wrow::-webkit-scrollbar{display:none}#wrow button{flex:none;white-space:nowrap}
 #integ{left:50%;top:70px;transform:translateX(-50%);width:min(70%,360px);pointer-events:none;text-align:center;font-size:13px;color:var(--dim);text-shadow:0 1px 6px #000}
 #integ div{height:6px;border-radius:3px;background:rgba(255,255,255,.18);margin-top:4px;overflow:hidden}
 #integ i{display:block;height:100%;width:100%;background:var(--hot)}
@@ -62,7 +63,7 @@ button.on{border-color:var(--hot);color:var(--hot)}
   <button id="boost">Boost</button>
   <button id="bFire">Fire</button>
   <div id="integ" hidden>Earth integrity<div><i></i></div></div>
-  <div id="weap" hidden><button data-w="meteor">Meteor</button><button data-w="asteroid" class="on">Asteroid</button><button data-w="laser">Laser (hold)</button><button data-w="cracker">Planet cracker</button><button id="bRebuild">Rebuild Earth</button></div>
+  <div id="weap" hidden><div id="wrow"><button data-w="laser">Laser</button><button data-w="powerful">Powerful laser</button><button data-w="mega">Mega laser</button><button data-w="cryo">Cryo ray</button><button data-w="arc">Arc</button><button data-w="warhead">Warhead</button><button data-w="cluster">Cluster</button><button data-w="barrage">Barrage</button><button data-w="asteroid" class="on">Asteroid</button><button data-w="meteor">Meteor</button><button data-w="storm">Meteor storm</button><button data-w="comet">Comet</button><button data-w="moon">Rogue moon</button><button data-w="star">Dwarf star</button><button data-w="blackhole">Black hole</button><button data-w="plasma">Plasma orb</button><button data-w="ion">Ion storm</button><button data-w="antimatter">Antimatter</button><button data-w="wing">Strike wing</button><button data-w="dread">Dreadnought</button><button data-w="heal">Healing missile</button><button data-w="shield">Planet shield</button><button data-w="dome">Shield dome</button><button data-w="cracker">Planet cracker</button></div><button id="bRebuild">Rebuild Earth</button></div>
   <div id="menu" hidden>
     <h2>Live map tiles</h2><p id="menuMsg"></p>
     <div class="row"><button id="mSat">Satellite + terrain</button><button id="mRoads">Roads + terrain</button></div>

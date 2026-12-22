@@ -50,6 +50,7 @@ void main(){
   float tEnd=mix(tScene,min(tCloudHit,tScene),cAlpha);
   // ---- atmosphere: single scattering (Rayleigh + Mie) along the view ray, lit through the air toward the sun
   vec2 a=rsi(uEye,rd,RA); float t0=max(a.x,0.0), t1=min(a.y,tEnd);
+  vec2 gr=rsi(uEye,rd,R-1.5); if(gr.x>0.0) t1=min(t1,gr.x);     // the air stops at the old surface, so a deep pit is not sampled as if it were full of haze
   if(t1>t0){
     float dt=(t1-t0)/float(${NS}); vec3 sR=vec3(0.0), sM=vec3(0.0); float oR=0.0, oM=0.0;
     for(int i=0;i<${NS};i++){ vec3 p=uEye+rd*(t0+(float(i)+0.5)*dt); float h=max(length(p)-R,-2.0);
@@ -61,7 +62,8 @@ void main(){
     float mu=dot(rd,uSun), g=0.76;
     float pR=0.0596831*(1.0+mu*mu), pM=0.1193662*((1.0-g*g)*(1.0+mu*mu))/((2.0+g*g)*pow(1.0+g*g-2.0*g*mu,1.5));
     vec3 trans=exp(-(bR*oR+bM*1.1*oM));
-    col=mix(col,col*trans+15.0*(sR*bR*pR+sM*bM*pM),uAtmoK);
+    float Isun=15.0*(gr.x>0.0 ? mix(1.0,0.5,smoothstep(40.0,600.0,length(uEye)-R))*(tScene>gr.x+25.0 ? 0.3 : 1.0) : 1.0);     // looking down from orbit: less haze over the ground, so burnt land reads dark; the limb keeps its glow
+    col=mix(col,col*trans+Isun*(sR*bR*pR+sM*bM*pM),uAtmoK);
   }
   gl_FragColor=vec4(col,1.0);
 }`;

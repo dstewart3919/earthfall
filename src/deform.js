@@ -8,7 +8,7 @@
 import { R, V3, clamp } from './world.js';
 
 function hsh(x, y, z) { let h = (Math.imul(x, 374761393) + Math.imul(y, 668265263) + Math.imul(z, 1274126177)) | 0; h = Math.imul(h ^ (h >>> 13), 1274126177); return ((h ^ (h >>> 16)) >>> 0) / 4294967296; }
-function vn(x, y, z) { const xi = Math.floor(x), yi = Math.floor(y), zi = Math.floor(z), fx = x - xi, fy = y - yi, fz = z - zi, u = fx * fx * (3 - 2 * fx), v = fy * fy * (3 - 2 * fy), w = fz * fz * (3 - 2 * fz), L = (a, b, t) => a + (b - a) * t;
+export function vn(x, y, z) { const xi = Math.floor(x), yi = Math.floor(y), zi = Math.floor(z), fx = x - xi, fy = y - yi, fz = z - zi, u = fx * fx * (3 - 2 * fx), v = fy * fy * (3 - 2 * fy), w = fz * fz * (3 - 2 * fz), L = (a, b, t) => a + (b - a) * t;
   return L(L(L(hsh(xi, yi, zi), hsh(xi + 1, yi, zi), u), L(hsh(xi, yi + 1, zi), hsh(xi + 1, yi + 1, zi), u), v), L(L(hsh(xi, yi, zi + 1), hsh(xi + 1, yi, zi + 1), u), L(hsh(xi, yi + 1, zi + 1), hsh(xi + 1, yi + 1, zi + 1), u), v), w); }
 const CELL = 5, NX = 360 / CELL, NY = 180 / CELL; // lookup grid, degrees
 export const Deform = {
@@ -21,6 +21,9 @@ export const Deform = {
     // a hit inside an existing crater digs that one deeper instead; big rocks dig a third of the way to the core each time
     if (!bore) for (const c of this.grid[this.cellOf(dir.x, dir.y, dir.z)]) if (!c.bore && c.r >= r * 0.6 && Math.hypot(c.x - dir.x, c.y - dir.y, c.z - dir.z) < c.a * 0.5) { this.dig(c, r > 100 ? R * 0.34 : depth, now); return c; }
     const c = { seed: Math.random() * 90, x: dir.x, y: dir.y, z: dir.z, r, a: r / R, total: 0, depth: 0, rim: bore ? 0 : Math.min(depth * 0.1, 6), bore, t0: now, through: false }; this.dig(c, depth, now);
+    return this.file(c);
+  },
+  file(c) {
     this.list.push(c);
     // file it under every grid cell it can affect (out to 2.6 radii, where the scorch ends)
     const reach = c.a * 2.6 + 0.075, cr = Math.cos(Math.min(reach, Math.PI));
@@ -28,6 +31,21 @@ export const Deform = {
       for (let i = 0; i < NX; i++) { const lo = ((i + 0.5) * CELL - 180) * Math.PI / 180; if (cl * Math.cos(lo) * c.x + cl * Math.sin(lo) * c.y + sl * c.z >= cr) this.grid[j * NX + i].push(c); } }
     return c;
   },
+  /** Mould the ground: a soft dent that ADDS to whatever is there. Dents melt into each other, so dragging a beam
+      cuts a trench and repeated hits scoop the planet into any shape (Worldshatter's smooth carving, on a heightfield). */
+  mold(dir, r, depth, now) {
+    for (const c of this.grid[this.cellOf(dir.x, dir.y, dir.z)]) if (c.soft && c.r > r * 0.6 && c.r < r * 1.7 && Math.hypot(c.x - dir.x, c.y - dir.y, c.z - dir.z) < c.a * 0.4) { c.depth = Math.min(c.depth + depth, R * 0.93); c.total = c.depth; c.t0 = now; this.maxCut = Math.max(this.maxCut, c.depth); return c; }
+    const c = { seed: 0, soft: true, x: dir.x, y: dir.y, z: dir.z, r, a: r / R, total: depth, depth, rim: 0, bore: false, t0: now, through: false }; this.maxCut = Math.max(this.maxCut, depth);
+    return this.file(c);
+  },
+  /** put ground back inside an angle: every hole there gets shallower by the share k, and is forgotten once it is gone */
+  heal(dir, ang, k) {
+    let n = 0;
+    for (const c of this.list) { if (c.through || Math.acos(clamp(c.x * dir.x + c.y * dir.y + c.z * dir.z, -1, 1)) > ang) continue; c.depth *= 1 - k; c.total = c.depth; c.rim *= 1 - k; n++; if (c.depth < 0.4) c.dead = true; }
+    if (this.list.some(c => c.dead)) { this.list = this.list.filter(c => !c.dead); this.grid.forEach((g, i) => { if (g.some(c => c.dead)) this.grid[i] = g.filter(c => !c.dead); }); }
+    return n;
+  },
+  melted: false, extra: null, // extra(x, y, z) -> km of ground eaten by fire there (set by the fire model)
   /** a beam held on one spot: deepen the bore that is already there, or start one */
   bore(dir, r, addDepth, now) {
     for (const c of this.grid[this.cellOf(dir.x, dir.y, dir.z)]) if (c.bore && Math.hypot(c.x - dir.x, c.y - dir.y, c.z - dir.z) < c.a * 0.4) { this.dig(c, addDepth, now); return c; }
@@ -43,11 +61,12 @@ export const Deform = {
   inTunnel(p) { for (const c of this.tunnels) { const k = p.x * c.x + p.y * c.y + p.z * c.z, d = Math.hypot(p.x - c.x * k, p.y - c.y * k, p.z - c.z * k); if (d < c.rho) return c.rho - d; } return -1; },
   /** ground change along a unit direction: out.cut (km lower), out.rim (km higher), out.burn (0..1 scorched), out.r (size of the crater that matters most, km) */
   sample(x, y, z, out) {
-    out.cut = out.rim = out.burn = 0; out.r = 0;
+    out.cut = out.rim = out.burn = 0; out.r = 0; let soft = 0;
     const L = this.grid[this.cellOf(x, y, z)];
     for (let k = 0; k < L.length; k++) {
       const c = L[k]; let t = Math.hypot(x - c.x, y - c.y, z - c.z) / c.a; // distance in crater radii
       if (t >= 3.4) continue;
+      if (c.soft) { if (t < 1.6) { const u = 1 - t * t / 2.56; soft += c.depth * u * u * u; if (!out.r) out.r = c.r; } const b = t < 1.3 ? 1 : 1 - (t - 1.3) / 1.3; if (b > out.burn) out.burn = b; continue; }
       let chunk = 0;
       if (!c.bore && c.r > 12) { // a real hole is not a bowl: the edge is ragged where slabs came away, and the walls drop in broken steps
         const px = (x - c.x) / c.a, py = (y - c.y) / c.a, pz = (z - c.z) / c.a, s = c.seed;
@@ -62,11 +81,14 @@ export const Deform = {
       const b = t < 1.15 ? 1 : 1 - (t - 1.15) / 1.45; if (b > out.burn) out.burn = b;
       if (!out.r) out.r = c.r;
     }
+    if (soft > 0) out.cut = Math.max(out.cut, soft) + 0.6 * Math.min(out.cut, soft); // soft dents add to each other and deepen hard craters
+    if (this.extra) { const m = this.extra(x, y, z); if (m > 0) { out.cut += m; const b = Math.min(1, m / 6); if (b > out.burn) out.burn = b; if (!out.r) out.r = 200; } } // ground eaten by fire
+    if (out.cut > R * 0.97) out.cut = R * 0.97;
     if (out.cut > 0.02) out.rim *= Math.max(0, 1 - out.cut / (out.rim + 0.02)); // no rim standing inside another hole
     return out;
   },
   /** how hot is a crater now? fresh ones glow, big ones stay molten for good */
   heat(c, now) { const age = now - c.t0, tau = 20 + Math.min(c.r, 400) * 0.25; return Math.max(c.r > 80 || c.depth > 60 ? 0.3 : 0, Math.exp(-age / tau)); },
-  clear() { this.list.length = 0; this.tunnels.length = 0; this.grid.forEach(g => (g.length = 0)); this.maxCut = 0; }
+  clear() { this.melted = false; this.list.length = 0; this.tunnels.length = 0; this.grid.forEach(g => (g.length = 0)); this.maxCut = 0; }
 };
 export const _dv = new V3();

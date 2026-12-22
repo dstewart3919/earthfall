@@ -5,20 +5,25 @@
 // grid looked up through noise, so fronts are ragged at any distance instead of following the cells.
 import * as THREE from 'three';
 import { clamp } from './world.js';
+import { vn } from './deform.js';
 
 const W = 256, H = 128, N = W * H, STEP = 1 / 15, SPREAD = 0.13, CALM = 8, DIE_AFTER = 10;
+const MELT_MAX = 110, MELT_RATE = 7, FLUSH = 12; // fire eats up to this many km of crust, at this many km a second at full burn; the ground is redrawn every FLUSH km
 const data = new Uint8Array(N * 2);
 export const tex = new THREE.DataTexture(data, W, H, THREE.RGFormat); tex.wrapS = THREE.RepeatWrapping; tex.minFilter = tex.magFilter = THREE.LinearFilter; tex.needsUpdate = true;
 export const Fire = {
   f: new Float32Array(N), nf: new Float32Array(N), fuel: new Float32Array(N), fuel0: new Float32Array(N), ch: new Float32Array(N), cw: new Float32Array(H), jump: new Int32Array(H),
   acc: 0, burning: 0, active: false, lastHit: -1e9,
+  melt: new Float32Array(N), shown: new Float32Array(N), eat: true, onMelt: null, flushT: 0, // km of ground burnt away per cell (Worldshatter's fire ate the crust too)
   /** landAt(x, y, z) -> true where there is land to burn (z is north) */
   init(landAt) {
     for (let j = 0; j < H; j++) { const la = ((j + 0.5) / H - 0.5) * Math.PI, cl = Math.cos(la), sl = Math.sin(la); this.cw[j] = cl; this.jump[j] = Math.min(W >> 1, Math.max(1, Math.round(1 / cl)));
       for (let i = 0; i < W; i++) { const lo = ((i + 0.5) / W - 0.5) * 2 * Math.PI; this.fuel0[j * W + i] = landAt(cl * Math.cos(lo), cl * Math.sin(lo), sl) ? 1 : 0.12; } } // the sea barely burns
+    // how readily each spot catches: big lumps and small ones, so a fire front runs out in tongues instead of a neat block
+    this.grow = new Float32Array(N); for (let j = 0; j < H; j++) for (let i = 0; i < W; i++) { const la = ((j + 0.5) / H - 0.5) * Math.PI, lo = ((i + 0.5) / W - 0.5) * 2 * Math.PI, x = Math.cos(la) * Math.cos(lo), y = Math.cos(la) * Math.sin(lo), z = Math.sin(la), n = 0.6 * vn(x * 7 + 20, y * 7 + 20, z * 7 + 20) + 0.4 * vn(x * 23 + 50, y * 23 + 50, z * 23 + 50); this.grow[j * W + i] = Math.max(0.02, (n - 0.3) * 3.2); }
     this.reset();
   },
-  reset() { this.f.fill(0); this.ch.fill(0); this.fuel.set(this.fuel0); this.active = false; this.burning = 0; this.upload(); },
+  reset() { this.melt.fill(0); this.shown.fill(0); this.eat = true; this.f.fill(0); this.ch.fill(0); this.fuel.set(this.fuel0); this.active = false; this.burning = 0; this.upload(); },
   ignite(dir, ang, amt, now) {
     const la = Math.asin(clamp(dir.z, -1, 1)), lo = Math.atan2(dir.y, dir.x), cr = Math.cos(ang);
     const j0 = Math.max(0, Math.floor(((la - ang) / Math.PI + 0.5) * H)), j1 = Math.min(H - 1, Math.floor(((la + ang) / Math.PI + 0.5) * H));
@@ -42,6 +47,24 @@ export const Fire = {
     this.acc += dt; let n = 0;
     while (this.acc >= STEP && n < 2) { this.acc -= STEP; this.step(STEP, now); n++; }
     if (n) this.upload();
+    // the ground under the fire sinks; tell the terrain where, a patch of sky at a time
+    this.flushT += dt;
+    if (this.eat && this.onMelt && this.flushT > 1.2) { this.flushT = 0; let sx = 0, sy = 0, sz = 0, cnt = 0; const ch = [];
+      for (let k = 0; k < N; k++) if (this.melt[k] - this.shown[k] >= FLUSH || (this.melt[k] > this.shown[k] && this.f[k] < 0.05)) { this.shown[k] = this.melt[k]; const j = (k / W) | 0, i = k - j * W, la = ((j + 0.5) / H - 0.5) * Math.PI, lo = ((i + 0.5) / W - 0.5) * 2 * Math.PI, cl = Math.cos(la), x = cl * Math.cos(lo), y = cl * Math.sin(lo), z = Math.sin(la); sx += x; sy += y; sz += z; cnt++; ch.push(x, y, z); }
+      if (cnt) { const l = Math.hypot(sx, sy, sz) || 1; sx /= l; sy /= l; sz /= l; let far = 1; for (let q = 0; q < ch.length; q += 3) far = Math.min(far, ch[q] * sx + ch[q + 1] * sy + ch[q + 2] * sz); this.onMelt({ x: sx, y: sy, z: sz }, Math.acos(clamp(far, -1, 1)) + 0.04); } }
+  },
+  /** km of ground burnt away along a unit direction: the coarse grid, smoothed, then made lumpy so it reads as eroded rock */
+  meltAt(x, y, z) {
+    const u = (Math.atan2(y, x) / (2 * Math.PI) + 0.5) * W - 0.5, v = clamp((Math.asin(clamp(z, -1, 1)) / Math.PI + 0.5) * H - 0.5, 0, H - 1.001), i0 = Math.floor(u), j0 = Math.floor(v), fu = u - i0, fv = v - j0, a = ((i0 % W) + W) % W, b = (a + 1) % W, m = this.shown;
+    const s = (m[j0 * W + a] * (1 - fu) + m[j0 * W + b] * fu) * (1 - fv) + (m[(j0 + 1) * W + a] * (1 - fu) + m[(j0 + 1) * W + b] * fu) * fv;
+    return s <= 0.01 ? 0 : s * (0.35 + 1.1 * vn(x * 34, y * 34, z * 34)) * (0.8 + 0.4 * vn(x * 140, y * 140, z * 140));
+  },
+  /** put the fire out inside an angle, and give back the share k of the ground it ate */
+  quench(dir, ang, k) {
+    const cr = Math.cos(ang);
+    for (let j = 0; j < H; j++) { const la = ((j + 0.5) / H - 0.5) * Math.PI, cl = Math.cos(la), sl = Math.sin(la);
+      for (let i = 0; i < W; i++) { const lo = ((i + 0.5) / W - 0.5) * 2 * Math.PI; if (cl * Math.cos(lo) * dir.x + cl * Math.sin(lo) * dir.y + sl * dir.z < cr) continue; const n = j * W + i; this.f[n] = 0; this.ch[n] *= 1 - k; this.melt[n] *= 1 - k; this.shown[n] = this.melt[n]; this.fuel[n] = Math.min(this.fuel0[n], this.fuel[n] + k * 0.5); } }
+    this.upload();
   },
   step(dt, now) {
     const { f, nf, fuel, ch } = this, calm = Math.max(0, now - this.lastHit), sp = SPREAD * dt * Math.exp(-calm / CALM), die = calm > DIE_AFTER ? Math.min(1, (calm - DIE_AFTER) / 6) : 0;
@@ -50,10 +73,12 @@ export const Fire = {
       for (let i = 0; i < W; i++) { const k = row + i, fi = f[k]; tot += cw;
         if (fi < 0.12) { if (fi > 0) nf[k] -= fi * 0.6 * dt + 0.002; continue; }
         burn += cw; fuel[k] = Math.max(0, fuel[k] - dt * 0.07 * fi); ch[k] = Math.min(1, ch[k] + dt * 0.9 * fi);
+        if (this.eat) { const cap = MELT_MAX * (0.3 + 0.7 * this.fuel0[k]); if (this.melt[k] < cap) this.melt[k] = Math.min(cap, this.melt[k] + dt * MELT_RATE * fi); }
         nf[k] += (fuel[k] > 0.22 ? dt * 0.8 * (1 - die) : -dt * 0.3) - dt * 0.45 * die;
+        if (this.fuel0[k] < 0.2) continue; // burning sea does not spread
         const s = sp * fi, L = row + ((i - jm + W) % W), Rr = row + ((i + jm) % W);
-        if (fuel[L] > 0.2) nf[L] += s * (0.4 + Math.random()); if (fuel[Rr] > 0.2) nf[Rr] += s * (0.4 + Math.random());
-        if (j > 0 && fuel[k - W] > 0.2) nf[k - W] += s * (0.4 + Math.random()); if (j < H - 1 && fuel[k + W] > 0.2) nf[k + W] += s * (0.4 + Math.random()); } }
+        const G = this.grow, e = 0.7 * s; if (fuel[L] > 0.2) nf[L] += s * G[L]; if (fuel[Rr] > 0.2) nf[Rr] += s * G[Rr];
+        for (const d of [-W, W]) { if (d < 0 ? j === 0 : j === H - 1) continue; if (fuel[k + d] > 0.2) nf[k + d] += s * G[k + d]; if (fuel[L + d] > 0.2) nf[L + d] += e * G[L + d]; if (fuel[Rr + d] > 0.2) nf[Rr + d] += e * G[Rr + d]; } } }
     for (let k = 0; k < N; k++) f[k] = nf[k] < 0 ? 0 : nf[k] > 1 ? 1 : nf[k];
     this.burning = burn / tot; if (burn === 0 && calm > DIE_AFTER + 8) this.active = false;
   },

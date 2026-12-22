@@ -39,7 +39,7 @@ export const Ship = {
     const g = await new GLTFLoader().loadAsync('assets/dagger.glb'); onProgress();
     const model = g.scene; model.scale.setScalar(M); model.rotation.y = NOSE_TURN;
     model.traverse(o => { if (o.isMesh) { o.frustumCulled = false; if (o.material) { o.material.envMapIntensity = 0.6; } } });
-    tilt.add(model);
+    tilt.add(model); this.model = model;
     plume = new THREE.Mesh(new THREE.CylinderGeometry(0.0022, 0.0045, 0.03, 12, 1, true), glowMat); plume.rotation.x = -Math.PI / 2; plume.position.set(0, 0.0022, 0.036 + 0.015); tilt.add(plume);
     shell = new THREE.Mesh(new THREE.SphereGeometry(1, 20, 14), heatMat); shell.scale.set(0.04, 0.009, 0.046); shell.position.z = -0.004; tilt.add(shell);
     this.reset(); this.ready = true;

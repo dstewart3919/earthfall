@@ -40,7 +40,7 @@ const _s = { cut: 0, rim: 0, burn: 0, r: 0 };
 /** fills out.h (km above the sphere), out.cut (km removed) and out.burn (0..1 scorched) */
 export function sampleGround(x, y, z, cell, out) {
   const h = naturalHeight(x, y, z, cell);
-  if (!Deform.list.length) { out.h = h; out.cut = out.burn = 0; return out; }
+  if (!Deform.list.length && !Deform.melted) { out.h = h; out.cut = out.burn = 0; return out; }
   Deform.sample(x, y, z, _s);
   if (_s.cut <= 0 && _s.rim <= 0) { out.h = h; out.cut = 0; out.burn = _s.burn; return out; }
   // broken rock on the cut faces: lumps sized to the crater, left out where the mesh is too coarse to show them
@@ -150,7 +150,8 @@ vec3 shadeGround(vec2 uv, vec3 N, vec3 up, vec3 localP, float h, float dist, vec
     n=normalize(abs(dj)*N-0.006*near*sign(dj)*(dFdx(hd)*r1+dFdy(hd)*r2));
   }
   // deformed ground: broken rock in layers, scoria and lava textures up close, a molten band and the stone core far down
-  float molten=0.0, cutK=smoothstep(0.004,0.06,cut), rkHot=0.0; vec3 rkSpec=vec3(0.0);
+  float rag=smoothstep(60.0,900.0,dist), molten=0.0, cutK=mix(smoothstep(0.004,0.06,cut),smoothstep(1.0,5.0,cut-9.0*vno(up*55.0)-5.0*vno(up*190.0)),rag), // seen from high up, the edge of open ground is broken by noise
+     rkHot=0.0, farHot=0.0; vec3 rkSpec=vec3(0.0);
   if(cutK>0.0 || burn>0.01){
     float depth=cut/${R}.0, band=0.5+0.5*sin(cut*2.6+vno(up*900.0)*4.0);
     vec3 rock=mix(vec3(0.20,0.15,0.11),vec3(0.075,0.062,0.058),band)*(0.75+0.5*vno(up*2600.0));
@@ -160,10 +161,15 @@ vec3 shadeGround(vec2 uv, vec3 N, vec3 up, vec3 localP, float h, float dist, vec
       Rk rk=rkMat(wp,N,V,uSun,lay,mix(0.35,2.4,fineK),0.08);
       rock=mix(rock,rk.alb*(0.35+0.65*rk.sh)*mix(1.0,0.75,flat_),near*cutK); n=normalize(mix(n,rk.n,near*cutK));
       rkHot=rk.hot*near*cutK; vec3 Hh=normalize(uSun+V); rkSpec=vec3(1.0,0.95,0.9)*step(0.93,rk.spark)*pow(max(dot(normalize(rk.n+0.4*(vec3(fract(rk.spark*17.3),fract(rk.spark*71.9),fract(rk.spark*33.7))-0.5)),Hh),0.0),300.0)*14.0*rk.sh*near*cutK*(1.0-rk.hot); }
+    // from high up and from orbit: the same layers of rock-smasher material as on the broken pieces, at planet scale
+    float farK=(1.0-near)*cutK; if(farK>0.01){ float nz=vno(up*22.0); float lay=depth>0.30+0.08*nz ? 1.0 : depth>0.045+0.05*nz ? 0.0 : 5.0;
+      Rk rk=rkMat(up*(1.0-depth),N,V,uSun,lay,mix(26.0,9.0,smoothstep(800.0,5000.0,dist)),0.07);
+      rock=mix(rock,rk.alb*(lay<0.5 ? 1.0-0.8*rk.hot : 1.0)*(0.35+0.65*rk.sh)*mix(vec3(1.7),vec3(2.6,2.1,1.7)*(0.6+0.8*vno(up*48.0)),step(4.5,lay)),farK); n=normalize(mix(n,rk.n,farK*0.9)); rkHot=max(rkHot,rk.hot*farK*smoothstep(0.02,0.16,depth)); farHot=farK*clamp(0.25+depth*2.2,0.0,1.0); }
     float coreK=smoothstep(0.455,0.475,depth); molten=smoothstep(0.40,0.44,depth)*(1.0-coreK);
     rock=mix(rock,vec3(0.30,0.29,0.28)*(0.6+0.5*vno(up*90.0)),coreK);
     alb=mix(alb,alb*0.16,clamp(burn,0.0,1.0)*0.88*(0.55+0.45*vno(up*1500.0)));   // scorched ground around the hole
     alb=mix(alb,rock,cutK); }
+  float farHotK=smoothstep(0.0,0.3,farHot);                         // open rock does not go black with char
   float ndl=dot(n,uSun), day=smoothstep(-0.12,0.22,ndl);
   // cloud shadow
   vec3 sp=up+uSun*0.0012; float clon=atan(sp.y,sp.x)+uCloudRot;
@@ -190,8 +196,8 @@ vec3 shadeGround(vec2 uv, vec3 N, vec3 up, vec3 localP, float h, float dist, vec
     float vein=smoothstep(0.10,0.26,flow);                                  // lava runs in channels across dark crust
     hot+=heat*(floorK*(0.10+1.1*vein)+wallK*0.35*vein)*(0.2+0.8*cutK);
     fireLight+=heat*exp(-t*t*0.6)*(0.75+0.25*sin(uTime*6.0+t*5.0)); }
-  hot=min(hot,1.4);
-  col+=mix(vec3(1.5,0.3,0.03),vec3(5.0,2.6,0.6),rkHot*clamp(hot,0.0,1.0))*rkHot*(0.12+1.1*clamp(hot,0.0,1.0))+rkSpec*max(dot(n,uSun),0.0); // molten cracks between the plates, and glints
+  hot=min(hot,1.4); float crK=max(clamp(hot,0.0,1.0),farHot); hot*=1.0-0.65*rag*cutK; // from orbit the glow comes from the cracks between the plates, not a flat fill
+  col+=mix(vec3(1.5,0.3,0.03),vec3(5.0,2.6,0.6),rkHot*crK)*rkHot*(0.12+1.1*crK)+rkSpec*max(dot(n,uSun),0.0); // molten cracks between the plates, and glints
   col+=mix(vec3(1.3,0.22,0.03),vec3(2.2,1.0,0.25),clamp(hot,0.0,1.0))*hot*0.4;
   col+=alb*vec3(1.0,0.38,0.1)*min(fireLight,1.5)*0.3;                       // firelight on the ground around
   { // spreading fire and the char it leaves (the simulation is a coarse grid; noise bends the lookup so fronts are ragged, never square)
@@ -202,7 +208,7 @@ vec3 shadeGround(vec2 uv, vec3 N, vec3 up, vec3 localP, float h, float dist, vec
       float fq=mix(9000.0,420.0,smoothstep(30.0,1200.0,dist));           // flame detail follows the camera in and out
       float en=vno(up*fq*0.35+3.0), cutF=0.1+0.06*en;
       float fire=clamp((fs.r-cutF)*1.25*(0.6+0.9*en),0.0,1.0), chr=clamp((fs.g-cutF*0.7)*1.15,0.0,1.0);
-      col=mix(col,col*0.07,chr*0.92*(0.7+0.3*vno(up*fq)));
+      col=mix(col,col*0.07,chr*0.92*(1.0-0.75*farHotK)*(0.7+0.3*vno(up*fq)));
       if(fire>0.0){ vec3 fp=up*fq; vec3 warp=vec3(vno(fp*0.5+uTime*0.35),vno(fp*0.5+5.0-uTime*0.3),vno(fp*0.5+9.0+uTime*0.25))-0.5;
         float roll=vno(fp+warp*2.2+vec3(0.0,0.0,uTime*0.9)), lick=vno(fp*2.6-warp*1.5+vec3(uTime*1.3,0.0,0.0));
         float I=fire*(0.25+1.5*roll*roll)*(0.55+0.9*lick); float blot=smoothstep(0.25,0.55,vno(fp*0.23+11.0));   // dark blotches of smoke and spent ground
@@ -211,7 +217,7 @@ vec3 shadeGround(vec2 uv, vec3 N, vec3 up, vec3 localP, float h, float dist, vec
         col=mix(col,col*0.25,fire*0.6)+fc*I*1.0*(1.0-water*0.8*(1.0-uCrack)); col+=alb*vec3(1.0,0.4,0.1)*fire*0.25; } } }
   // damage: scorched, glowing scars, and the cracks that open before the end
   vec4 sc=texture(tScar,uv);
-  col=mix(col,col*0.12,clamp(sc.g*1.2,0.0,1.0));
+  col=mix(col,col*0.12,clamp(sc.g*1.2,0.0,1.0)*(1.0-0.75*farHotK));
   float lava=sc.r*(0.6+0.8*vno(up*220.0+uTime*0.2))*smoothstep(150.0,900.0,dist); // the orbit-scale glow; up close the craters light themselves
   col+=vec3(3.2,0.8,0.12)*lava*lava*(0.03+0.3*smoothstep(0.5,0.78,vno(up*70.0+uTime*0.03))); // from orbit: veins of lava in a dark hole, not a white disc
   if(uCrack>0.001){
@@ -399,7 +405,7 @@ export async function init(onProgress) {
   const gp = imagePixels(groundIm), layers = groundIm.naturalHeight / groundIm.naturalWidth, gs = groundIm.naturalWidth;
   const ga = new THREE.DataArrayTexture(new Uint8Array(gp.buffer), gs, gs, layers); ga.format = THREE.RGBAFormat; ga.wrapS = ga.wrapT = THREE.RepeatWrapping;
   ga.minFilter = THREE.LinearMipmapLinearFilter; ga.magFilter = THREE.LinearFilter; ga.generateMipmaps = true; ga.anisotropy = 4; ga.needsUpdate = true; U.tGround.value = ga;
-  resetScars(); Fire.init((x, y, z) => elevAt(x, y, z) > 0.0015);
+  resetScars(); Fire.init((x, y, z) => elevAt(x, y, z) > 0.102);
   roots = FACES.map((_, f) => new Node(f, 0, -1, -1, null)); roots.forEach(r => r.build());
   return { cloud };
 }
