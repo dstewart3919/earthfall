@@ -1,0 +1,5 @@
+await ef("__ef.auto('launch')")
+for k in range(45): await steps(60)
+print(await ef('JSON.stringify(__ef.info())'))
+await ef("__ef.setMode('destroy'); __ef.fire('cracker')"); await steps(700)
+await ef("__ef.setMode('flight'); __ef.face(new __ef.V3(0,0,0)); __ef.Ship.throttle=0.4"); await steps(90); await shot('z1'); print(await ef('JSON.stringify(__ef.info())'))

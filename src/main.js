@@ -1,0 +1,176 @@
+// Earthfall: take off, fly to space, come back, and (in destroy mode) blow the planet up.
+import * as THREE from 'three';
+import { R, SUN_R, MOBILE, V3, eye, sunDir, sunPos, state, clamp, sstep, LOG_PARS_V, LOG_V, LOG_PARS_F, LOG_F } from './world.js';
+import * as Earth from './earth.js';
+import * as Sun from './sun.js';
+import { Post } from './post.js';
+import { Ship, scene as front } from './ship.js';
+import * as Destroy from './destroy.js';
+import { Tiles } from './tiles.js';
+import { Deform } from './deform.js';
+
+const $ = id => document.getElementById(id);
+const MANUAL = !!window.__efManual; // tests step the clock themselves
+const canvas = $('c');
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, logarithmicDepthBuffer: true, powerPreference: 'high-performance' });
+renderer.outputColorSpace = THREE.LinearSRGBColorSpace; // the final pass does its own tone mapping
+const camera = new THREE.PerspectiveCamera(58, 1, 0.0008, 2e7);
+const world = new THREE.Scene();
+
+// stars and the Milky Way, drawn behind everything
+const sky = new THREE.Mesh(new THREE.SphereGeometry(10, 24, 16), new THREE.ShaderMaterial({
+  side: THREE.BackSide, depthTest: false, depthWrite: false, uniforms: { uK: { value: 1 } },
+  vertexShader: LOG_PARS_V + `varying vec3 vD; void main(){ vD=position; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0); ` + LOG_V + `}`,
+  fragmentShader: LOG_PARS_F + `varying vec3 vD; uniform float uK;
+float h3(vec3 p){ return fract(sin(dot(p,vec3(127.1,311.7,74.7)))*43758.5453); }
+float n3(vec3 p){ vec3 i=floor(p), f=fract(p); f=f*f*(3.0-2.0*f); return mix(mix(mix(h3(i),h3(i+vec3(1,0,0)),f.x),mix(h3(i+vec3(0,1,0)),h3(i+vec3(1,1,0)),f.x),f.y),mix(mix(h3(i+vec3(0,0,1)),h3(i+vec3(1,0,1)),f.x),mix(h3(i+vec3(0,1,1)),h3(i+vec3(1,1,1)),f.x),f.y),f.z); }
+vec3 stars(vec3 d, float s, float thr){ vec3 p=d*s, i=floor(p), f=fract(p)-0.5; float r=h3(i); vec3 o=(vec3(h3(i+1.3),h3(i+2.7),h3(i+4.1))-0.5)*0.6; float dd=length(f-o);
+  float b=smoothstep(thr,1.0,r); return mix(vec3(0.7,0.8,1.0),vec3(1.0,0.85,0.7),h3(i+9.0))*b*smoothstep(0.09,0.0,dd)*(0.4+2.6*h3(i+5.0)); }
+void main(){ ` + LOG_F + ` vec3 d=normalize(vD); vec3 c=stars(d,90.0,0.80)+stars(d,170.0,0.72)*0.6+stars(d,40.0,0.93)*2.0;
+  float band=exp(-pow(dot(d,normalize(vec3(0.35,0.2,0.9)))*3.2,2.0)); float neb=n3(d*3.0)*0.6+n3(d*7.0)*0.4;
+  c+=vec3(0.10,0.11,0.16)*band*neb*neb*1.6 + stars(d,260.0,0.55)*band*0.7; gl_FragColor=vec4(c*uK,1.0); }` }));
+sky.renderOrder = -10; sky.frustumCulled = false;
+world.add(sky, Sun.group, Earth.group, Destroy.group);
+
+const fx = { cloudRot: 0, sunAngR: 0.04, rays: 1, flare: 1, heat: 0, flash: 0, exposure: 1 };
+let scale = 1;
+function resize() {
+  const dpr = Math.min(devicePixelRatio || 1, MOBILE ? 1.25 : 1.5) * scale, w = innerWidth, h = innerHeight;
+  renderer.setPixelRatio(dpr); renderer.setSize(w, h, false); camera.aspect = w / h; camera.fov = w < h ? 72 : 58; camera.updateProjectionMatrix();
+  Post.resize(Math.max(2, Math.round(w * dpr)), Math.max(2, Math.round(h * dpr)));
+}
+addEventListener('resize', resize);
+
+/* ---------- controls ---------- */
+const keys = {};
+addEventListener('keydown', e => { if (e.target.tagName === 'INPUT') return; keys[e.key.toLowerCase()] = true; if (e.key === 'l') auto('launch'); if (e.key === 'r') auto('return'); if (e.key === 'm') setMode(state.mode === 'flight' ? 'strike' : 'flight'); if (e.key === 'f' && state.mode === 'flight') fireFromShip(); });
+addEventListener('keyup', e => { keys[e.key.toLowerCase()] = false; });
+const touchStick = { x: 0, y: 0 };
+function bindStick() {
+  const el = $('stick'), knob = el.firstElementChild; let id = null;
+  const move = e => { const r = el.getBoundingClientRect(); let x = (e.clientX - r.left) / r.width * 2 - 1, y = (e.clientY - r.top) / r.height * 2 - 1; const l = Math.hypot(x, y); if (l > 1) { x /= l; y /= l; } touchStick.x = x; touchStick.y = -y; knob.style.transform = `translate(${x * 40}px,${y * 40}px)`; };
+  el.addEventListener('pointerdown', e => { id = e.pointerId; el.setPointerCapture(id); Ship.auto = null; syncAuto(); move(e); });
+  el.addEventListener('pointermove', e => { if (e.pointerId === id) move(e); });
+  const end = e => { if (e.pointerId !== id) return; id = null; touchStick.x = touchStick.y = 0; knob.style.transform = ''; };
+  el.addEventListener('pointerup', end); el.addEventListener('pointercancel', end);
+  const th = $('thr'), set = e => { const r = th.getBoundingClientRect(); Ship.throttle = clamp(1 - (e.clientY - r.top - 8) / (r.height - 16), 0, 1); Ship.auto = null; syncAuto(); };
+  th.addEventListener('pointerdown', e => { th.setPointerCapture(e.pointerId); set(e); }); th.addEventListener('pointermove', e => { if (e.buttons || e.pointerType === 'touch') set(e); });
+  const b = $('boost'); b.addEventListener('pointerdown', e => { b.setPointerCapture(e.pointerId); Ship.boost = true; b.classList.add('on'); });
+  const off = () => { Ship.boost = false; b.classList.remove('on'); }; b.addEventListener('pointerup', off); b.addEventListener('pointercancel', off);
+}
+function auto(kind) { if (state.mode !== 'flight') return; Ship.auto = Ship.auto === kind ? null : kind; if (Ship.auto) Ship.landed = false; syncAuto(); }
+function syncAuto() { $('bLaunch').classList.toggle('on', Ship.auto === 'launch'); $('bReturn').classList.toggle('on', Ship.auto === 'return' || Ship.auto === 'land'); }
+function readInput(dt) {
+  const k = keys, x = (k.d || k.arrowright ? 1 : 0) - (k.a || k.arrowleft ? 1 : 0), y = (k.s || k.arrowdown ? 1 : 0) - (k.w || k.arrowup ? 1 : 0);
+  if (x || y || k.shift || k.control) { Ship.auto = Ship.auto && !(x || y) ? Ship.auto : null; }
+  Ship.stick.x = clamp(touchStick.x + x, -1, 1); Ship.stick.y = clamp(touchStick.y + y, -1, 1);
+  if (k.shift) Ship.throttle = Math.min(1, Ship.throttle + dt * 0.6); if (k.control || k.z) Ship.throttle = Math.max(0, Ship.throttle - dt * 0.8);
+  if (!MOBILE) Ship.boost = !!k[' '];
+}
+// strike view: the same world from orbit. Drag to turn, pinch to zoom, tap or hold the Earth to fire.
+let weapon = 'asteroid', pointerDir = null, holding = false;
+const ptrs = new Map(); let pinch = 0, moved = 0;
+function screenDir(x, y) { const nx = (x / innerWidth) * 2 - 1, ny = 1 - (y / innerHeight) * 2, t = Math.tan((camera.fov * Math.PI) / 360); return new V3(nx * t * camera.aspect, ny * t, -1).normalize().applyQuaternion(camera.quaternion); }
+canvas.addEventListener('pointerdown', e => { if (state.mode !== 'strike') return; canvas.setPointerCapture(e.pointerId); ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY }); moved = 0; holding = ptrs.size === 1; pointerDir = Destroy.pick(eye, screenDir(e.clientX, e.clientY)); });
+canvas.addEventListener('pointermove', e => { const p = ptrs.get(e.pointerId); if (!p) return; const dx = e.clientX - p.x, dy = e.clientY - p.y; p.x = e.clientX; p.y = e.clientY;
+  if (ptrs.size === 2) { const [a, b] = [...ptrs.values()], d = Math.hypot(a.x - b.x, a.y - b.y); if (pinch) Destroy.orbit.dist *= pinch / d; pinch = d; holding = false; return; }
+  moved += Math.abs(dx) + Math.abs(dy);
+  if (weapon === 'laser' && pointerDir) { pointerDir = Destroy.pick(eye, screenDir(e.clientX, e.clientY)); return; }
+  if (moved > 8) { Destroy.orbit.yaw -= dx * 0.005; Destroy.orbit.pitch += dy * 0.005; holding = false; } });
+const pUp = e => { if (!ptrs.delete(e.pointerId)) return; pinch = 0;
+  if (state.mode === 'strike' && moved < 9 && pointerDir && weapon !== 'laser') Destroy.Weapons[weapon](pointerDir);
+  holding = false; pointerDir = null; };
+canvas.addEventListener('pointerup', pUp); canvas.addEventListener('pointercancel', pUp);
+canvas.addEventListener('wheel', e => { if (state.mode === 'strike') Destroy.orbit.dist *= Math.exp(e.deltaY * 0.001); }, { passive: true });
+
+/** fire from the ship at the ground it is pointing at (or the ground ahead, if it is pointing at the sky) */
+function fireFromShip() {
+  if (state.phase !== 'alive') return;
+  const o = Ship.pos, f = Ship.f, b = o.dot(f), c = o.lengthSq() - R * R, h = b * b - c;
+  const target = h > 0 && -b - Math.sqrt(h) > 0 ? o.clone().addScaledVector(f, -b - Math.sqrt(h)) : o.clone().addScaledVector(f, Math.max(20, Ship.alt * 6));
+  const from = o.clone().addScaledVector(Ship.u, 0.02).addScaledVector(f, 0.1), far = from.distanceTo(target) > 2500;
+  if (far) Destroy.Weapons.asteroid(target.normalize(), from, 60); else Destroy.Weapons.meteor(target.normalize(), from);
+}
+function setMode(m) {
+  state.mode = m; const fl = m === 'flight';
+  for (const id of ['auto', 'stick', 'thr', 'boost', 'read', 'bFire']) $(id).hidden = !fl;
+  $('weap').hidden = $('integ').hidden = fl; $('bMode').textContent = fl ? 'Strike view' : 'Flight view';
+  if (!fl) { Destroy.startOrbitFrom(Ship.pos); Destroy.Weapons.laser(null); }
+  tip(fl ? (MOBILE ? 'Left stick steers. Slide the throttle up to take off, or tap Launch to orbit. Fire drops a rock where you point.' : 'W/S pitch, A/D turn, Shift/Ctrl throttle, Space boost, F fire. L launches to orbit, R returns and lands.') : 'Same world, seen from orbit. Drag to turn, pinch to zoom, tap the Earth to fire. The green dot is your ship.');
+}
+let tipT = 0; function tip(s) { const t = $('tip'); t.textContent = s; t.style.opacity = 1; clearTimeout(tipT); tipT = setTimeout(() => (t.style.opacity = 0), 9000); }
+function fmtAlt(a) { return a < 1 ? Math.max(0, Math.round(a * 1000)) + ' m' : a < 100 ? a.toFixed(1) + ' km' : Math.round(a).toLocaleString() + ' km'; }
+function fmtSpd(v) { return v < 1 ? Math.round(v * 3600).toLocaleString() + ' km/h' : v < 1000 ? v.toFixed(1) + ' km/s' : Math.round(v).toLocaleString() + ' km/s'; }
+let hudAcc = 0;
+function hud(dt) {
+  hudAcc += dt; if (hudAcc < 0.1) return; hudAcc = 0; syncAuto();
+  $('integ').firstElementChild.firstElementChild.style.width = state.integ * 100 + '%'; $('bRebuild').hidden = state.phase === 'alive' && !Deform.list.length;
+  if (state.mode === 'flight') { $('alt').textContent = fmtAlt(Ship.alt); $('spd').textContent = fmtSpd(Ship.speed); $('regime').textContent = Ship.auto ? (Ship.auto === 'launch' ? 'Autopilot: climbing to orbit' : Ship.auto === 'land' ? 'Autopilot: landing' : 'Autopilot: returning home') : Ship.regime(); $('thr').lastElementChild.style.height = Ship.throttle * 100 + '%'; }
+}
+
+/* ---------- frame ---------- */
+function step(dt) {
+  state.t += dt; fx.cloudRot = state.t * 0.00035;
+  // one world: the ship keeps flying and rocks keep falling whichever camera is in use
+  if (state.mode === 'flight') readInput(dt);
+  Ship.update(dt);
+  if (state.mode === 'flight') { eye.copy(Ship.camPos); camera.quaternion.copy(Ship.camQ); }
+  else { Destroy.cameraUpdate(camera); if (weapon === 'laser') Destroy.Weapons.laser(holding ? pointerDir : null, dt, camera); }
+  Ship.anchor(); Destroy.showShip(Ship.pos, state.mode !== 'flight');
+  Destroy.update(dt, camera);
+  if (state.shake > 0.001) camera.quaternion.multiply(_q.setFromEuler(_e.set((Math.random() - 0.5) * 0.012 * state.shake, (Math.random() - 0.5) * 0.012 * state.shake, 0)));
+  camera.position.set(0, 0, 0); camera.updateMatrixWorld(true);
+  Earth.U.uCloudRot.value = fx.cloudRot; Earth.update(MOBILE ? 4 : 6); Tiles.update();
+  Sun.update(dt, renderer.domElement.height);
+  // stars fade in daylight air; the flare and rays follow how much sun reaches the lens
+  const alt = Math.max(0, eye.length() - R), air = Math.exp(-alt / 30) * state.atmoK, day = sstep(-0.1, 0.2, eye.clone().normalize().dot(sunDir));
+  sky.material.uniforms.uK.value = 1 - 0.97 * air * day;
+  fx.sunAngR = SUN_R / eye.distanceTo(sunPos); fx.heat = Ship.heat; fx.flash = Destroy.fx.flash;
+  const facing = Math.max(0, _up.set(0, 0, -1).applyQuaternion(camera.quaternion).dot(_e2.subVectors(sunPos, eye).normalize()));
+  fx.exposure = (1.0 - 0.25 * air * day) / (1 + Math.pow(fx.sunAngR * 11 * facing, 2)); // the eye adapts near the sun
+  hud(dt);
+}
+const _up = new V3(), _e2 = new V3(), _q = new THREE.Quaternion(), _e = new THREE.Euler();
+function render() { Post.render(world, front, camera, fx); }
+let last = 0, slow = 0, fast = 0;
+function frame(now) {
+  requestAnimationFrame(frame); const dt = Math.min(0.05, (now - last) / 1000 || 0.016); last = now;
+  step(dt); render();
+  // trade resolution for frame rate on slow devices
+  if (dt > 0.03) { slow++; fast = 0; } else if (dt < 0.019) { fast++; slow = Math.max(0, slow - 1); }
+  if (slow > 40 && scale > 0.55) { scale *= 0.85; slow = 0; resize(); } else if (fast > 400 && scale < 1) { scale = Math.min(1, scale / 0.9); fast = 0; resize(); }
+}
+
+async function start() {
+  let done = 0; const total = 9, tick = () => { $('bar').firstElementChild.style.width = (++done / total) * 100 + '%'; };
+  try {
+    const { cloud } = await Earth.init(tick);
+    Post.init(renderer, cloud); resize();
+    await Promise.all([Sun.init(tick), Ship.init(tick)]);
+  } catch (err) { $('loadMsg').textContent = 'Could not start: ' + err.message; console.error(err); return; }
+  bindStick();
+  $('bMode').onclick = () => setMode(state.mode === 'flight' ? 'strike' : 'flight');
+  $('bFire').onclick = fireFromShip;
+  $('weap').addEventListener('click', e => { const w = e.target.dataset.w; if (!w) return; weapon = w; for (const b of $('weap').querySelectorAll('[data-w]')) b.classList.toggle('on', b === e.target); });
+  $('bRebuild').onclick = () => { Destroy.rebuild(); Ship.reground(); };
+  $('bLaunch').onclick = () => auto('launch'); $('bReturn').onclick = () => auto('return');
+  // live map tiles: only where this page may reach the tile servers
+  $('bMenu').onclick = async () => { $('menu').hidden = false; $('menuMsg').textContent = 'Checking the connection to the map servers…'; const ok = await Tiles.probe();
+    $('menuMsg').textContent = ok ? 'Stream real terrain as you fly. Satellite and Roads need no key. For 3D cities, paste your own Google Maps key (Map Tiles API on) or your Cesium ion token. Keys stay in this browser.' : 'This page is not allowed to reach outside map servers, so the built-in Earth is used. Open the GitHub Pages copy of Earthfall to stream live maps.';
+    for (const id of ['mSat', 'mRoads', 'mGoogle', 'mCesium', 'gkey', 'ckey']) $(id).disabled = !ok; };
+  const live = async opt => { $('menuMsg').textContent = 'Starting…'; try { await Tiles.start({ scene: world, camera, renderer, ...opt }); $('credit').textContent = Tiles.credit; $('menu').hidden = true; } catch (err) { $('menuMsg').textContent = 'Could not start live maps: ' + err.message; } };
+  $('mSat').onclick = () => live({ layer: 'satellite' }); $('mRoads').onclick = () => live({ layer: 'roads' });
+  // keys belong to the player: typed here, kept only in this browser, never part of the game's files
+  const KEYS = { gkey: 'earthfall-google-key', ckey: 'earthfall-cesium-token' };
+  for (const id in KEYS) { try { $(id).value = localStorage.getItem(KEYS[id]) || ''; } catch (e) { /* no storage: type it each visit */ } }
+  const key = id => { const v = $(id).value.trim(); try { v ? localStorage.setItem(KEYS[id], v) : localStorage.removeItem(KEYS[id]); } catch (e) { /* not saved */ } return v; };
+  $('mGoogle').onclick = () => { const k = key('gkey'); if (!k) { $('menuMsg').textContent = 'Paste your Google Maps API key first.'; return; } live({ googleKey: k }); };
+  $('mCesium').onclick = () => { const k = key('ckey'); if (!k) { $('menuMsg').textContent = 'Paste your Cesium ion access token first.'; return; } live({ cesiumToken: k }); };
+  $('mForget').onclick = () => { for (const id in KEYS) { $(id).value = ''; key(id); } $('menuMsg').textContent = 'Saved keys removed from this browser.'; };
+  $('mOff').onclick = () => { Tiles.stop(world); $('credit').textContent = ''; $('menu').hidden = true; }; $('mClose').onclick = () => ($('menu').hidden = true);
+  setMode('flight'); eye.copy(Ship.camPos); Earth.settle();
+  $('hud').hidden = false; $('load').style.opacity = 0; setTimeout(() => ($('load').hidden = true), 900);
+  window.__ef = { V3, THREE, face(target) { Ship.q.setFromRotationMatrix(new THREE.Matrix4().lookAt(Ship.pos, target, Ship.pos.clone().normalize())); Ship.snapCamera(); }, place(lat, lon, alt) { const d = new V3(Math.cos(lat * Math.PI / 180) * Math.cos(lon * Math.PI / 180), Math.cos(lat * Math.PI / 180) * Math.sin(lon * Math.PI / 180), Math.sin(lat * Math.PI / 180)); Ship.pos.copy(d).multiplyScalar(R + Earth.groundAt(d) + alt); Ship.landed = false; Ship.speed = 0; Ship.snapCamera(); }, step(n = 1, dt = 1 / 60) { for (let i = 0; i < n; i++) step(dt); }, render, settle: () => Earth.settle(), Ship, state, Destroy, Earth, Post, fx, setMode, auto, eye, camera, sunPos, fire: (w, d) => Destroy.Weapons[w](d || eye.clone().normalize()), fireFromShip, Deform, info: () => ({ alt: Ship.alt, spd: Ship.speed, regime: Ship.regime(), auto: Ship.auto, landed: Ship.landed, patches: Earth.stats.patches, building: Earth.stats.building, phase: state.phase, integ: state.integ, vis: Post.vis }) };
+  if (!MANUAL) requestAnimationFrame(frame);
+}
+start();

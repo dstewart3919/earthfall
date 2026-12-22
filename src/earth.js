@@ -1,0 +1,405 @@
+// The Earth: a cube-sphere quadtree of terrain patches that refines as the camera gets closer.
+// Heights come from a NASA elevation map plus fractal detail; colour from NASA Blue Marble imagery,
+// with close-up ground materials made in the parallax texture tool.
+import * as THREE from 'three';
+import { ROCK_GLSL, tRock } from './pom.js';
+import { Deform } from './deform.js';
+import { Fire, tex as fireTex } from './fire.js';
+import { R, HEIGHT_EXAG, MOBILE, V3, eye, sunDir, state, clamp, lerp, loadImage, imagePixels, LOG_PARS_V, LOG_V, LOG_PARS_F, LOG_F } from './world.js';
+
+const SEG = 32; // cells per patch side
+const MAX_LEVEL = 15; // finest patches are about 300 m wide (10 m cells)
+const SPLIT = MOBILE ? 1.6 : 2.0; // split a patch when closer than this many patch widths
+const FACES = [ // [normal, u axis, v axis]; u x v = normal
+  [[1, 0, 0], [0, 1, 0], [0, 0, 1]], [[-1, 0, 0], [0, -1, 0], [0, 0, 1]],
+  [[0, 1, 0], [-1, 0, 0], [0, 0, 1]], [[0, -1, 0], [1, 0, 0], [0, 0, 1]],
+  [[0, 0, 1], [0, 1, 0], [-1, 0, 0]], [[0, 0, -1], [0, 1, 0], [1, 0, 0]]
+];
+
+/* ---------- height field ---------- */
+let EW = 0, EH = 0, E = null; // elevation map, 0..255
+function elevTexel(x, y) { y = clamp(y, 0, EH - 1); x = ((x % EW) + EW) % EW; return E[y * EW + x]; }
+function cubic(a, b, c, d, t) { return b + 0.5 * t * (c - a + t * (2 * a - 5 * b + 4 * c - d + t * (3 * (b - c) + d - a))); }
+/** smooth (bicubic) elevation 0..1 along a unit direction */
+function elevAt(x, y, z) {
+  const u = (Math.atan2(y, x) / (2 * Math.PI) + 0.5) * EW - 0.5, v = (0.5 - Math.asin(clamp(z, -1, 1)) / Math.PI) * EH - 0.5;
+  const ix = Math.floor(u), iy = Math.floor(v), tx = u - ix, ty = v - iy;
+  const row = j => cubic(elevTexel(ix - 1, iy + j), elevTexel(ix, iy + j), elevTexel(ix + 1, iy + j), elevTexel(ix + 2, iy + j), tx);
+  return Math.max(0, cubic(row(-1), row(0), row(1), row(2), ty)) / 255;
+}
+function hash3(x, y, z) { let h = Math.imul(x, 374761393) ^ Math.imul(y, 668265263) ^ Math.imul(z, 2147483647); h = Math.imul(h ^ (h >>> 13), 1274126177); return ((h ^ (h >>> 16)) >>> 0) / 4294967295; }
+function vnoise(x, y, z) {
+  const ix = Math.floor(x), iy = Math.floor(y), iz = Math.floor(z);
+  let tx = x - ix, ty = y - iy, tz = z - iz; tx = tx * tx * (3 - 2 * tx); ty = ty * ty * (3 - 2 * ty); tz = tz * tz * (3 - 2 * tz);
+  const c = (a, b, d) => hash3(ix + a, iy + b, iz + d);
+  return lerp(lerp(lerp(c(0, 0, 0), c(1, 0, 0), tx), lerp(c(0, 1, 0), c(1, 1, 0), tx), ty), lerp(lerp(c(0, 0, 1), c(1, 0, 1), tx), lerp(c(0, 1, 1), c(1, 1, 1), tx), ty), tz);
+}
+/* ---------- deformed ground ----------
+   Natural height, changed by whatever the deformation record (deform.js) says happened here. */
+const _s = { cut: 0, rim: 0, burn: 0, r: 0 };
+/** fills out.h (km above the sphere), out.cut (km removed) and out.burn (0..1 scorched) */
+export function sampleGround(x, y, z, cell, out) {
+  const h = naturalHeight(x, y, z, cell);
+  if (!Deform.list.length) { out.h = h; out.cut = out.burn = 0; return out; }
+  Deform.sample(x, y, z, _s);
+  if (_s.cut <= 0 && _s.rim <= 0) { out.h = h; out.cut = 0; out.burn = _s.burn; return out; }
+  // broken rock on the cut faces: lumps sized to the crater, left out where the mesh is too coarse to show them
+  let rough = 0;
+  for (let wl = Math.max(_s.r * 0.22, 0.05), amp = 1, i = 0; i < 4 && wl > cell * 2.5; i++, wl *= 0.4, amp *= 0.45) { const f = R / wl; rough += (vnoise(x * f + 3.1, y * f + 8.2, z * f - 5.5) - 0.5) * amp; }
+  out.h = h * Math.max(0, 1 - _s.cut / 1.2) - _s.cut + _s.rim * (0.7 + 0.6 * vnoise(x * R / 3, y * R / 3, z * R / 3)) + rough * Math.min(_s.cut * 0.22 + _s.rim * 0.5, _s.r * 0.05);
+  out.cut = _s.cut; out.burn = _s.burn; return out;
+}
+const _g0 = { h: 0, cut: 0, burn: 0 };
+export function heightAt(x, y, z, cell = 0) { return sampleGround(x, y, z, cell, _g0).h; }
+/** terrain height in km above the sphere along unit direction (x,y,z). `cell` = spacing of the mesh asking,
+    so detail finer than the mesh can show is left out. */
+function naturalHeight(x, y, z, cell = 0) {
+  const e = elevAt(x, y, z);
+  if (e < 0.0015) return 0; // ocean
+  const land = clamp((e - 0.0015) / 0.012, 0, 1), rough = clamp(e * 6 - 0.05, 0, 1) * land; // lowlands stay flat
+  let h = e * 8.85 * HEIGHT_EXAG, wl = 40, amp = 1.9, prev = 1;
+  for (let i = 0; i < 12 && wl > cell * 2.5; i++, wl *= 0.5, amp *= 0.55) {
+    const f = R / wl, n = vnoise(x * f + 17.3, y * f - 4.1, z * f + 9.7);
+    let r = 1 - Math.abs(n * 2 - 1); r *= r; // sharp ridges; valleys stay smooth because each octave is scaled by the one before
+    h += (r - 0.35) * amp * rough * (i ? 0.35 + 0.65 * prev : 1); prev = r;
+  }
+  // the bundled city picture sits on flat ground: generated hills under real streets would look wrong
+  const c = x * CITY[0] + y * CITY[1] + z * CITY[2], flat = c > 0.99996 ? 1 : c < 0.99992 ? 0 : (c - 0.99992) / 0.00004;
+  return Math.max(0.002, h * (1 - flat) + 0.012 * flat) * land;
+}
+const CITY = [Math.cos(0.7106) * Math.cos(-1.2908), Math.cos(0.7106) * Math.sin(-1.2908), Math.sin(0.7106)]; // centre of the New York inset
+const _g = new V3();
+let surface = null; // set while live map tiles are showing: the ground comes from them instead
+export function setSurface(fn) { surface = fn; }
+export function groundAt(dir) { return surface ? surface(dir) : heightAt(dir.x, dir.y, dir.z, 0.008); }
+/** height of point p (world) above the terrain */
+export function altitude(p) { const r = p.length(), wall = r < R + 60 ? Deform.inTunnel(p) : -1; if (wall >= 0) return wall; _g.copy(p).divideScalar(r); return r - R - groundAt(_g); }
+
+/* ---------- material ---------- */
+const NCR = 12;
+const scar = document.createElement('canvas'); scar.width = 1024; scar.height = 512;
+const scarCtx = scar.getContext('2d');
+export const U = {
+  tDay: { value: null }, tNight: { value: null }, tWater: { value: null }, tCloud: { value: null }, tGround: { value: null }, tRock,
+  tScar: { value: new THREE.CanvasTexture(scar) }, tCity: { value: null },
+  // New York inset (NASA HLS, 30 m): centre longitude, half width (radians), centre and half height in Mercator y
+  // the hottest craters, for glow and firelight: xyz = centre direction, w = angular radius | x = heat
+  tFire: { value: fireTex },
+  // the planned break-up: first-level fracture sites, and the sites each of those pieces will break along (w = which piece)
+  uS1: { value: Array.from({ length: 20 }, () => new V3()) }, uS2: { value: Array.from({ length: 100 }, () => new THREE.Vector4()) }, uN1: { value: 0 }, uN2: { value: 0 },
+  uTun: { value: Array.from({ length: 4 }, () => new THREE.Vector4()) }, // through-holes: axis, radius (km)
+  uCr: { value: Array.from({ length: NCR }, () => new THREE.Vector4()) }, uCrH: { value: Array.from({ length: NCR }, () => new THREE.Vector4()) },
+  uCity: { value: new THREE.Vector4(-1.2908448330057671, 0.008436894333371027, 0.7792622402459056, 0.007669903939428124) },
+  uSun: { value: sunDir }, uOff: { value: new V3() }, uEyeUp: { value: new V3() }, uTime: { value: 0 }, uCrack: { value: 0 }, uCloudRot: { value: 0 }
+};
+const VERT = LOG_PARS_V + `
+attribute float aH, aCut, aBurn; varying vec2 vUv; varying vec3 vN, vP, vDir; varying float vH, vDist, vCut, vBurn;
+void main(){ vUv=uv; vN=normal; vP=position; vH=aH; vCut=aCut; vBurn=aBurn; vec4 mv=modelViewMatrix*vec4(position,1.0); vDist=length(mv.xyz);
+  vDir=normalize((modelMatrix*vec4(position,1.0)).xyz - cameraPosition + vec3(0.0)); gl_Position=projectionMatrix*mv; ` + LOG_V + `}`;
+export const GROUND_GLSL = `
+uniform sampler2D tDay, tNight, tWater, tCloud, tScar, tCity, tFire; uniform vec4 uCity; uniform vec4 uCr[${NCR}], uCrH[${NCR}]; uniform highp sampler2DArray tGround;
+${ROCK_GLSL}
+uniform vec3 uSun, uOff; uniform float uTime, uCrack, uCloudRot;
+float hash21(vec2 p){ p=fract(p*vec2(123.34,456.21)); p+=dot(p,p+45.32); return fract(p.x*p.y); }
+float vno(vec3 p){ vec3 i=floor(p), f=fract(p); f=f*f*(3.0-2.0*f); float n=dot(i,vec3(1.0,57.0,113.0));
+  vec4 a=fract(sin(vec4(n,n+1.0,n+57.0,n+58.0))*43758.5453), b=fract(sin(vec4(n+113.0,n+114.0,n+170.0,n+171.0))*43758.5453);
+  vec4 m=mix(a,b,f.z); vec2 q=mix(m.xy,m.zw,f.y); return mix(q.x,q.y,f.x); }
+vec4 tri(float layer, vec3 p, vec3 w){ return texture(tGround,vec3(p.yz,layer))*w.x+texture(tGround,vec3(p.zx,layer))*w.y+texture(tGround,vec3(p.xy,layer))*w.z; }
+// glowing cracks: one float (uCrack) dissolves the crust along a cell pattern
+float crackLine(vec3 d){ vec3 p=d*9.0; vec3 i=floor(p), f=fract(p); float d1=9.0, d2=9.0;
+  for(int x=-1;x<=1;x++) for(int y=-1;y<=1;y++) for(int z=-1;z<=1;z++){ vec3 g=vec3(float(x),float(y),float(z)); vec3 o=fract(sin(vec3(dot(i+g,vec3(127.1,311.7,74.7)),dot(i+g,vec3(269.5,183.3,246.1)),dot(i+g,vec3(113.5,271.9,124.6))))*43758.5453);
+    float dd=length(g+o-f); if(dd<d1){ d2=d1; d1=dd; } else if(dd<d2) d2=dd; }
+  return d2-d1; }
+uniform vec3 uS1[20]; uniform vec4 uS2[100]; uniform int uN1, uN2;
+// distance-like measure to the nearest planned break line: x for the first break-up, y for the pieces' own breaks
+vec2 crackPlan(vec3 p){ float d1=9.0, d2=9.0; int best=0;
+  for(int i=0;i<20;i++){ if(i>=uN1) break; float d=distance(p,uS1[i]); if(d<d1){ d2=d1; d1=d; best=i; } else if(d<d2) d2=d; }
+  float e1=9.0, e2=9.0;
+  for(int j=0;j<100;j++){ if(j>=uN2) break; if(int(uS2[j].w+0.5)!=best) continue; float d=distance(p,uS2[j].xyz); if(d<e1){ e2=e1; e1=d; } else if(d<e2) e2=d; }
+  return vec2(d2-d1, e2>8.0 ? 9.0 : e2-e1); }
+vec3 shadeGround(vec2 uv, vec3 N, vec3 up, vec3 localP, float h, float dist, vec3 V, float cut, float burn){
+  vec3 sat=texture(tDay,uv).rgb; sat=pow(sat,vec3(2.2)); float water=texture(tWater,uv).r;
+  water*=step(h,0.004)*step(cut,0.02);
+  // a sharper satellite picture where one is bundled
+  float city=0.0; vec2 cu=vec2((atan(up.y,up.x)-uCity.x)/uCity.y,(log(tan(0.78539816+0.5*asin(clamp(up.z,-1.0,1.0))))-uCity.z)/uCity.w)*0.5+0.5;
+  if(cu.x>0.0 && cu.x<1.0 && cu.y>0.0 && cu.y<1.0){ city=smoothstep(0.0,0.05,min(min(cu.x,1.0-cu.x),min(cu.y,1.0-cu.y)));
+    sat=mix(sat,pow(texture(tCity,cu).rgb,vec3(2.2))*1.15,city); water*=1.0-city; }
+  vec3 alb=sat; vec3 n=N;
+  float near=1.0-smoothstep(4.0,60.0,dist);
+  if(near>0.0 && water<0.5){
+    // close up: ground materials from the parallax tool, tinted by the satellite colour
+    vec3 wp=localP+uOff; vec3 w=pow(abs(N),vec3(4.0)); w/=w.x+w.y+w.z;
+    float slope=1.0-clamp(dot(N,up),0.0,1.0), lum=dot(sat,vec3(0.3,0.6,0.1));
+    float bump=(vno(wp*3.0)*0.5+vno(wp*11.0)*0.3)*(1.0-smoothstep(1.0,7.0,dist));
+    float rock=smoothstep(0.10,0.28,slope+bump*0.1);
+    float snow=smoothstep(0.0,0.6,h-(5.2-abs(up.z)*3.4)*${HEIGHT_EXAG.toFixed(1)}+bump*0.8-slope*2.0)+smoothstep(0.6,0.85,lum)*smoothstep(0.75,0.95,min(sat.r,min(sat.g,sat.b))/max(lum,0.01));
+    float sand=smoothstep(0.03,0.12,sat.r-sat.b)*smoothstep(0.12,0.25,lum)*(1.0-smoothstep(0.02,0.08,sat.g-sat.r));
+    rock*=1.0-city; snow*=1.0-city; sand*=1.0-city;
+    float fine=1.0-smoothstep(0.5,5.0,dist);
+    vec4 g=tri(0.0,wp*mix(2.0,11.0,fine),w), rk=tri(1.0,wp*mix(0.75,6.0,fine),w), sn=tri(2.0,wp*1.2,w), sd=tri(3.0,wp*mix(0.8,5.0,fine),w);
+    g.rgb=pow(g.rgb,vec3(2.2)); rk.rgb=pow(rk.rgb,vec3(2.2)); sn.rgb=pow(sn.rgb,vec3(2.2)); sd.rgb=pow(sd.rgb,vec3(2.2));
+    // the satellite colour stays in charge; the materials add grain, and rock and snow bring their own colour
+    float gl=dot(g.rgb,vec3(0.333))/0.045, sl=dot(sd.rgb,vec3(0.333))/0.19, rl=dot(rk.rgb,vec3(0.333))/0.027;
+    vec3 det=sat*mix(mix(0.72+0.28*gl,0.7+0.3*sl,sand),1.0,0.3);
+    det=mix(det, mix(vec3(0.16,0.14,0.13),sat,0.35)*(0.45+0.55*rl), rock*0.85);
+    det=mix(det, sn.rgb*1.05, clamp(snow,0.0,1.0)*(1.0-rock*0.5));
+    det*=0.8+0.4*vno(wp*0.6);
+    alb=mix(sat,det,near*0.9*(1.0-0.92*city));
+    float hd=mix(mix(g.a,rk.a,rock),sn.a,clamp(snow,0.0,1.0));
+    vec3 dpx=dFdx(localP), dpy=dFdy(localP), r1=cross(dpy,N), r2=cross(N,dpx); float dj=dot(dpx,r1);
+    n=normalize(abs(dj)*N-0.006*near*sign(dj)*(dFdx(hd)*r1+dFdy(hd)*r2));
+  }
+  // deformed ground: broken rock in layers, scoria and lava textures up close, a molten band and the stone core far down
+  float molten=0.0, cutK=smoothstep(0.004,0.06,cut), rkHot=0.0; vec3 rkSpec=vec3(0.0);
+  if(cutK>0.0 || burn>0.01){
+    float depth=cut/${R}.0, band=0.5+0.5*sin(cut*2.6+vno(up*900.0)*4.0);
+    vec3 rock=mix(vec3(0.20,0.15,0.11),vec3(0.075,0.062,0.058),band)*(0.75+0.5*vno(up*2600.0));
+    if(near>0.0){ vec3 wp=localP+uOff; vec3 w=pow(abs(N),vec3(4.0)); w/=w.x+w.y+w.z; float fineK=1.0-smoothstep(0.5,5.0,dist);
+      // rock-smasher materials with parallax (pom.js): floors pool into plates of magma crust, walls are basalt, with breccia near the rim
+      float flat_=smoothstep(0.75,0.95,dot(N,up)), lay=flat_>0.5 ? 0.0 : (cut<1.2+vno(wp*0.8)*1.5 ? 6.0 : 5.0);
+      Rk rk=rkMat(wp,N,V,uSun,lay,mix(0.35,2.4,fineK),0.08);
+      rock=mix(rock,rk.alb*(0.35+0.65*rk.sh)*mix(1.0,0.75,flat_),near*cutK); n=normalize(mix(n,rk.n,near*cutK));
+      rkHot=rk.hot*near*cutK; vec3 Hh=normalize(uSun+V); rkSpec=vec3(1.0,0.95,0.9)*step(0.93,rk.spark)*pow(max(dot(normalize(rk.n+0.4*(vec3(fract(rk.spark*17.3),fract(rk.spark*71.9),fract(rk.spark*33.7))-0.5)),Hh),0.0),300.0)*14.0*rk.sh*near*cutK*(1.0-rk.hot); }
+    float coreK=smoothstep(0.455,0.475,depth); molten=smoothstep(0.40,0.44,depth)*(1.0-coreK);
+    rock=mix(rock,vec3(0.30,0.29,0.28)*(0.6+0.5*vno(up*90.0)),coreK);
+    alb=mix(alb,alb*0.16,clamp(burn,0.0,1.0)*0.88*(0.55+0.45*vno(up*1500.0)));   // scorched ground around the hole
+    alb=mix(alb,rock,cutK); }
+  float ndl=dot(n,uSun), day=smoothstep(-0.12,0.22,ndl);
+  // cloud shadow
+  vec3 sp=up+uSun*0.0012; float clon=atan(sp.y,sp.x)+uCloudRot;
+  float cs=1.0-0.55*smoothstep(0.35,0.8,texture(tCloud,vec2(clon/6.2831853+0.5,asin(clamp(sp.z,-1.0,1.0))/3.14159265+0.5)).r);
+  vec3 sunCol=mix(vec3(1.0,0.42,0.18),vec3(1.0,0.96,0.9),smoothstep(0.0,0.35,dot(up,uSun)));
+  vec3 col=alb*(sunCol*max(ndl,0.0)*1.9*cs*smoothstep(-0.02,0.1,dot(up,uSun))+vec3(0.10,0.14,0.22)*day);
+  if(water>0.5){
+    vec3 wn=normalize(up+0.02*(vec3(vno(localP*40.0+uOff*40.0+uTime*0.6),vno(localP*40.0+uOff*40.0+7.0-uTime*0.5),0.5)-0.5)*(1.0-smoothstep(0.0,30.0,dist)));
+    vec3 hv=normalize(uSun+V); float sp2=pow(max(dot(wn,hv),0.0),mix(60.0,900.0,1.0-smoothstep(0.0,2000.0,dist)));
+    float fr=pow(1.0-max(dot(wn,V),0.0),4.0);
+    col=mix(sat*0.5,vec3(0.015,0.05,0.11),0.4)*(sunCol*max(dot(up,uSun),0.0)*1.5*cs+vec3(0.08,0.12,0.2)*day);
+    col+=vec3(0.2,0.32,0.5)*fr*0.35*day + sunCol*sp2*3.0*cs;
+  }
+  // city lights on the night side
+  float night=1.0-smoothstep(-0.15,0.05,dot(up,uSun));
+  col+=vec3(1.0,0.72,0.38)*pow(texture(tNight,uv).r,1.6)*night*1.6;
+  col+=vec3(1.7,0.42,0.06)*molten*(0.6+0.4*vno(up*140.0+uTime*0.3));
+  // heat: fresh craters glow with slowly flowing lava and throw firelight on the ground around them
+  float hot=0.0, fireLight=0.0;
+  for(int i=0;i<${NCR};i++){ float heat=uCrH[i].x; if(heat<0.004) continue; vec4 c=uCr[i];
+    float t=length(up-c.xyz)/c.w; if(t>4.0) continue;
+    float flow=vno(up*(3.0/c.w)+vec3(0.0,uTime*0.05,uTime*0.11))*vno(up*(11.0/c.w)-vec3(uTime*0.17,0.0,uTime*0.07));
+    float floorK=smoothstep(1.0,0.45,t), wallK=smoothstep(1.2,0.85,t)*(1.0-floorK);
+    float vein=smoothstep(0.10,0.26,flow);                                  // lava runs in channels across dark crust
+    hot+=heat*(floorK*(0.10+1.1*vein)+wallK*0.35*vein)*(0.2+0.8*cutK);
+    fireLight+=heat*exp(-t*t*0.6)*(0.75+0.25*sin(uTime*6.0+t*5.0)); }
+  hot=min(hot,1.4);
+  col+=mix(vec3(1.5,0.3,0.03),vec3(5.0,2.6,0.6),rkHot*clamp(hot,0.0,1.0))*rkHot*(0.12+1.1*clamp(hot,0.0,1.0))+rkSpec*max(dot(n,uSun),0.0); // molten cracks between the plates, and glints
+  col+=mix(vec3(1.3,0.22,0.03),vec3(2.2,1.0,0.25),clamp(hot,0.0,1.0))*hot*0.4;
+  col+=alb*vec3(1.0,0.38,0.1)*min(fireLight,1.5)*0.3;                       // firelight on the ground around
+  { // spreading fire and the char it leaves (the simulation is a coarse grid; noise bends the lookup so fronts are ragged, never square)
+    vec3 wd=normalize(up+(vec3(vno(up*40.0),vno(up*40.0+7.0),vno(up*40.0+13.0))-0.5)*0.035+(vec3(vno(up*600.0),vno(up*600.0+3.0),vno(up*600.0+9.0))-0.5)*0.0035+(vec3(vno(up*9000.0),vno(up*9000.0+3.0),vno(up*9000.0+9.0))-0.5)*0.0003);
+    vec2 fuv=vec2(atan(wd.y,wd.x)/6.2831853+0.5,asin(clamp(wd.z,-1.0,1.0))/3.14159265+0.5); const vec2 fh=vec2(0.5/256.0,0.5/128.0);
+    vec2 fs=0.25*(texture(tFire,fuv+fh).rg+texture(tFire,fuv-fh).rg+texture(tFire,fuv+vec2(fh.x,-fh.y)).rg+texture(tFire,fuv+vec2(-fh.x,fh.y)).rg);
+    if(fs.r+fs.g>0.004){
+      float fq=mix(9000.0,420.0,smoothstep(30.0,1200.0,dist));           // flame detail follows the camera in and out
+      float en=vno(up*fq*0.35+3.0), cutF=0.1+0.06*en;
+      float fire=clamp((fs.r-cutF)*1.25*(0.6+0.9*en),0.0,1.0), chr=clamp((fs.g-cutF*0.7)*1.15,0.0,1.0);
+      col=mix(col,col*0.07,chr*0.92*(0.7+0.3*vno(up*fq)));
+      if(fire>0.0){ vec3 fp=up*fq; vec3 warp=vec3(vno(fp*0.5+uTime*0.35),vno(fp*0.5+5.0-uTime*0.3),vno(fp*0.5+9.0+uTime*0.25))-0.5;
+        float roll=vno(fp+warp*2.2+vec3(0.0,0.0,uTime*0.9)), lick=vno(fp*2.6-warp*1.5+vec3(uTime*1.3,0.0,0.0));
+        float I=fire*(0.25+1.5*roll*roll)*(0.55+0.9*lick); float blot=smoothstep(0.25,0.55,vno(fp*0.23+11.0));   // dark blotches of smoke and spent ground
+        I*=mix(0.35,1.0,blot);
+        vec3 fc=mix(vec3(0.9,0.09,0.01),vec3(1.0,0.42,0.05),smoothstep(0.12,0.5,I)); fc=mix(fc,vec3(1.0,0.82,0.3),smoothstep(0.6,1.1,I));
+        col=mix(col,col*0.25,fire*0.6)+fc*I*1.0*(1.0-water*0.8*(1.0-uCrack)); col+=alb*vec3(1.0,0.4,0.1)*fire*0.25; } } }
+  // damage: scorched, glowing scars, and the cracks that open before the end
+  vec4 sc=texture(tScar,uv);
+  col=mix(col,col*0.12,clamp(sc.g*1.2,0.0,1.0));
+  float lava=sc.r*(0.6+0.8*vno(up*220.0+uTime*0.2))*smoothstep(150.0,900.0,dist); // the orbit-scale glow; up close the craters light themselves
+  col+=vec3(3.2,0.8,0.12)*lava*lava*(0.03+0.3*smoothstep(0.5,0.78,vno(up*70.0+uTime*0.03))); // from orbit: veins of lava in a dark hole, not a white disc
+  if(uCrack>0.001){
+    // the cracks are the real break lines (see planFracture): main ones open first, the finer ones follow
+    vec2 c=uN1>0 ? crackPlan(up) : vec2(crackLine(up),9.0);
+    float rough=0.6+0.8*vno(up*60.0), w1=(0.003+0.012*uCrack*uCrack)*rough, w2=(0.0015+0.005*uCrack)*rough;
+    float open=smoothstep(w1,w1*0.25,c.x), fine=smoothstep(w2,w2*0.25,c.y)*smoothstep(0.35,0.8,uCrack);
+    float halo=smoothstep(w1*4.0,w1,c.x)*0.1;
+    col=mix(col,col*0.3,uCrack*0.6); col+=vec3(3.0,0.8,0.12)*(open+fine*0.6+halo)*uCrack*(1.2+sin(uTime*9.0+up.x*30.0)*0.3); }
+  return col;
+}`;
+const FRAG = LOG_PARS_F + GROUND_GLSL + `
+varying vec2 vUv; varying vec3 vN, vP, vDir; varying float vH, vDist, vCut, vBurn; uniform vec3 uEyeUp; uniform vec4 uTun[4];
+void main(){ vec3 Pp=vP+uEyeUp; for(int i=0;i<4;i++){ vec4 t=uTun[i]; if(t.w>0.0 && length(Pp-t.xyz*dot(Pp,t.xyz))<t.w) discard; } // open ground over a hole
+` + LOG_F + `
+  vec3 N=normalize(vN); vec3 up=normalize(vP+uEyeUp);
+  gl_FragColor=vec4(shadeGround(vUv,N,up,vP,vH,vDist,-normalize(vDir),vCut,vBurn),1.0); }`;
+// uEyeUp is reused per patch as "patch centre from planet centre" so `up` is exact (set in onBeforeRender)
+const material = new THREE.ShaderMaterial({ uniforms: U, vertexShader: VERT, fragmentShader: FRAG });
+
+/* ---------- patches ---------- */
+export const group = new THREE.Group();
+const _a = new V3(), _b = new V3(), _c = new V3(), _gs = { h: 0, cut: 0, burn: 0 };
+const P = 64; // detail textures repeat every 64 km / integer scales
+class Node {
+  constructor(face, level, a, b, parent) {
+    this.face = face; this.level = level; this.a = a; this.b = b; this.size = 2 / (1 << level); this.parent = parent;
+    this.children = null; this.mesh = null; this.queued = false;
+    this.dir = this.point(a + this.size / 2, b + this.size / 2, new V3());
+    this.width = (R * Math.PI / 2) / (1 << level); // approximate edge length in km
+    this.center = this.dir.clone().multiplyScalar(R + (E ? groundAt(this.dir) : 0));
+  }
+  point(a, b, out) { const [n, u, v] = FACES[this.face]; return out.set(n[0] + a * u[0] + b * v[0], n[1] + a * u[1] + b * v[1], n[2] + a * u[2] + b * v[2]).normalize(); }
+  build() {
+    const n1 = SEG + 1, n3 = SEG + 3, cell = this.width / SEG, C = this.center;
+    const grid = new Float32Array(n3 * n3 * 3), hs = new Float32Array(n3 * n3), cuts = new Float32Array(n3 * n3), burns = new Float32Array(n3 * n3), uvs = new Float32Array(n3 * n3 * 2);
+    const uC = Math.atan2(this.dir.y, this.dir.x) / (2 * Math.PI) + 0.5;
+    for (let j = 0, k = 0; j < n3; j++) for (let i = 0; i < n3; i++, k++) { // one extra ring, used for normals
+      const d = this.point(this.a + ((i - 1) / SEG) * this.size, this.b + ((j - 1) / SEG) * this.size, _a);
+      const sg = sampleGround(d.x, d.y, d.z, cell, _gs), h = sg.h, r = R + h; cuts[k] = sg.cut; burns[k] = sg.burn;
+      grid[k * 3] = d.x * r - C.x; grid[k * 3 + 1] = d.y * r - C.y; grid[k * 3 + 2] = d.z * r - C.z; hs[k] = h;
+      let u = Math.atan2(d.y, d.x) / (2 * Math.PI) + 0.5; if (u - uC > 0.5) u -= 1; else if (uC - u > 0.5) u += 1; // keep the seam out of the patch
+      if (Math.abs(d.z) > 0.999999) u = uC;
+      uvs[k * 2] = u; uvs[k * 2 + 1] = Math.asin(clamp(d.z, -1, 1)) / Math.PI + 0.5;
+    }
+    const nv = n1 * n1 + n1 * 4, pos = new Float32Array(nv * 3), nor = new Float32Array(nv * 3), uv = new Float32Array(nv * 2), aH = new Float32Array(nv), aCut = new Float32Array(nv), aBurn = new Float32Array(nv);
+    const G = (i, j, o) => o.set(grid[(j * n3 + i) * 3], grid[(j * n3 + i) * 3 + 1], grid[(j * n3 + i) * 3 + 2]);
+    for (let j = 0, k = 0; j < n1; j++) for (let i = 0; i < n1; i++, k++) {
+      const g = (j + 1) * n3 + i + 1;
+      pos[k * 3] = grid[g * 3]; pos[k * 3 + 1] = grid[g * 3 + 1]; pos[k * 3 + 2] = grid[g * 3 + 2];
+      _a.subVectors(G(i + 2, j + 1, _a), G(i, j + 1, _b)); _b.subVectors(G(i + 1, j + 2, _b), G(i + 1, j, _c)); _a.cross(_b).normalize();
+      nor[k * 3] = _a.x; nor[k * 3 + 1] = _a.y; nor[k * 3 + 2] = _a.z; uv[k * 2] = uvs[g * 2]; uv[k * 2 + 1] = uvs[g * 2 + 1]; aH[k] = hs[g]; aCut[k] = cuts[g]; aBurn[k] = burns[g];
+    }
+    // skirts: a dropped copy of each edge hides the cracks between patches of different detail
+    const idx = [], drop = this.width * 0.12;
+    let k = n1 * n1; const skirtStart = k;
+    const edges = [t => t, t => n1 * (n1 - 1) + t, t => t * n1, t => t * n1 + n1 - 1];
+    for (const e of edges) for (let t = 0; t < n1; t++, k++) {
+      const s = e(t); _a.set(pos[s * 3] + C.x, pos[s * 3 + 1] + C.y, pos[s * 3 + 2] + C.z).normalize();
+      pos[k * 3] = pos[s * 3] - _a.x * drop; pos[k * 3 + 1] = pos[s * 3 + 1] - _a.y * drop; pos[k * 3 + 2] = pos[s * 3 + 2] - _a.z * drop;
+      nor[k * 3] = nor[s * 3]; nor[k * 3 + 1] = nor[s * 3 + 1]; nor[k * 3 + 2] = nor[s * 3 + 2]; uv[k * 2] = uv[s * 2]; uv[k * 2 + 1] = uv[s * 2 + 1]; aH[k] = aH[s]; aCut[k] = aCut[s]; aBurn[k] = aBurn[s];
+    }
+    for (let j = 0; j < SEG; j++) for (let i = 0; i < SEG; i++) { const q = j * n1 + i; idx.push(q, q + 1, q + n1, q + 1, q + n1 + 1, q + n1); }
+    edges.forEach((e, ei) => { for (let t = 0; t < SEG; t++) { const s0 = e(t), s1 = e(t + 1), k0 = skirtStart + ei * n1 + t, k1 = k0 + 1; idx.push(s0, k0, s1, s1, k0, k1, s0, s1, k0, s1, k1, k0); } });
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(pos, 3)); geo.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
+    geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2)); geo.setAttribute('aH', new THREE.BufferAttribute(aH, 1)); geo.setAttribute('aCut', new THREE.BufferAttribute(aCut, 1)); geo.setAttribute('aBurn', new THREE.BufferAttribute(aBurn, 1));
+    geo.setIndex(nv > 65535 ? new THREE.BufferAttribute(new Uint32Array(idx), 1) : new THREE.BufferAttribute(new Uint16Array(idx), 1));
+    geo.computeBoundingSphere();
+    this.dirty = false;
+    if (this.mesh) { this.mesh.geometry.dispose(); this.mesh.geometry = geo; return; } // rebuilt after the ground changed
+    const m = this.mesh = new THREE.Mesh(geo, material); m.matrixAutoUpdate = false; m.visible = false;
+    const off = new V3(((C.x % P) + P) % P, ((C.y % P) + P) % P, ((C.z % P) + P) % P), up = C.clone();
+    m.onBeforeRender = () => { U.uOff.value.copy(off); U.uEyeUp.value.copy(up); material.uniformsNeedUpdate = true; };
+    group.add(m);
+  }
+  dispose() { if (this.children) { this.children.forEach(c => c.dispose()); this.children = null; } if (this.mesh) { group.remove(this.mesh); this.mesh.geometry.dispose(); this.mesh = null; } }
+  hide() { if (this.mesh) this.mesh.visible = false; if (this.children) this.children.forEach(c => c.hide()); }
+}
+let roots = [], queue = [];
+export const stats = { patches: 0, building: 0 };
+
+function visit(n, eyeLen, eyeDirV) {
+  const d = _a.subVectors(n.center, eye).length();
+  // behind the horizon? (angle between patch and camera vs how far the camera can see)
+  const ang = Math.acos(clamp(n.dir.dot(eyeDirV), -1, 1)), horizon = Math.acos(clamp((R - Deform.maxCut) / (eyeLen + 2), 0, 1)) + (Deform.maxCut > 1 ? Math.acos(1 - Deform.maxCut / R) : 0) + 0.035 + (n.width * 0.8) / R;
+  const hidden = n.level > 1 && ang > horizon + 0.05;
+  const want = !hidden && n.level < MAX_LEVEL && d < n.width * (n.children ? SPLIT * 1.15 : SPLIT);
+  if (want) {
+    if (!n.children) { const h = n.size / 2; n.children = [new Node(n.face, n.level + 1, n.a, n.b, n), new Node(n.face, n.level + 1, n.a + h, n.b, n), new Node(n.face, n.level + 1, n.a, n.b + h, n), new Node(n.face, n.level + 1, n.a + h, n.b + h, n)]; }
+    let ready = true;
+    for (const c of n.children) if (!c.mesh) { ready = false; if (!c.queued) { c.queued = true; queue.push(c); } c.prio = _a.subVectors(c.center, eye).length() / c.width; }
+    if (ready) { if (n.mesh) n.mesh.visible = false; for (const c of n.children) visit(c, eyeLen, eyeDirV); return; }
+    for (const c of n.children) c.hide();
+  } else if (n.children) { n.children.forEach(c => c.dispose()); n.children = null; }
+  if (n.mesh) { n.mesh.visible = !hidden; n.mesh.position.subVectors(n.center, eye); n.mesh.updateMatrix(); n.mesh.matrixWorld.copy(n.mesh.matrix); if (!hidden) stats.patches++; }
+}
+const _ed = new V3();
+export function update(budgetMs = 5) {
+  U.uTime.value = state.t; U.uCrack.value = state.crack;
+  if (surface) return; // live tiles are drawing the ground
+  group.visible = state.phase !== 'gone';
+  if (!group.visible) return;
+  stats.patches = 0;
+  const el = eye.length(); _ed.copy(eye).divideScalar(el);
+  for (const r of roots) visit(r, el, _ed);
+  // build the most urgent missing patches within the time budget
+  queue = queue.filter(n => (!n.parent || (n.parent.children && n.parent.children.includes(n))) && (!n.mesh || n.dirty));
+  queue.sort((p, q) => p.prio - q.prio);
+  const t0 = performance.now(); let built = 0;
+  while (queue.length && (performance.now() - t0 < budgetMs || built < 1)) { const n = queue.shift(); n.queued = false; n.build(); built++; }
+  stats.building = queue.length;
+  return built;
+}
+/** build everything needed for the current view right now (used at start and by tests) */
+export function settle(maxPasses = 300) { for (let i = 0; i < maxPasses; i++) if (!update(1e9)) break; }
+
+/** the ground changed within `ang` radians of `dir` (a new crater): rebuild the patches that cover it */
+export function invalidate(dir, ang) {
+  const walk = n => {
+    if (Math.acos(clamp(n.dir.dot(dir), -1, 1)) > ang + (n.level ? (n.width * 0.75) / R : 1.0)) return;
+    if (n.mesh && !n.dirty) { n.dirty = true; n.prio = _a.subVectors(n.center, eye).length() / n.width; if (!n.queued) { n.queued = true; queue.push(n); } }
+    if (n.children) n.children.forEach(walk);
+  };
+  roots.forEach(walk);
+}
+/* a hole clean through the planet: the terrain is opened at both ends (see uTun) and a tube of rock joins them */
+const tubes = new THREE.Group(); group.add(tubes);
+const tubeMat = new THREE.ShaderMaterial({ side: THREE.DoubleSide, uniforms: { uSun: U.uSun, uTime: U.uTime, uHeat: { value: 1 }, tGround: U.tGround },
+  vertexShader: LOG_PARS_V + `varying vec3 vPl, vN; void main(){ vPl=mat3(modelMatrix)*position; vN=mat3(modelMatrix)*normal; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0); ` + LOG_V + `}`,
+  fragmentShader: LOG_PARS_F + `uniform vec3 uSun; uniform float uTime, uHeat; uniform highp sampler2DArray tGround; varying vec3 vPl, vN;
+float vno(vec3 p){ vec3 i=floor(p), f=fract(p); f=f*f*(3.0-2.0*f); float n=dot(i,vec3(1.0,57.0,113.0)); vec4 a=fract(sin(vec4(n,n+1.0,n+57.0,n+58.0))*43758.5453), b=fract(sin(vec4(n+113.0,n+114.0,n+170.0,n+171.0))*43758.5453); vec4 m=mix(a,b,f.z); vec2 q=mix(m.xy,m.zw,f.y); return mix(q.x,q.y,f.x); }
+void main(){ ` + LOG_F + ` float depth=1.0-length(vPl)/${R}.0; vec3 n=-normalize(vN)*(gl_FrontFacing?-1.0:1.0);
+  vec3 w=pow(abs(normalize(vN)),vec3(4.0)); w/=w.x+w.y+w.z; vec3 q=vPl/900.0; float tx=texture(tGround,vec3(q.yz,4.0)).a*w.x+texture(tGround,vec3(q.zx,4.0)).a*w.y+texture(tGround,vec3(q.xy,4.0)).a*w.z;
+  float band=0.5+0.5*sin(depth*${R}.0*0.012+tx*4.0); vec3 rock=mix(vec3(0.20,0.15,0.11),vec3(0.075,0.062,0.058),band)*(0.5+1.1*tx);
+  float coreK=smoothstep(0.455,0.475,depth), molten=smoothstep(0.38,0.44,depth)*(1.0-coreK); rock=mix(rock,vec3(0.30,0.29,0.28)*(0.6+0.8*tx),coreK);
+  vec3 col=rock*(max(dot(n,uSun),0.0)*1.6+0.2)+vec3(1.7,0.42,0.06)*molten*(0.6+0.5*vno(vPl*0.02+uTime*0.2));
+  col+=vec3(1.6,0.42,0.06)*uHeat*(0.05+0.6*smoothstep(0.45,0.8,vno(vPl*0.006+vec3(0.0,0.0,uTime*0.15))))*(0.3+0.7*tx);   // fresh walls glow, in flowing streaks
+  gl_FragColor=vec4(col,1.0); }` });
+export function addTunnel(c) {
+  const i = tubes.children.length; if (i >= 4) return;
+  const L = Math.sqrt(Math.max(1, (R - 0.05 * c.rho) ** 2 - c.rho * c.rho));
+  const m = new THREE.Mesh(new THREE.CylinderGeometry(c.rho, c.rho, 2 * L, 64, 40, true), tubeMat); m.quaternion.setFromUnitVectors(new V3(0, 1, 0), new V3(c.x, c.y, c.z)); m.frustumCulled = false; m.userData.c = c; tubes.add(m);
+  U.uTun.value[i].set(c.x, c.y, c.z, c.rho);
+  const d = new V3(c.x, c.y, c.z); Deform.add(d.clone().negate(), c.rho * 1.5, c.rho * 0.5, c.t0); // the far mouth breaks out in a crater
+  invalidate(d, (c.r * 2.7) / R); invalidate(d.negate(), (c.rho * 4) / R);
+}
+/** set which craters glow (called every frame by the game) */
+export function setHeat(craters, now) {
+  tubes.position.copy(eye).negate(); tubes.updateMatrixWorld(true); tubeMat.uniforms.uHeat.value = tubes.children.length ? Math.max(0.2, ...tubes.children.map(m => Deform.heat(m.userData.c, now))) : 0;
+  const hot = craters.map(c => ({ c, h: Deform.heat(c, now) })).filter(o => o.h > 0.004).sort((p, q) => q.h * q.c.r - p.h * p.c.r).slice(0, NCR);
+  for (let i = 0; i < NCR; i++) { const o = hot[i]; if (o) { U.uCr.value[i].set(o.c.x, o.c.y, o.c.z, o.c.a); U.uCrH.value[i].x = o.h; } else U.uCrH.value[i].x = 0; }
+}
+/** put the planet back as it was */
+export function restore() { Fire.reset(); Deform.clear(); tubes.clear(); U.uTun.value.forEach(v => v.set(0, 0, 0, 0)); resetScars(); roots.forEach(r => r.dispose()); queue = []; roots = FACES.map((_, f) => new Node(f, 0, -1, -1, null)); roots.forEach(r => r.build()); setHeat([], 0); }
+
+/* ---------- damage ---------- */
+export function scarAt(dir, radiusKm, heat = 1, scorch = 1) {
+  const u = (Math.atan2(dir.y, dir.x) / (2 * Math.PI) + 0.5) * scar.width, v = (0.5 - Math.asin(clamp(dir.z, -1, 1)) / Math.PI) * scar.height;
+  const ry = (radiusKm / (Math.PI * R)) * scar.height, rx = ry / Math.max(0.15, Math.sqrt(1 - dir.z * dir.z));
+  scarCtx.globalCompositeOperation = 'lighter';
+  for (const dx of [-scar.width, 0, scar.width]) {
+    scarCtx.save(); scarCtx.translate(u + dx, v); scarCtx.scale(rx / ry, 1);
+    const g = scarCtx.createRadialGradient(0, 0, 0, 0, 0, ry);
+    g.addColorStop(0, `rgba(${255 * heat | 0},${255 * scorch | 0},0,1)`); g.addColorStop(0.6, `rgba(${200 * heat | 0},${220 * scorch | 0},0,0.6)`); g.addColorStop(1, 'rgba(0,0,0,0)');
+    scarCtx.fillStyle = g; scarCtx.beginPath(); scarCtx.arc(0, 0, ry, 0, 7); scarCtx.fill(); scarCtx.restore();
+  }
+  U.tScar.value.needsUpdate = true;
+}
+let coolAcc = 0;
+export function coolScars(dt) { // heat (red) fades, scorch (green) stays
+  coolAcc += dt; if (coolAcc < 0.5) return; coolAcc = 0;
+  scarCtx.globalCompositeOperation = 'multiply'; scarCtx.fillStyle = 'rgb(232,255,255)'; scarCtx.fillRect(0, 0, scar.width, scar.height); U.tScar.value.needsUpdate = true;
+}
+export function resetScars() { scarCtx.globalCompositeOperation = 'source-over'; scarCtx.fillStyle = '#000'; scarCtx.fillRect(0, 0, scar.width, scar.height); U.tScar.value.needsUpdate = true; }
+
+export async function init(onProgress) {
+  const L = new THREE.TextureLoader(), tex = async (url, srgb) => { const t = await L.loadAsync(url); t.wrapS = THREE.RepeatWrapping; t.anisotropy = 8; onProgress(); return t; };
+  tex('assets/nyc.jpg').then(t => { t.wrapS = THREE.ClampToEdgeWrapping; U.tCity.value = t; });
+  const [day, night, water, cloud, elevIm, groundIm] = await Promise.all([tex('assets/earth_day.jpg'), tex('assets/earth_night.webp'), tex('assets/earth_water.webp'), tex('assets/earth_clouds.webp'),
+    loadImage('assets/earth_elev.png').then(i => (onProgress(), i)), loadImage('assets/ground.webp').then(i => (onProgress(), i))]);
+  cloud.generateMipmaps = false; cloud.minFilter = THREE.LinearFilter;
+  U.tDay.value = day; U.tNight.value = night; U.tWater.value = water; U.tCloud.value = cloud;
+  EW = elevIm.naturalWidth; EH = elevIm.naturalHeight; const px = imagePixels(elevIm); E = new Uint8Array(EW * EH); for (let i = 0; i < E.length; i++) E[i] = px[i * 4];
+  const gp = imagePixels(groundIm), layers = groundIm.naturalHeight / groundIm.naturalWidth, gs = groundIm.naturalWidth;
+  const ga = new THREE.DataArrayTexture(new Uint8Array(gp.buffer), gs, gs, layers); ga.format = THREE.RGBAFormat; ga.wrapS = ga.wrapT = THREE.RepeatWrapping;
+  ga.minFilter = THREE.LinearMipmapLinearFilter; ga.magFilter = THREE.LinearFilter; ga.generateMipmaps = true; ga.anisotropy = 4; ga.needsUpdate = true; U.tGround.value = ga;
+  resetScars(); Fire.init((x, y, z) => elevAt(x, y, z) > 0.0015);
+  roots = FACES.map((_, f) => new Node(f, 0, -1, -1, null)); roots.forEach(r => r.build());
+  return { cloud };
+}

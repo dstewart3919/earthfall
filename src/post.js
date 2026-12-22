@@ -1,0 +1,168 @@
+// Rendering pipeline: scene -> atmosphere + clouds -> ship -> god rays + bloom -> lens flare + tone mapping.
+import * as THREE from 'three';
+import { R, ATMO_TOP, MOBILE, V3, eye, sunDir, sunPos, state, noiseVolume } from './world.js';
+
+const tri = new THREE.BufferGeometry();
+tri.setAttribute('position', new THREE.BufferAttribute(new Float32Array([-1, -1, 0, 3, -1, 0, -1, 3, 0]), 3));
+const quad = new THREE.Mesh(tri, null); quad.frustumCulled = false;
+const qScene = new THREE.Scene(); qScene.add(quad);
+const qCam = new THREE.Camera();
+const VS = 'varying vec2 vUv; void main(){ vUv=position.xy*0.5+0.5; gl_Position=vec4(position.xy,0.0,1.0); }';
+const mat = (fs, uniforms, extra = {}) => new THREE.ShaderMaterial({ vertexShader: VS, fragmentShader: fs, uniforms, depthTest: false, depthWrite: false, ...extra });
+let renderer;
+function pass(m, target) { quad.material = m; renderer.setRenderTarget(target); renderer.render(qScene, qCam); }
+const rt = (w, h, depth) => { const t = new THREE.WebGLRenderTarget(w, h, { type: THREE.HalfFloatType, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, depthBuffer: !!depth }); if (depth === 'tex') { t.depthTexture = new THREE.DepthTexture(w, h); t.depthTexture.type = THREE.UnsignedIntType; } return t; };
+
+const NS = MOBILE ? 8 : 12, NL = MOBILE ? 3 : 4, NC = MOBILE ? 14 : 22;
+const ATMO_FS = `
+precision highp float; precision highp sampler3D;
+uniform sampler2D tColor, tDepth, tCloud; uniform sampler3D tNoise;
+uniform vec3 uEye, uSun, uCamX, uCamY, uCamZ; uniform float uLogFar, uTime, uAtmoK, uCloudRot, uGone; varying vec2 vUv;
+const float R=${R}.0, RA=${R + ATMO_TOP}.0, RC0=${R + 2.5}, RC1=${R + 9.5};
+const vec3 bR=vec3(5.8e-3,13.5e-3,33.1e-3); const float bM=4.0e-3;
+vec2 rsi(vec3 o, vec3 d, float r){ float b=dot(o,d), c=dot(o,o)-r*r, h=b*b-c; if(h<0.0) return vec2(1e9,-1e9); h=sqrt(h); return vec2(-b-h,-b+h); }
+float hash(vec2 p){ return fract(sin(dot(p,vec2(12.9898,78.233)))*43758.5453); }
+float cov(vec3 p){ vec3 n=normalize(p); float lon=atan(n.y,n.x)+uCloudRot; return texture(tCloud,vec2(lon/6.2831853+0.5,asin(clamp(n.z,-1.0,1.0))/3.14159265+0.5)).r; }
+float density(vec3 p, float c){ float h=(length(p)-RC0)/(RC1-RC0); float prof=smoothstep(0.0,0.25,h)*smoothstep(1.0,0.45,h);
+  float n=texture(tNoise,p*0.013+vec3(uTime*0.0015)).r*0.6+texture(tNoise,p*0.071).r*0.4;
+  return clamp((c*1.15+prof*0.2-0.62-n*0.55)*4.0,0.0,1.0)*prof; }
+void main(){
+  vec3 col=texture(tColor,vUv).rgb; float dz=texture(tDepth,vUv).r;
+  vec3 rd=normalize(uCamZ+(vUv.x*2.0-1.0)*uCamX+(vUv.y*2.0-1.0)*uCamY);
+  float tScene=dz>=0.99999?1e9:(pow(uLogFar+1.0,dz)-1.0)/dot(rd,normalize(uCamZ));
+  if(uAtmoK<0.001){ gl_FragColor=vec4(col,1.0); return; }
+  float jit=fract(52.9829189*fract(dot(gl_FragCoord.xy,vec2(0.06711056,0.00583715)))+fract(uTime*7.0)*0.0);
+  // ---- clouds: a shell of weather between 2.5 and 9.5 km, marched where the ray crosses it
+  vec2 o=rsi(uEye,rd,RC1), in_=rsi(uEye,rd,RC0);
+  float tA=max(o.x,0.0), tB=o.y; if(in_.x>0.0) tB=min(tB,in_.x); else if(in_.y>0.0 && in_.x<=0.0 && in_.y<1e8) tA=max(tA,in_.y);
+  tB=min(min(tB,tScene),tA+320.0);
+  float cAlpha=0.0, tCloudHit=tScene; vec3 cCol=vec3(0.0);
+  if(tB>tA && o.y>0.0){
+    float dt=(tB-tA)/float(${NC}); float T=1.0; float tw=0.0, ws=0.0;
+    for(int i=0;i<${NC};i++){ float t=tA+(float(i)+jit)*dt; vec3 p=uEye+rd*t; float c=cov(p); if(c<0.3) continue;
+      float d=density(p,c); if(d<0.01) continue;
+      vec3 up=normalize(p); float mu=dot(up,uSun);
+      float sh=exp(-1.6*(density(p+uSun*1.0,c)+density(p+uSun*2.6,c)));
+      float day=smoothstep(-0.1,0.12,mu); vec3 sun=mix(vec3(1.0,0.4,0.16),vec3(1.0,0.97,0.93),smoothstep(-0.02,0.3,mu));
+      vec3 lit=sun*(0.2+sh*1.1)*1.5*day+vec3(0.22,0.3,0.42)*0.6*day+vec3(0.004,0.006,0.012);
+      float a=1.0-exp(-d*dt*1.3); cCol+=T*a*lit; tw+=T*a*t; ws+=T*a; T*=1.0-a; if(T<0.03) break; }
+    cAlpha=(1.0-T)*uAtmoK; if(ws>0.0) tCloudHit=tw/ws; col=col*(1.0-cAlpha)+cCol*uAtmoK; }
+  float tEnd=mix(tScene,min(tCloudHit,tScene),cAlpha);
+  // ---- atmosphere: single scattering (Rayleigh + Mie) along the view ray, lit through the air toward the sun
+  vec2 a=rsi(uEye,rd,RA); float t0=max(a.x,0.0), t1=min(a.y,tEnd);
+  if(t1>t0){
+    float dt=(t1-t0)/float(${NS}); vec3 sR=vec3(0.0), sM=vec3(0.0); float oR=0.0, oM=0.0;
+    for(int i=0;i<${NS};i++){ vec3 p=uEye+rd*(t0+(float(i)+0.5)*dt); float h=max(length(p)-R,-2.0);
+      float air=step(-1.5,length(p)-R);                     // no air inside the planet: pits and through-holes are seen clearly
+      float dR=exp(-h/8.0)*dt*air, dM=exp(-h/1.2)*dt*air; oR+=dR; oM+=dM;
+      vec2 l=rsi(p,uSun,RA); float ldt=l.y/float(${NL}), lR=0.0, lM=0.0;
+      for(int j=0;j<${NL};j++){ vec3 q=p+uSun*(float(j)+0.5)*ldt; float hq=max(length(q)-R,-30.0); lR+=exp(-hq/8.0)*ldt; lM+=exp(-hq/1.2)*ldt; }
+      vec3 att=exp(-(bR*(oR+lR)+bM*1.1*(oM+lM))); sR+=dR*att; sM+=dM*att; }
+    float mu=dot(rd,uSun), g=0.76;
+    float pR=0.0596831*(1.0+mu*mu), pM=0.1193662*((1.0-g*g)*(1.0+mu*mu))/((2.0+g*g)*pow(1.0+g*g-2.0*g*mu,1.5));
+    vec3 trans=exp(-(bR*oR+bM*1.1*oM));
+    col=mix(col,col*trans+15.0*(sR*bR*pR+sM*bM*pM),uAtmoK);
+  }
+  gl_FragColor=vec4(col,1.0);
+}`;
+const DOWN_FS = `uniform sampler2D t; uniform vec2 px; uniform float thr; varying vec2 vUv;
+void main(){ vec3 c=texture2D(t,vUv+px*vec2(-1,-1)).rgb+texture2D(t,vUv+px*vec2(1,-1)).rgb+texture2D(t,vUv+px*vec2(-1,1)).rgb+texture2D(t,vUv+px*vec2(1,1)).rgb; c*=0.25;
+  if(thr>0.0){ float l=max(c.r,max(c.g,c.b)); c*=smoothstep(thr,thr*2.5,l); c=min(c,vec3(10.0)); } gl_FragColor=vec4(c,1.0); }`;
+const UP_FS = `uniform sampler2D t, tAdd; uniform vec2 px; varying vec2 vUv;
+void main(){ vec3 c=texture2D(t,vUv+px*vec2(-1,-1)).rgb+texture2D(t,vUv+px*vec2(1,-1)).rgb+texture2D(t,vUv+px*vec2(-1,1)).rgb+texture2D(t,vUv+px*vec2(1,1)).rgb;
+  gl_FragColor=vec4(c*0.25+texture2D(tAdd,vUv).rgb,1.0); }`;
+// volumetric light: bright pixels smeared away from the sun's screen position
+const RAYS_FS = `uniform sampler2D t; uniform vec2 uSunUv; uniform float uAspect, uK; varying vec2 vUv;
+void main(){ vec2 d=(uSunUv-vUv); float len=length(d*vec2(uAspect,1.0)); vec2 st=d/float(${MOBILE ? 28 : 44})*min(1.0,0.9/max(len,0.001));
+  vec3 acc=vec3(0.0); float w=1.0; vec2 p=vUv; float n=fract(sin(dot(vUv,vec2(12.9898,78.233)))*43758.5453); p+=st*n;
+  for(int i=0;i<${MOBILE ? 28 : 44};i++){ acc+=texture2D(t,p).rgb*w; w*=0.955; p+=st; }
+  gl_FragColor=vec4(acc*uK*0.011,1.0); }`;
+const FINAL_FS = `
+uniform sampler2D tColor, tBloom, tRays, tBright; uniform vec2 uSunUv; uniform vec2 uPx; uniform float uAspect, uSunVis, uTime, uHeat, uFlash, uExposure; varying vec2 vUv;
+vec3 aces(vec3 x){ return clamp((x*(2.51*x+0.03))/(x*(2.43*x+0.59)+0.14),0.0,1.0); }
+float ring(vec2 p, float r, float w){ return smoothstep(w,0.0,abs(length(p)-r)); }
+void main(){
+  vec3 c=texture2D(tColor,vUv).rgb+texture2D(tBloom,vUv).rgb*0.3+texture2D(tRays,vUv).rgb;
+  // sparkles: only the very brightest points (glints off metal and volcanic glass, white-hot rock) throw a small four-point star
+  vec3 sp=vec3(0.0);
+  for(int i=1;i<=5;i++){ float k=float(i), w=exp(-k*0.5); vec2 o=uPx*k*1.7;
+    sp+=w*(max(texture2D(tBright,vUv+vec2(o.x,0.0)).rgb-2.0,0.0)+max(texture2D(tBright,vUv-vec2(o.x,0.0)).rgb-2.0,0.0)+max(texture2D(tBright,vUv+vec2(0.0,o.y)).rgb-2.0,0.0)+max(texture2D(tBright,vUv-vec2(0.0,o.y)).rgb-2.0,0.0)); }
+  c+=sp*0.2;
+  // lens flare: only as bright as the sun is visible (measured from the bright buffer around it)
+  if(uSunVis>0.001){
+    vec2 asp=vec2(uAspect,1.0), p=(vUv-uSunUv)*asp, ax=(vec2(0.5)-uSunUv)*asp; float v=uSunVis;
+    float ang=atan(p.y,p.x), d=length(p);
+    float star=pow(max(0.0,0.5+0.5*sin(ang*6.0+0.6)),8.0)*0.35+pow(max(0.0,0.5+0.5*sin(ang*14.0+uTime*0.15)),20.0)*0.25;
+    vec3 f=vec3(1.0,0.85,0.6)*(0.05/(d*16.0+0.3))*(0.5+star)*v;                       // glare and star points
+    f+=vec3(1.0,0.75,0.45)*exp(-abs(p.y)*90.0)*exp(-abs(p.x)*1.6)*0.35*v;                  // anamorphic streak
+    f+=vec3(0.5,0.7,1.0)*ring(p-ax*0.0,0.42,0.02)*0.05*v*smoothstep(0.2,1.0,v);            // halo
+    for(int i=0;i<5;i++){ float k=float(i); float s=0.35+k*0.38; vec2 q=p-ax*s; float r=0.035+0.02*mod(k*2.3,3.0);
+      vec3 tint=0.5+0.5*cos(6.28318*(vec3(0.0,0.33,0.67)+k*0.21));
+      f+=tint*smoothstep(r,r*0.55,length(q))*0.05*v + tint*ring(q,r,0.006)*0.05*v; }         // ghosts along the axis
+    c+=f*1.2;
+  }
+  c+=vec3(1.0,0.35,0.1)*uHeat*pow(length((vUv-0.5)*vec2(1.0,1.2))*1.25,4.0)*0.5; // re-entry glow at the screen edge
+  c+=vec3(1.0,0.9,0.8)*uFlash;
+  c=aces(c*uExposure); c=pow(c,vec3(1.0/2.2));
+  float vg=length(vUv-0.5); c*=1.0-0.28*vg*vg; c+=(fract(sin(dot(vUv+fract(uTime),vec2(12.9898,78.233)))*43758.5453)-0.5)/255.0;
+  gl_FragColor=vec4(c,1.0); }`;
+
+export const Post = {
+  init(r, cloudTex) {
+    renderer = r;
+    this.uA = { tColor: { value: null }, tDepth: { value: null }, tCloud: { value: cloudTex }, tNoise: { value: noiseVolume(32) }, uEye: { value: new V3() }, uSun: { value: sunDir },
+      uCamX: { value: new V3() }, uCamY: { value: new V3() }, uCamZ: { value: new V3() }, uLogFar: { value: 1 }, uTime: { value: 0 }, uAtmoK: { value: 1 }, uCloudRot: { value: 0 }, uGone: { value: 0 } };
+    this.atmo = mat(ATMO_FS, this.uA);
+    this.down = mat(DOWN_FS, { t: { value: null }, px: { value: new THREE.Vector2() }, thr: { value: 0 } });
+    this.up = mat(UP_FS, { t: { value: null }, tAdd: { value: null }, px: { value: new THREE.Vector2() } });
+    this.rays = mat(RAYS_FS, { t: { value: null }, uSunUv: { value: new THREE.Vector2() }, uAspect: { value: 1 }, uK: { value: 0 } });
+    this.uF = { tColor: { value: null }, tBloom: { value: null }, tRays: { value: null }, tBright: { value: null }, uPx: { value: new THREE.Vector2() }, uSunUv: { value: new THREE.Vector2() }, uAspect: { value: 1 }, uSunVis: { value: 0 }, uTime: { value: 0 }, uHeat: { value: 0 }, uFlash: { value: 0 }, uExposure: { value: 1 } };
+    this.final = mat(FINAL_FS, this.uF);
+    this.vis = 0; this.probe = new Float32Array(4 * 16); this.probeRT = new THREE.WebGLRenderTarget(4, 4, { type: THREE.FloatType, depthBuffer: false });
+    this.probeMat = mat('uniform sampler2D t; uniform vec2 c; uniform vec2 s; varying vec2 vUv; void main(){ gl_FragColor=vec4(texture2D(t,c+(vUv-0.5)*s).rgb,1.0); }', { t: { value: null }, c: { value: new THREE.Vector2() }, s: { value: new THREE.Vector2() } });
+  },
+  resize(w, h) {
+    for (const k of ['scene', 'lit', 'raysRT']) this[k]?.dispose(); (this.chain || []).forEach(t => t.dispose());
+    this.w = w; this.h = h;
+    this.scene = rt(w, h, 'tex'); this.lit = rt(w, h, true);
+    this.chain = []; let cw = w >> 1, ch = h >> 1;
+    for (let i = 0; i < 6 && cw > 8 && ch > 8; i++, cw >>= 1, ch >>= 1) this.chain.push(rt(cw, ch), rt(cw, ch));
+    this.raysRT = rt(w >> 2, h >> 2);
+  },
+  /** draw one frame. world: scene with the sky, sun and Earth; front: scene with the ship (drawn over the atmosphere) */
+  render(world, front, camera, fx) {
+    const r = renderer, A = this.uA;
+    r.setRenderTarget(this.scene); r.clear(); r.render(world, camera);
+    // atmosphere and clouds
+    const t = Math.tan((camera.fov * Math.PI) / 360), e = camera.matrixWorld.elements;
+    A.uCamX.value.set(e[0], e[1], e[2]).multiplyScalar(t * camera.aspect); A.uCamY.value.set(e[4], e[5], e[6]).multiplyScalar(t); A.uCamZ.value.set(-e[8], -e[9], -e[10]);
+    A.tColor.value = this.scene.texture; A.tDepth.value = this.scene.depthTexture; A.uEye.value.copy(eye); A.uLogFar.value = camera.far; A.uTime.value = state.t; A.uAtmoK.value = state.atmoK; A.uCloudRot.value = fx.cloudRot;
+    pass(this.atmo, this.lit);
+    // the ship and its effects, on top
+    r.autoClear = false; r.setRenderTarget(this.lit); r.clearDepth(); r.render(front, camera); r.autoClear = true;
+    // bright pass + bloom chain
+    const C = this.chain, n = C.length / 2;
+    for (let i = 0; i < n; i++) { const src = i ? C[(i - 1) * 2] : this.lit; this.down.uniforms.t.value = src.texture; this.down.uniforms.px.value.set(0.5 / src.width, 0.5 / src.height); this.down.uniforms.thr.value = i ? 0 : 1.15; pass(this.down, C[i * 2]); }
+    for (let i = n - 2; i >= 0; i--) { // upsample, adding each level back in
+      const src = i === n - 2 ? C[(n - 1) * 2] : C[(i + 1) * 2 + 1];
+      this.up.uniforms.t.value = src.texture; this.up.uniforms.tAdd.value = C[i * 2].texture; this.up.uniforms.px.value.set(0.5 / src.width, 0.5 / src.height); pass(this.up, C[i * 2 + 1]);
+    }
+    // where is the sun on screen, and how much of it can be seen?
+    const sp = _v.copy(sunPos).sub(eye).applyMatrix4(camera.matrixWorldInverse), behind = sp.z > 0; sp.applyMatrix4(camera.projectionMatrix);
+    const su = this.uF.uSunUv.value.set(sp.x * 0.5 + 0.5, sp.y * 0.5 + 0.5), on = !behind && Math.abs(sp.x) < 1.6 && Math.abs(sp.y) < 1.6;
+    let target = 0;
+    if (on && Math.abs(sp.x) < 1 && Math.abs(sp.y) < 1) {
+      const ang = Math.atan(fx.sunAngR) / ((camera.fov * Math.PI) / 360) * 0.5; // sun radius as a share of screen height
+      this.probeMat.uniforms.t.value = C[0].texture; this.probeMat.uniforms.c.value.copy(su); this.probeMat.uniforms.s.value.set((ang * 1.2) / camera.aspect, ang * 1.2);
+      pass(this.probeMat, this.probeRT); r.readRenderTargetPixels(this.probeRT, 0, 0, 4, 4, this.probe);
+      let lit = 0; for (let i = 0; i < 16; i++) if (this.probe[i * 4] > 0.5) lit++; target = lit / 16;
+    }
+    this.vis += (target - this.vis) * 0.25;
+    const edge = on ? Math.max(0, 1 - Math.max(0, Math.max(Math.abs(sp.x), Math.abs(sp.y)) - 0.9) / 0.7) : 0;
+    this.rays.uniforms.t.value = C[0].texture; this.rays.uniforms.uSunUv.value.copy(su); this.rays.uniforms.uAspect.value = camera.aspect; this.rays.uniforms.uK.value = edge * fx.rays;
+    pass(this.rays, this.raysRT);
+    const F = this.uF; F.tColor.value = this.lit.texture; F.tBloom.value = C[1].texture; F.tBright.value = C[0].texture; F.uPx.value.set(1 / C[0].width, 1 / C[0].height); F.tRays.value = this.raysRT.texture; F.uAspect.value = camera.aspect; F.uSunVis.value = this.vis * fx.flare; F.uTime.value = state.t; F.uHeat.value = fx.heat; F.uFlash.value = fx.flash; F.uExposure.value = fx.exposure;
+    pass(this.final, null);
+  }
+};
+const _v = new V3();

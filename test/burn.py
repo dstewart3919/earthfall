@@ -1,0 +1,10 @@
+D="(function(lat,lon){return new __ef.V3(Math.cos(lat*Math.PI/180)*Math.cos(lon*Math.PI/180),Math.cos(lat*Math.PI/180)*Math.sin(lon*Math.PI/180),Math.sin(lat*Math.PI/180))})"
+await steps(3); await ef("__ef.setMode('strike')"); await ef("__ef.Destroy.orbit.yaw=-0.4; __ef.Destroy.orbit.pitch=0.3; __ef.Destroy.orbit.dist=6371*3.0"); await steps(5)
+for i in range(5): await ef("__ef.fire('asteroid',"+D+f"({10+i*9},{-30+i*14}))")
+await steps(150); await ef('__ef.settle()'); await steps(3); await shot('b1')
+await ef("__ef.Destroy.orbit.dist=6371*1.5"); await steps(20); await ef('__ef.settle()'); await steps(3); await shot('b2'); await ef("__ef.Destroy.orbit.dist=6371*3.0")
+for i in range(4): await ef("__ef.fire('cracker',"+D+f"({20+i*8},{-40+i*25}))"); await steps(150)
+while (await ef('__ef.state.phase'))=='alive': await steps(10)
+await steps(75); await ef('__ef.settle()'); await shot('b3'); await steps(75); await ef('__ef.settle()'); await shot('b4')
+while (await ef('__ef.state.phase'))!='gone': await steps(5)
+await steps(60); await shot('b5'); await steps(300); await shot('b6'); print(await ef('JSON.stringify(__ef.Destroy.stats())'))

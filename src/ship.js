@@ -1,0 +1,148 @@
+// The Obsidian Dagger (model from rig-motion-lab) and how it flies.
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { R, HOME, V3, eye, sunDir, state, clamp, lerp, sstep, llToDir, LOG_PARS_V, LOG_V, LOG_PARS_F, LOG_F } from './world.js';
+import { altitude, groundAt } from './earth.js';
+
+export const scene = new THREE.Scene(); // drawn after the atmosphere, so the ship is never hazed over
+const sunLight = new THREE.DirectionalLight(0xfff2e0, 3.2), fill = new THREE.HemisphereLight(0x6f8fc0, 0x20242c, 0.9);
+scene.add(sunLight, sunLight.target, fill);
+const holder = new THREE.Group(), tilt = new THREE.Group(); holder.add(tilt); scene.add(holder);
+const M = 0.001; // model metres -> km
+
+// engine glow and re-entry plasma: additive shells that follow the ship
+const glowMat = new THREE.ShaderMaterial({
+  uniforms: { uK: { value: 0 }, uHeat: { value: 0 }, uTime: { value: 0 } }, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide,
+  vertexShader: LOG_PARS_V + `varying vec2 vUv; void main(){ vUv=uv; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0); ` + LOG_V + `}`,
+  fragmentShader: LOG_PARS_F + `varying vec2 vUv; uniform float uK, uTime; void main(){ ` + LOG_F + `
+    float along=vUv.y, side=abs(vUv.x*2.0-1.0); float fl=0.8+0.2*sin(uTime*40.0+along*20.0);
+    float a=pow(1.0-along,1.6)*pow(1.0-side,1.5)*fl*uK; gl_FragColor=vec4(mix(vec3(0.3,0.6,1.0),vec3(1.0,0.95,0.9),pow(1.0-along,4.0))*a*5.0,1.0); }`
+});
+const heatMat = new THREE.ShaderMaterial({
+  uniforms: glowMat.uniforms, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide,
+  vertexShader: LOG_PARS_V + `varying vec3 vP, vN, vV; void main(){ vP=position; vN=normalMatrix*normal; vec4 mv=modelViewMatrix*vec4(position,1.0); vV=-mv.xyz; gl_Position=projectionMatrix*mv; ` + LOG_V + `}`,
+  fragmentShader: LOG_PARS_F + `varying vec3 vP, vN, vV; uniform float uHeat, uTime; void main(){ ` + LOG_F + `
+    float rim=pow(1.0-abs(dot(normalize(vN),normalize(vV))),1.2);
+    float fl=0.75+0.25*sin(uTime*31.0+vP.z*9.0+vP.x*13.0);
+    float nose=smoothstep(0.6,-1.0,vP.z);
+    gl_FragColor=vec4(mix(vec3(1.0,0.3,0.05),vec3(1.0,0.8,0.55),nose)*rim*rim*fl*uHeat*(0.15+nose)*1.4,1.0); }`
+});
+let plume, shell;
+
+export const Ship = {
+  pos: new V3(), q: new THREE.Quaternion(), f: new V3(), u: new V3(), r: new V3(),
+  speed: 0, throttle: 0, boost: false, alt: 0, heat: 0, landed: true,
+  stick: { x: 0, y: 0 }, auto: null, // 'launch' | 'return' | null
+  home: new V3(), camPos: new V3(), camQ: new THREE.Quaternion(), bank: 0, pitchVis: 0, ready: false,
+
+  async init(onProgress) {
+    const g = await new GLTFLoader().loadAsync('assets/dagger.glb'); onProgress();
+    const model = g.scene; model.scale.setScalar(M); model.rotation.y = NOSE_TURN;
+    model.traverse(o => { if (o.isMesh) { o.frustumCulled = false; if (o.material) { o.material.envMapIntensity = 0.6; } } });
+    tilt.add(model);
+    plume = new THREE.Mesh(new THREE.CylinderGeometry(0.0022, 0.0045, 0.03, 12, 1, true), glowMat); plume.rotation.x = -Math.PI / 2; plume.position.set(0, 0.0022, 0.036 + 0.015); tilt.add(plume);
+    shell = new THREE.Mesh(new THREE.SphereGeometry(1, 20, 14), heatMat); shell.scale.set(0.04, 0.009, 0.046); shell.position.z = -0.004; tilt.add(shell);
+    this.reset(); this.ready = true;
+  },
+  reset() {
+    llToDir(HOME.lat, HOME.lon, this.home);
+    const up = this.home, h = groundAt(up);
+    this.pos.copy(up).multiplyScalar(R + h + GEAR);
+    // face roughly toward the sun so it is in view at the start
+    const fwd = new V3().copy(sunDir).addScaledVector(up, -sunDir.dot(up)).normalize().applyAxisAngle(up, -0.5);
+    this.q.setFromRotationMatrix(new THREE.Matrix4().lookAt(new V3(), fwd, up));
+    this.speed = 0; this.throttle = 0; this.landed = true; this.auto = null; this.heat = 0; this.axes(); this.snapCamera();
+  },
+  axes() { this.f.set(0, 0, -1).applyQuaternion(this.q); this.u.set(0, 1, 0).applyQuaternion(this.q); this.r.set(1, 0, 0).applyQuaternion(this.q); },
+  /** top speed grows with altitude, so the same throttle works on the deck and between worlds (km/s) */
+  vmax(alt) { return clamp(0.16 + 0.085 * alt + 0.00004 * alt * alt, 0.16, 30000); },
+
+  update(dt) {
+    const gone = state.phase === 'gone', up = _up.copy(this.pos).normalize(); this.alt = gone ? this.pos.length() : altitude(this.pos);
+    if (gone && this.landed) { this.landed = false; }
+    let yaw = -this.stick.x, pitch = this.stick.y, thr = this.throttle, boost = this.boost;
+    if (this.auto === 'land') { // straight down onto the pad, levelling out
+      const lv = _a.copy(this.f).addScaledVector(up, -this.f.dot(up)).normalize(); this.q.premultiply(_q.setFromUnitVectors(this.f, _b.copy(this.f).lerp(lv, Math.min(1, dt * 2)).normalize())).normalize(); this.axes();
+      this.speed *= Math.exp(-dt * 3); this.pos.addScaledVector(this.f, this.speed * dt).addScaledVector(up, -Math.min(this.alt - GEAR, Math.max(0.004, this.alt * 0.9) * dt));
+      this.alt = altitude(this.pos); this.throttle = 0; this.heat *= 0.9;
+      if (this.alt <= GEAR + 0.0005) { this.landed = true; this.auto = null; this.speed = 0; }
+      this.followCamera(dt, up); return;
+    }
+    if (this.auto) ({ yaw, pitch, thr, boost } = this.autopilot(up, dt));
+    if (this.landed) { if (thr > 0.05) this.landed = false; else { this.speed = 0; if (!gone && Math.abs(this.alt - GEAR) > 0.0005) { this.pos.addScaledVector(up, GEAR - this.alt); this.alt = GEAR; } /* the ground can move under a parked ship */ this.axes(); this.followCamera(dt, up); return; } }
+    // steer
+    const rate = lerp(0.9, 0.5, sstep(50, 2000, this.alt));
+    this.q.multiply(_q.setFromAxisAngle(_Y, yaw * rate * dt)).multiply(_q.setFromAxisAngle(_X, pitch * rate * 0.85 * dt));
+    this.axes();
+    if (this.alt < 3000) { // keep the planet "down"
+      const level = _a.copy(up).addScaledVector(this.f, -up.dot(this.f));
+      if (level.lengthSq() > 0.01) { level.normalize(); const roll = Math.atan2(_b.crossVectors(this.u, level).dot(this.f), this.u.dot(level)); this.q.premultiply(_q.setFromAxisAngle(this.f, roll * Math.min(1, 2.5 * dt))); }
+    }
+    this.q.normalize(); this.axes();
+    this.bank += (yaw * 0.6 - this.bank) * Math.min(1, dt * 3); this.pitchVis += (pitch * 0.12 - this.pitchVis) * Math.min(1, dt * 3);
+    // speed
+    const target = thr * this.vmax(Math.max(0, this.alt)) * (boost ? 3 : 1);
+    this.speed += (target - this.speed) * (1 - Math.exp(-dt * (target > this.speed ? 0.9 : 1.6)));
+    this.pos.addScaledVector(this.f, this.speed * dt);
+    // ground: skim, and settle when slow
+    this.alt = gone ? this.pos.length() : altitude(this.pos);
+    if (this.alt < GEAR) {
+      this.pos.addScaledVector(up, GEAR - this.alt); this.alt = GEAR;
+      if (this.f.dot(up) < 0) { const lv = _a.copy(this.f).addScaledVector(up, -this.f.dot(up)).normalize(); this.q.premultiply(_q.setFromUnitVectors(this.f, lv)); this.axes(); }
+      if (thr < 0.05 && this.speed < 0.05) { this.landed = true; this.speed = 0; }
+    }
+    // re-entry heating: fast and deep in the air
+    const air = Math.exp(-Math.max(0, this.alt) / 22), want = clamp((this.speed - 1.6) / 5, 0, 1) * clamp(air * 6, 0, 1) * (this.alt < 110 ? 1 : 0);
+    this.heat += (want - this.heat) * Math.min(1, dt * 1.5);
+    this.followCamera(dt, up);
+  },
+  autopilot(up, dt) {
+    const alt = this.alt, elev = Math.asin(clamp(this.f.dot(up), -1, 1)); let wantElev = 0, thr = 1, boost = true, yaw = 0;
+    if (this.auto === 'launch') {
+      wantElev = alt < 0.3 ? 0.2 : alt < 120 ? 0.6 : lerp(0.6, 0.0, sstep(120, 400, alt));
+      if (alt > 420) { this.auto = null; this.throttle = 0; thr = 0; boost = false; }
+    } else {
+      const toHome = _a.copy(this.home).multiplyScalar(R + groundAt(this.home)).sub(this.pos), dist = toHome.length();
+      const ang = Math.acos(clamp(up.dot(this.home), -1, 1)), arc = ang * R;
+      // heading: turn toward home along the ground
+      const flat = _b.copy(this.home).addScaledVector(up, -this.home.dot(up)); const fl = _c.copy(this.f).addScaledVector(up, -this.f.dot(up));
+      if (flat.lengthSq() > 1e-10 && fl.lengthSq() > 1e-6) { flat.normalize(); fl.normalize(); yaw = clamp(Math.atan2(_d.crossVectors(fl, flat).dot(up), fl.dot(flat)) * 2.5, -1, 1); }
+      // glide slope: hold a height that shrinks with the distance left
+      const wantAlt = clamp(arc * 0.22, 0.05, 1200) + (arc < 3 ? 0 : 0.15);
+      wantElev = clamp((wantAlt - alt) / Math.max(alt * 0.9, 0.4), -1.0, 0.6);
+      if (Math.abs(yaw) > 0.6 && alt < 2) wantElev = Math.max(wantElev, 0.05);
+      boost = arc > 6; thr = arc < 2 ? clamp(arc / 2, 0.15, 1) : 1;
+      if (arc < 0.4 && alt < 0.8) this.auto = 'land';
+    }
+    if (this.auto) this.throttle = thr;
+    return { yaw, pitch: clamp((wantElev - elev) * 3, -1, 1), thr, boost };
+  },
+  followCamera(dt, up) {
+    holder.position.subVectors(this.pos, eye); holder.quaternion.copy(this.q);
+    tilt.rotation.set(this.pitchVis, 0, -this.bank * 0.7, 'YXZ');
+    const sp = clamp(this.speed / Math.max(this.vmax(Math.max(this.alt, 0)), 0.01), 0, 3);
+    glowMat.uniforms.uK.value = this.landed ? 0.05 : 0.25 + sp * 0.75; glowMat.uniforms.uHeat.value = this.heat; glowMat.uniforms.uTime.value = state.t;
+    if (plume) { plume.scale.y = 0.4 + sp * 0.9; plume.position.z = 0.036 + 0.015 * plume.scale.y; shell.visible = this.heat > 0.01; }
+    // chase camera
+    const back = 0.19 + sp * 0.03, want = _a.copy(this.pos).addScaledVector(this.f, -back).addScaledVector(this.u, 0.05);
+    const k = 1 - Math.exp(-dt * 9); this.camPos.lerp(want, this.landed || dt === 0 ? 1 : 1); // rigid follow keeps the ship steady at any speed
+    this.camQ.slerp(_q.setFromRotationMatrix(_m.lookAt(want, _b.copy(this.pos).addScaledVector(this.f, 0.6), this.u)), k);
+    const ca = state.phase === 'gone' ? 1 : altitude(this.camPos); if (ca < 0.004) this.camPos.addScaledVector(up, 0.004 - ca);
+    // sunlight on the hull: off in the planet's shadow
+    const b = this.pos.dot(sunDir), c = this.pos.lengthSq() - R * R, inShadow = b < 0 && b * b - c > 0 && state.phase !== 'gone';
+    sunLight.intensity += ((inShadow ? 0.05 : 3.2) - sunLight.intensity) * 0.1;
+    sunLight.position.copy(holder.position).addScaledVector(sunDir, 10); sunLight.target.position.copy(holder.position);
+    fill.intensity = this.alt < 60 ? 0.9 : 0.35;
+  },
+  /** put the model where the ship is, relative to the camera (call after the camera has moved) */
+  anchor() { holder.position.subVectors(this.pos, eye); holder.quaternion.copy(this.q); sunLight.position.copy(holder.position).addScaledVector(sunDir, 10); sunLight.target.position.copy(holder.position); },
+  /** the ground may have changed under the ship (damage from destroy mode): sit on it, or stay clear of it */
+  reground() { const up = _up.copy(this.pos).normalize(), a = altitude(this.pos); if (this.landed || a < GEAR) this.pos.addScaledVector(up, GEAR - a); this.snapCamera(); },
+  snapCamera() { this.axes(); this.camPos.copy(this.pos).addScaledVector(this.f, -0.19).addScaledVector(this.u, 0.05); this.camQ.setFromRotationMatrix(_m.lookAt(this.camPos, _b.copy(this.pos).addScaledVector(this.f, 0.6), this.u)); },
+  setVisible(v) { holder.visible = v; },
+  /** where am I? a short label for the HUD */
+  regime() { const a = this.alt; return this.landed ? 'Landed' : a < 12 ? 'Troposphere' : a < 50 ? 'Stratosphere' : a < 100 ? 'Mesosphere' : a < 160 ? 'Kármán line' : a < 2000 ? 'Low orbit' : a < 36000 ? 'High orbit' : 'Deep space'; }
+};
+const NOSE_TURN = Math.PI; // set after checking which way the model's nose points
+const GEAR = 0.006;
+const _up = new V3(), _a = new V3(), _b = new V3(), _c = new V3(), _d = new V3(), _q = new THREE.Quaternion(), _m = new THREE.Matrix4(), _X = new V3(1, 0, 0), _Y = new V3(0, 1, 0);

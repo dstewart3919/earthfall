@@ -1,0 +1,72 @@
+// Terrain deformation: the one record of everything that has been done to the planet's ground.
+// The terrain asks it "how much lower (or higher) is the ground in this direction?" whenever it builds a
+// patch, the ship asks the same thing for collisions, and the shader gets the hottest craters for glow.
+// So an impact made from orbit is the same hole when you fly down into it: there is no second model.
+//
+// Craters are stored analytically (centre, radius, depth), not as a picture, so they are as sharp at
+// 10 m as they are from space. A bore is a crater with steep walls that can be deepened in place.
+import { R, V3, clamp } from './world.js';
+
+function hsh(x, y, z) { let h = (Math.imul(x, 374761393) + Math.imul(y, 668265263) + Math.imul(z, 1274126177)) | 0; h = Math.imul(h ^ (h >>> 13), 1274126177); return ((h ^ (h >>> 16)) >>> 0) / 4294967296; }
+function vn(x, y, z) { const xi = Math.floor(x), yi = Math.floor(y), zi = Math.floor(z), fx = x - xi, fy = y - yi, fz = z - zi, u = fx * fx * (3 - 2 * fx), v = fy * fy * (3 - 2 * fy), w = fz * fz * (3 - 2 * fz), L = (a, b, t) => a + (b - a) * t;
+  return L(L(L(hsh(xi, yi, zi), hsh(xi + 1, yi, zi), u), L(hsh(xi, yi + 1, zi), hsh(xi + 1, yi + 1, zi), u), v), L(L(hsh(xi, yi, zi + 1), hsh(xi + 1, yi, zi + 1), u), L(hsh(xi, yi + 1, zi + 1), hsh(xi + 1, yi + 1, zi + 1), u), v), w); }
+const CELL = 5, NX = 360 / CELL, NY = 180 / CELL; // lookup grid, degrees
+export const Deform = {
+  list: [], // { x, y, z, a (angular radius), r (km), depth (km), rim (km), bore, t0 (time of last heating), big }
+  grid: Array.from({ length: NX * NY }, () => []),
+  maxCut: 0, // deepest cut so far, km
+  cellOf(x, y, z) { const i = clamp(Math.floor((Math.atan2(y, x) * 180 / Math.PI + 180) / CELL), 0, NX - 1), j = clamp(Math.floor((Math.asin(clamp(z, -1, 1)) * 180 / Math.PI + 90) / CELL), 0, NY - 1); return j * NX + i; },
+  /** add a crater. radius and depth in km. Returns it. */
+  add(dir, r, depth, now, bore = false) {
+    // a hit inside an existing crater digs that one deeper instead; big rocks dig a third of the way to the core each time
+    if (!bore) for (const c of this.grid[this.cellOf(dir.x, dir.y, dir.z)]) if (!c.bore && c.r >= r * 0.6 && Math.hypot(c.x - dir.x, c.y - dir.y, c.z - dir.z) < c.a * 0.5) { this.dig(c, r > 100 ? R * 0.34 : depth, now); return c; }
+    const c = { seed: Math.random() * 90, x: dir.x, y: dir.y, z: dir.z, r, a: r / R, total: 0, depth: 0, rim: bore ? 0 : Math.min(depth * 0.1, 6), bore, t0: now, through: false }; this.dig(c, depth, now);
+    this.list.push(c);
+    // file it under every grid cell it can affect (out to 2.6 radii, where the scorch ends)
+    const reach = c.a * 2.6 + 0.075, cr = Math.cos(Math.min(reach, Math.PI));
+    for (let j = 0; j < NY; j++) { const la = ((j + 0.5) * CELL - 90) * Math.PI / 180, cl = Math.cos(la), sl = Math.sin(la);
+      for (let i = 0; i < NX; i++) { const lo = ((i + 0.5) * CELL - 180) * Math.PI / 180; if (cl * Math.cos(lo) * c.x + cl * Math.sin(lo) * c.y + sl * c.z >= cr) this.grid[j * NX + i].push(c); } }
+    return c;
+  },
+  /** a beam held on one spot: deepen the bore that is already there, or start one */
+  bore(dir, r, addDepth, now) {
+    for (const c of this.grid[this.cellOf(dir.x, dir.y, dir.z)]) if (c.bore && Math.hypot(c.x - dir.x, c.y - dir.y, c.z - dir.z) < c.a * 0.4) { this.dig(c, addDepth, now); return c; }
+    return this.add(dir, r, addDepth, now, true);
+  },
+  /** deepen a crater. The pit itself stops near the planet's centre; keep digging and it comes out the far side */
+  dig(c, more, now) {
+    c.total += more; c.depth = Math.min(c.total, R * 0.97); c.t0 = now; this.maxCut = Math.max(this.maxCut, c.depth);
+    if (!c.through && c.total >= R * 1.98) { c.through = true; c.rho = c.bore ? c.r : c.r * 0.5; this.tunnels.push(c); } // a hole clean through
+  },
+  tunnels: [],
+  /** distance to the wall if point p (km, planet-centred) is inside a through-hole, else -1 */
+  inTunnel(p) { for (const c of this.tunnels) { const k = p.x * c.x + p.y * c.y + p.z * c.z, d = Math.hypot(p.x - c.x * k, p.y - c.y * k, p.z - c.z * k); if (d < c.rho) return c.rho - d; } return -1; },
+  /** ground change along a unit direction: out.cut (km lower), out.rim (km higher), out.burn (0..1 scorched), out.r (size of the crater that matters most, km) */
+  sample(x, y, z, out) {
+    out.cut = out.rim = out.burn = 0; out.r = 0;
+    const L = this.grid[this.cellOf(x, y, z)];
+    for (let k = 0; k < L.length; k++) {
+      const c = L[k]; let t = Math.hypot(x - c.x, y - c.y, z - c.z) / c.a; // distance in crater radii
+      if (t >= 3.4) continue;
+      let chunk = 0;
+      if (!c.bore && c.r > 12) { // a real hole is not a bowl: the edge is ragged where slabs came away, and the walls drop in broken steps
+        const px = (x - c.x) / c.a, py = (y - c.y) / c.a, pz = (z - c.z) / c.a, s = c.seed;
+        const lobe = vn(px * 1.5 + s, py * 1.5 + s * 1.7, pz * 1.5 + s * 0.6), bite = vn(px * 4.2 + s * 2.1, py * 4.2 + s, pz * 4.2 + s * 1.3);
+        t = t * (0.72 + 0.56 * lobe) + (bite - 0.5) * 0.22; if (t < 0) t = 0; chunk = bite;
+      }
+      if (t >= 2.6) continue;
+      if (t < 1) { const u = 1 - (c.bore ? t * t * t * t : t * t); let p = c.bore ? u : u * u;
+        if (!c.bore && c.r > 12) { const st = Math.min(1, Math.floor(p * 5 + chunk * 1.6) / 5 + 0.04); p = p + (st - p) * 0.6; } // blocks missing, not a smooth slope
+        const d = c.depth * p; if (d > out.cut) { out.cut = d; out.r = c.r; } }
+      if (c.rim) { const e = (t - 1.05) / 0.24, h = c.rim * Math.exp(-e * e); if (h > out.rim) out.rim = h; }
+      const b = t < 1.15 ? 1 : 1 - (t - 1.15) / 1.45; if (b > out.burn) out.burn = b;
+      if (!out.r) out.r = c.r;
+    }
+    if (out.cut > 0.02) out.rim *= Math.max(0, 1 - out.cut / (out.rim + 0.02)); // no rim standing inside another hole
+    return out;
+  },
+  /** how hot is a crater now? fresh ones glow, big ones stay molten for good */
+  heat(c, now) { const age = now - c.t0, tau = 20 + Math.min(c.r, 400) * 0.25; return Math.max(c.r > 80 || c.depth > 60 ? 0.3 : 0, Math.exp(-age / tau)); },
+  clear() { this.list.length = 0; this.tunnels.length = 0; this.grid.forEach(g => (g.length = 0)); this.maxCut = 0; }
+};
+export const _dv = new V3();
