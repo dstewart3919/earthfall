@@ -10,6 +10,7 @@ export const WAVE_V = `uniform vec4 uWv[${N}], uWvP[${N}]; uniform int uWvN;
 float waveLift(vec3 up){ float h=0.0; for(int i=0;i<${N};i++){ if(i>=uWvN) break; float d=(acos(clamp(dot(up,uWv[i].xyz),-1.0,1.0))-uWv[i].w)/uWvP[i].x; h+=uWvP[i].w*exp(-d*d*1.4)-uWvP[i].w*0.35*exp(-(d+2.2)*(d+2.2)*0.6); } return h; }`;
 export const WAVE_GLSL = `uniform vec4 uWv[${N}], uWvP[${N}]; uniform vec3 uWvC[${N}]; uniform int uWvN;   // direction + how far out it is; width, strength, heat, height
 void wavesOver(inout vec3 col, vec3 up, float water, float shade){
+  float room=0.72; // several fronts on one spot share this, so many hits do not add up to a solid white ring
   for(int i=0;i<${N};i++){ if(i>=uWvN) break; vec4 W=uWv[i], P=uWvP[i]; float c=clamp(dot(up,W.xyz),-1.0,1.0), ang=acos(c), d0=(ang-W.w)/P.x; if(d0>3.0 || d0<-16.0) continue;
     vec3 away=(up*c-W.xyz)/max(sqrt(1.0-c*c),1e-3), e1=normalize(cross(W.xyz,vec3(0.31,0.17,0.93))), e2=cross(W.xyz,e1); vec2 az=vec2(dot(away,e1),dot(away,e2));
     float n1=vno(up*21.0+float(i)*7.0), n2=vno(up*78.0+float(i)*3.0), n3=vno(up*240.0+float(i)*5.0), d=d0+(n1-0.5)*2.6+(n2-0.5)*1.5+(n3-0.5)*0.7;                       // the front is ragged: it runs ahead in tongues
@@ -18,7 +19,7 @@ void wavesOver(inout vec3 col, vec3 up, float water, float shade){
     float sun=max(dot(up,uSun),0.0)*shade;
     col*=1.0+clamp(-dot(away,uSun)*d*exp(-d*d)*3.2,-0.7,1.3)*P.y;                                                            // the slope of the swell, lit from the sun's side
     vec3 dust=mix(vec3(0.21,0.165,0.125),vec3(0.36,0.45,0.50),water)*(sun*1.7+0.05);
-    col=mix(col,dust,clamp(P.y*(front*0.42+wake*(0.06+0.62*st)),0.0,0.72));
+    float veil=clamp(P.y*(front*0.42+wake*(0.06+0.62*st)),0.0,room); room-=veil*0.85; col=mix(col,dust,veil);
     float hot=P.z*(front*(0.35+1.1*n2*n2)+wake*st*0.40); col+=uWvC[i]*hot; } }
 `;
 /** screen-space: where to look instead, for the pixel whose ray is rd. Needs uEye (the world's own units), uCamX, uCamY */
@@ -48,7 +49,7 @@ export function makeWaves() {
     pulse(at, k, delay = 0) { if (k < 0.05) return; if (pulses.length >= NP) { let m = 0; pulses.forEach((p, i) => { if (now(p) < now(pulses[m])) m = i; }); if (now(pulses[m]) > k) return; pulses.splice(m, 1); }
       pulses.push({ p: new V3().copy(at), k, t: -delay, life: 1.0 + 0.6 * Math.min(k, 1.6), w: 0.06 + 0.085 * Math.min(k, 1.6) }); },
     /** dir: where. a0: angle it starts at. reach: how much further it runs (radians). k: strength. heat: how hot near the crater */
-    hit(dir, a0, reach, k = 1, col = [1, 0.42, 0.1], heat = 1) { if (list.length >= N) { let m = 0; list.forEach((w, i) => { if (left(w) < left(list[m])) m = i; }); if (left(list[m]) > k * reach) return; list.splice(m, 1); }
+    hit(dir, a0, reach, k = 1, col = [1, 0.42, 0.1], heat = 1) { const same = list.find(w => w.t < 1.6 && w.d.dot(dir) > 0.995 && w.reach >= reach * 0.5); if (same) { same.k = Math.max(same.k, k); return; } /* hits raining on one spot share a front */ if (list.length >= N) { let m = 0; list.forEach((w, i) => { if (left(w) < left(list[m])) m = i; }); if (left(list[m]) > k * reach) return; list.splice(m, 1); }
       list.push({ d: new V3().copy(dir), a0, reach, k, col, heat, t: 0, tau: 1.3 + reach * 1.25, w: clamp(0.008 + reach * 0.0095, 0.006, 0.034) }); },
     clear() { list.length = pulses.length = 0; U.uWvN.value = 0; },
     update(dt) { for (let i = pulses.length - 1; i >= 0; i--) if ((pulses[i].t += dt) > pulses[i].life) pulses.splice(i, 1);

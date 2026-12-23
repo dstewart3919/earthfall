@@ -10,13 +10,14 @@ import { makeCutter } from './cutter.js';
 import * as Jag from './jag.js';
 import { makeSmoke } from './smoke.js';
 import { makeBillow } from './billow.js';
+import { makeEmbers } from './embers.js';
 import { S as SHADE, SHADE_V, SHADE_F, LAYER } from './shadow.js';
 import { dent, ballHitsMesh, rayHitsMesh, Debris, Dust } from './shards.js';
 import { ROCK_GLSL, tRock } from './pom.js';
 import { STRIDE, generateRock } from './vendor/rock-smasher/js/rock.js';
 
 export function makeDestroy(B) {
-const { eye, state, Deform, Fire, Weather, Lava } = B, Earth = B.ground, Core = makeCore(eye), Cutter = makeCutter(B), Smoke = makeSmoke(B), Billow = makeBillow(B.eye), TOP = R + B.top; // Earth: the ground of this world, whichever it is
+const { eye, state, Deform, Fire, Weather, Lava } = B, Earth = B.ground, Core = makeCore(eye), Cutter = makeCutter(B), Smoke = makeSmoke(B), Billow = makeBillow(B.eye), Embers = makeEmbers(B.eye), TOP = R + B.top; // Earth: the ground of this world, whichever it is
 
 const group = new THREE.Group(); group.scale.setScalar(B.s); // lives in the world scene; positions are camera-relative
 const orbit = { yaw: 0, pitch: 0.3, dist: R * 3.4, q: new THREE.Quaternion() };
@@ -72,7 +73,7 @@ const HEALTH = 5; // how much punishment the planet takes (1 = the old amount)
 // fire eats the ground (fire.js) and the one deformation record hands that to the terrain and the ship
 Deform.extra = (x, y, z) => Fire.meltAt(x, y, z);
 Fire.onMelt = (dir, ang) => { Deform.melted = true; Deform.maxCut = Math.max(Deform.maxCut, 120); Earth.invalidate(_a.set(dir.x, dir.y, dir.z), ang); };
-function hurt(amount) { if (state.phase !== 'alive') return; state.integ = Math.max(0, state.integ - amount / HEALTH); if (state.integ < 1e-6) { state.integ = 0; state.phase = 'cracking'; crackT = 0; Fire.eat = false; if (!plan) planFracture(); } }
+function hurt(amount) { if (state.phase !== 'alive') return; state.integ = Math.max(0, state.integ - amount / HEALTH); if (state.integ < 1e-6) { state.integ = 0; state.phase = 'cracking'; crackT = -(ignite = 5.2 * (1 - 0.5 * Math.min(1, Fire.burning))); Fire.eat = false; if (!plan) planFracture(); } }
 /** a shockwave over the ground (waves.js): size is how far it runs, km. from: where it starts. k: how strong */
 function shock(dir, size, col = [1, 0.42, 0.1], k = 0.8, from = size * 0.1) { B.Waves.hit(dir, from / R, Math.min(3.0, size / R), k, col, 1); }
 /** the blast as it reaches the camera: a ripple across the whole screen, by how big the hit is and how near it is */
@@ -325,7 +326,8 @@ function startBlast() {
 // where the ship is, for the strike view: a green dot that stays the same size on screen
 const marker = new THREE.Mesh(new THREE.SphereGeometry(1, 16, 12), new THREE.MeshBasicMaterial({ color: 0x4dff88 })); marker.visible = false; group.add(marker);
 function showShip(where, on) { marker.visible = on; if (!on) return; const pos = B.toLocal(where, _c); marker.position.subVectors(pos, eye); marker.scale.setScalar(marker.position.length() * 0.008 * (1 + 0.25 * Math.sin(state.t * 5))); }
-let crackT = 0, chunks = null, core = null, goneT = 0, debris = null;
+let ignite = 5.2, crackT = 0, // seconds the fire takes to run round the world; crackT counts up to 0 while it does, then the cracks open
+  chunks = null, core = null, goneT = 0, debris = null;
 const FAR = R * 22, GM = 5.5e8, MAX_PIECES = MOBILE ? 130 : 240, _c = new V3(); // the core's pull, km3/s2: slow pieces fall back, fast ones escape
 function rubble() { if (!debris) debris = new Debris(group, Earth.U.tGround, Earth.U.uSun, eye); return debris; }
 function shatter(P) { if (P.gen < 5 && P.part.nTri > 24 && chunks.length < MAX_PIECES) { P.kidSites = P.gen < 2 ? P.kidSites : null; P.splitAt = 0; } }
@@ -334,16 +336,21 @@ function burst(at, n, vel, count, heat) { // rubble thrown from a point of impac
 const _d = new V3(), _e = new V3();
 const chunkMat = new THREE.ShaderMaterial({
   side: THREE.DoubleSide,
-  uniforms: { ...Earth.U, ...SHADE, tRock, uOff: { value: new V3() }, uCrack: { value: 1 }, uHot: { value: 1 }, uWarm: { value: 1 } },
+  uniforms: { ...Earth.U, ...SHADE, tRock, uOff: { value: new V3() }, uCrack: { value: 1 }, uHot: { value: 1 }, uWarm: { value: 1 }, uSkinCool: { value: 0 } },
   vertexShader: LOG_PARS_V + SHADE_V + `attribute float aSkin, aBurn; attribute vec3 aQ; uniform vec3 uSun; varying vec2 vUv; varying vec3 vQ, vNo, vVo, vLo; varying float vSkin, vBurn; void main(){ vUv=uv; vSkin=aSkin; vBurn=aBurn; mat3 M3=mat3(modelMatrix); vNo=normal; vec4 wp4=modelMatrix*vec4(position,1.0); vSh=(uShM*wp4).xyz; vVo=(cameraPosition-wp4.xyz)*M3; vLo=uSun*M3; vQ=aQ; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0); ` + LOG_V + `}`,
   // The outside of a piece is drawn by the very shader that drew the ground (Earth.GROUND_GLSL), from the same textures,
   // fire, scars and depth of damage, so nothing changes when the planet comes apart. A piece turns, so the light is
   // turned into its own space: gSun stands in for uSun.
   fragmentShader: LOG_PARS_F + Earth.GROUND_GLSL.replace('uniform vec3 uSun, uOff;', 'uniform vec3 uOff; vec3 gSun;').replace(/\buSun\b/g, 'gSun') + `
 ` + SHADE_F + `
-uniform float uHot, uWarm; varying vec2 vUv; varying vec3 vQ, vNo, vVo, vLo; varying float vSkin, vBurn;
-void main(){ if(bored(vQ*${R}.0)) discard; ` + LOG_F + ` gSun=normalize(vLo);   // holes drilled through the planet go through its pieces gShade=sunShade();
-  if(vSkin>0.5){ gl_FragColor=vec4(shadeGround(vUv,normalize(vNo),normalize(vQ),vQ*${R}.0,0.0,length(vVo),normalize(vVo),max(vSkin-1.0,0.0)*${R}.0,clamp(vBurn,0.0,1.0)),1.0); gl_FragColor.a=1.0+gEm; return; }
+uniform float uHot, uWarm, uSkinCool; varying vec2 vUv; varying vec3 vQ, vNo, vVo, vLo; varying float vSkin, vBurn;
+void main(){ if(bored(vQ*${R}.0)) discard; ` + LOG_F + ` gSun=normalize(vLo); gShade=sunShade();   /* holes drilled through the planet go through its pieces */
+  if(vSkin>0.5){ vec3 up=normalize(vQ), Vs=normalize(vVo), Ns=normalize(vNo);
+    // the burning skin sets, patch by patch, into a charred crust: glowing cracks between the plates at first, then cold
+    float ck=smoothstep(0.0,0.30,uSkinCool*1.3-0.55*vno(up*5.0)-0.40*vno(up*19.0)); vec3 c=vec3(0.0); float g=0.0;
+    if(ck<0.996){ c=shadeGround(vUv,Ns,up,vQ*${R}.0,0.0,length(vVo),Vs,max(vSkin-1.0,0.0)*${R}.0,clamp(vBurn,0.0,1.0)); g=gEm; }
+    if(ck>0.004){ gEm=0.0; Rk rk=rkMat(vQ,Ns,Vs,gSun,0.0,3.1,0.085); rk.sh*=gShade; rk.alb*=mix(1.0,0.45+0.5*vno(up*11.0),1.0-rk.hot); float ht=clamp(1.25-uSkinCool*1.45+0.35*(vno(up*7.0)-0.5),0.0,1.0)*(1.0-smoothstep(0.86,1.0,uSkinCool)); vec3 k=rockLit(rk,Vs,gSun,0.0,ht,0.05); c=mix(c,k,ck); g=mix(g,gEm,ck); }
+    gl_FragColor=vec4(c,1.0+g); return; }
   // fracture faces: rock-smasher materials with parallax (pom.js), in layers by depth: broken crust, basalt, plates of
   // magma crust with molten cracks, and obsidian shot through with molten veins near the core. The cracks cool from white-orange to dull bronze.
   vec3 face=vec3(0.0);
@@ -447,18 +454,29 @@ function splitPiece(P) {
   return P.kids.map(p => pieceFromSoup(p, P));
 }
 function flashAt(off, size) { Billow.crack(off, _a.copy(off).normalize(), size); } // burning gas where a piece breaks
+/** while the fire runs round the world: flames leap along its front, and embers rise off everything already burning */
+let spit = 0, waft = 0; const _s1 = new V3(), _s2 = new V3();
+function burnUp(dt) {
+  const k = 1 + crackT / ignite;
+  if (k < 1) { spit += dt * (MOBILE ? 17 : 30); while (spit >= 1) { spit -= 1; const a = clamp((k - rand(0.04, 0.16)) / 0.74, 0.02, 1) * Math.PI, n = side(hitDir, a); // on the front, all round it
+      Billow.add(_s1.copy(n).multiplyScalar(R + 60), _s2.copy(n).multiplyScalar(rand(180, 520)).addScaledVector(_d.randomDirection(), 160), 110, rand(330, 620), rand(1.1, 2.1), rand(0.7, 1.05), Math.random() < 0.5 ? 1.1 : 0, 1.2); } }
+  waft += dt * (MOBILE ? 80 : 200) * clamp(k, 0, 1); while (waft >= 1) { waft -= 1; const n = _s1.randomDirection(); if (n.angleTo(hitDir) > k * Math.PI * 1.2) continue; _s2.copy(n).multiplyScalar(rand(90, 420)).addScaledVector(_d.randomDirection(), 120); Embers.add(n.multiplyScalar(R + 20), _s2, rand(38, 95), rand(2.2, 5)); } }
+/** and off the hot skin of the pieces, for as long as it stays hot */
+function shedEmbers(dt) {
+  const heat = Math.exp(-goneT / 16); if (heat < 0.03 || !chunks.length) return; waft = Math.min(40, waft + dt * (MOBILE ? 130 : 330) * heat);
+  while (waft >= 1) { waft -= 1; const c = chunks[(Math.random() * chunks.length) | 0], k = ((Math.random() * c.nv) | 0) * 3; _s1.set(c.pos[k], c.pos[k + 1], c.pos[k + 2]).applyQuaternion(c.m.quaternion); _s2.copy(_s1).normalize().multiplyScalar(rand(40, 260)).addScaledVector(_d.randomDirection(), 130).add(c.v); Embers.add(_s1.add(c.off), _s2, rand(32, 92), rand(2.5, 6.5)); } }
 function update(dt, camera) {
   state.shake = Math.max(0, state.shake - dt * 1.2);
   for (let i = items.length - 1; i >= 0; i--) if (items[i].update(dt) === false) items.splice(i, 1);
-  light.position.copy(sunDir).multiplyScalar(10); Core.tick(dt); B.Waves.update(dt); Earth.coolScars(dt); Earth.setHeat(Deform.list, state.t); if (state.phase !== 'gone') Fire.update(dt, state.t); else Fire.fade(dt); Billow.update(dt, camera); if (state.phase === 'alive') flooding = Deform.flood(dt); if (flooding) for (const c of flooding) Earth.invalidate(_a.set(c.x, c.y, c.z), c.a * 2.2);
+  light.position.copy(sunDir).multiplyScalar(10); Core.tick(dt); B.Waves.update(dt); Earth.coolScars(dt); Earth.setHeat(Deform.list, state.t); if (state.phase !== 'gone') Fire.update(dt, state.t); else Fire.fade(dt); Billow.update(dt, camera); Embers.update(dt, state.t, innerHeight * Math.min(devicePixelRatio, 1.5) * 0.5 * camera.projectionMatrix.elements[5] * B.s); if (state.phase === 'alive') flooding = Deform.flood(dt); if (flooding) for (const c of flooding) Earth.invalidate(_a.set(c.x, c.y, c.z), c.a * 2.2);
   Smoke.update(dt, camera, innerHeight * Math.min(devicePixelRatio, 1.5), flooding); flooding = null; if (debris && state.phase !== 'gone') debris.update(dt, 4e8, groundR); // rubble thrown up by impacts falls back
   if (state.phase === 'cracking') {
-    crackT += dt; state.crack = clamp(crackT / 5, 0, 1); prepare(dt); ahead(); Fire.engulf(state.crack, state.t); state.shake = Math.max(state.shake, state.crack * 0.8);
-    if (crackT > 5.6 && ready()) { Fire.engulf(1, state.t, true); Fire.upload(); state.phase = 'gone'; goneT = 0; chunks = buildChunks(); rubble(); if (!dust) dust = new Dust(group, Earth.U.uSun, eye, B.s); if (!crumbs) makeCrumbs();
+    crackT += dt; state.crack = clamp(crackT / 5, 0, 1); prepare(dt); ahead(); Fire.engulf(clamp(1 + crackT / ignite, 0, 1), state.t, false, hitDir); state.shake = Math.max(state.shake, state.crack * 0.8, 0.12); burnUp(dt);
+    if (crackT > 5.6 && ready()) { Fire.engulf(1, state.t, true, hitDir); Fire.upload(); state.phase = 'gone'; goneT = 0; chunks = buildChunks(); rubble(); if (!dust) dust = new Dust(group, Earth.U.uSun, eye, B.s); if (!crumbs) makeCrumbs();
       Core.start(group); core = true; startBlast(); }
   }
   if (state.phase === 'gone') {
-    goneT += dt; state.atmoK = Math.max(0, 1 - goneT / 1.5); const hot = Math.max(0, 1 - goneT / 14); chunkMat.uniforms.uHot.value = hot; chunkMat.uniforms.uWarm.value = 0.12 + 0.88 * Math.exp(-goneT / 45); chunkMat.uniforms.uCrack.value = goneT < 14 ? Math.max(0, 1 - goneT / 14) : 0;
+    goneT += dt; state.atmoK = Math.max(0, 1 - goneT / 1.5); const hot = Math.max(0, 1 - goneT / 14); chunkMat.uniforms.uHot.value = hot; chunkMat.uniforms.uWarm.value = 0.05 + 0.95 * Math.exp(-goneT / 32); { const c = clamp((goneT - 5) / 45, 0, 1); chunkMat.uniforms.uSkinCool.value = c * c * (3 - 2 * c); } chunkMat.uniforms.uCrack.value = goneT < 14 ? Math.max(0, 1 - goneT / 14) : 0;
     Cutter.tick(); let split = 0; // at most one piece breaks per frame, to keep the frame rate
     for (let i = chunks.length - 1; i >= 0; i--) { const c = chunks[i];
       if (goneT > c.splitAt && !c.kids) askKids(c); else if (goneT > c.splitAt && !split) { split = 1; const kids = splitPiece(c); if (kids[0] !== c) { chunks.splice(i, 1, ...kids); continue; } c.splitAt = 1e9; }
@@ -488,18 +506,18 @@ function update(dt, camera) {
         const at = _c.copy(B.off).addScaledVector(n, B.rad * 0.5); burst(at, n, _b.copy(A.v).add(B.v).multiplyScalar(0.5), Math.min(12, 3 + -vr / 40), hot * 0.6); flashAt(at.clone(), Math.min(A.rad, B.rad) * 0.22); biteAt(A, at, A.rad * 0.4, A.rad * 0.09); biteAt(B, at, B.rad * 0.4, B.rad * 0.09); dust.puff(at, _b, 260);
         A.safe = B.safe = goneT + 0.8; shatter(ma < mb ? A : B); if (vr < -150) shatter(ma < mb ? B : A); A.w = Math.min(1.2, A.w + rand(0, 0.3)); B.w = Math.min(1.2, B.w + rand(0, 0.3)); break; } }
     debris.update(sdt, GM, Core.CORE_R * 0.97); crumble(sdt);
-    Core.update(goneT, dt);
+    Core.update(goneT, dt); shedEmbers(dt);
   }
 }
 /** the planet was destroyed in destroy mode: leave its wreckage for the flight view */
 function blowUp() { if (state.phase === 'gone') return; state.integ = 0; state.phase = 'cracking'; crackT = 5.7; }
 const stats = () => ({ pieces: chunks ? chunks.length : 0, tris: chunks ? chunks.reduce((n, c) => n + c.nv / 3, 0) : 0, debris: debris ? debris.live : 0, cutOn: Cutter.where });
-group.add(Smoke.mesh, Billow.mesh);
+group.add(Smoke.mesh, Billow.mesh, Embers.mesh);
 const fixtures = new Set(group.children); // what is always there; everything else in the group belongs to a weapon or an effect
 function rebuild() {
   items.length = 0; shields.length = 0; Weapons.beam = null; // whatever is still falling, burning or flying is called off
   if (chunks) { chunks.forEach(c => { group.remove(c.m); c.m.geometry.dispose(); }); chunks = null; } if (core) { Core.stop(group); core = null; } if (debris) { debris.dispose(); debris = null; } if (crumbs) { crumbs.dispose(); crumbs = null; }
-  dropAhead(); if (dust) { dust.dispose(); dust = null; } Billow.clear(); plan = null; Cutter.cancel(); Earth.U.uN1.value = 0; state.integ = 1; state.phase = 'alive'; state.crack = 0; state.atmoK = 1; Weather.clear(); Smoke.clear(); Earth.restore();
+  dropAhead(); if (dust) { dust.dispose(); dust = null; } Billow.clear(); Embers.clear(); plan = null; Cutter.cancel(); Earth.U.uN1.value = 0; state.integ = 1; state.phase = 'alive'; state.crack = 0; state.atmoK = 1; Weather.clear(); Smoke.clear(); Earth.restore();
   for (const c of [...group.children]) if (!fixtures.has(c)) group.remove(c);
 }
 /** one of everything that is only drawn once something has been hit, or once the world has burst. main.js draws them once, out of sight,
@@ -507,7 +525,7 @@ function rebuild() {
 let kit = null;
 function warmKit() {
   kit = new THREE.Group(); const tiny = new THREE.BufferGeometry(); for (const [n, k] of [['position', 3], ['normal', 3], ['uv', 2], ['aSkin', 1], ['aQ', 3], ['aBurn', 1]]) tiny.setAttribute(n, new THREE.BufferAttribute(new Float32Array(3 * k).fill(0.5), k));
-  const add = (g, m) => { const o = new THREE.Mesh(g, m); o.layers.enable(LAYER); kit.add(o); }; add(tiny, chunkMat); add(Billow.mesh.geometry, Billow.mesh.material); add(ball, diskMat); add(ball, glow(1, 1, 1)); add(ball, rockMat); add(new THREE.CylinderGeometry(1, 1, 1, 6, 1, true), glow(1, 1, 1));
+  const add = (g, m) => { const o = new THREE.Mesh(g, m); o.layers.enable(LAYER); kit.add(o); }; add(tiny, chunkMat); add(Billow.mesh.geometry, Billow.mesh.material); kit.add(new THREE.Points(tiny, Embers.mesh.material)); add(ball, diskMat); add(ball, glow(1, 1, 1)); add(ball, rockMat); add(new THREE.CylinderGeometry(1, 1, 1, 6, 1, true), glow(1, 1, 1));
   new Debris(kit, Earth.U.tGround, Earth.U.uSun, eye); new Dust(kit, Earth.U.uSun, eye, B.s); Core.start(kit); kit.traverse(o => { o.frustumCulled = false; }); return kit;
 }
 const warmDone = () => Core.stop(kit); // the rest stays, unseen, so the shaders are not thrown away

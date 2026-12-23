@@ -41,7 +41,7 @@ const Fire = {
   advance(dt, now) { for (let q = this.fronts.length - 1; q >= 0; q--) { const F = this.fronts[q]; F.t += dt; const r = F.r0 + (F.r1 - F.r0) * Math.min(1, (1 - Math.exp(-F.t / F.tau)) * 1.04); this.fed = now;
       while (F.n < F.cells.length && F.cells[F.n][0] <= r) { const [e, k] = F.cells[F.n++], far = clamp((e - F.r0) / (F.r1 - F.r0), 0, 1); this.fuel[k] = Math.max(this.fuel[k], F.fuel * (1 - 0.35 * far)); if (this.f[k] < 0.45) this.f[k] = 0.45; if (e > F.r0 * 1.5) this.thin[k] = Math.min(this.thin[k], 0.22); } // far out it burns the skin, it does not eat the ground away
       if (F.n >= F.cells.length || F.t > F.tau * 5) this.fronts.splice(q, 1); } },
-  reset() { this.fronts.length = 0; if (this.thin) this.thin.fill(1); this.fed = -1e9; this.melt.fill(0); this.shown.fill(0); this.eat = true; this.f.fill(0); this.ch.fill(0); this.fuel.set(this.fuel0); this.active = false; this.burning = 0; this.upload(); },
+  reset() { this.fronts.length = 0; this.order = null; if (this.thin) this.thin.fill(1); this.fed = -1e9; this.melt.fill(0); this.shown.fill(0); this.eat = true; this.f.fill(0); this.ch.fill(0); this.fuel.set(this.fuel0); this.active = false; this.burning = 0; this.upload(); },
   ignite(dir, ang, amt, now) {
     const la = Math.asin(clamp(dir.z, -1, 1)), lo = Math.atan2(dir.y, dir.x), cr = Math.cos(ang);
     const j0 = Math.max(0, Math.floor(((la - ang) / Math.PI + 0.5) * H)), j1 = Math.min(H - 1, Math.floor(((la + ang) / Math.PI + 0.5) * H));
@@ -53,13 +53,16 @@ const Fire = {
   },
   /** the end: fire takes the whole planet, sea and all. k runs 0..1 while the cracks open */
   /** after the break-up nothing spreads any more: what burns on the pieces dies down to embers */
-  fade(dt) { this.fadeT = (this.fadeT || 0) + dt; if (this.fadeT < 0.25) return; const k = Math.exp(-this.fadeT / 20); this.fadeT = 0; for (let n = 0; n < N; n++) this.f[n] = 0.15 + (this.f[n] - 0.15) * k; this.upload(); },
-  engulf(k, now, all = false) {
+  fade(dt) { this.fadeT = (this.fadeT || 0) + dt; if (this.fadeT < 0.25) return; const d = this.fadeT; this.fadeT = 0; for (let n = 0; n < N; n++) { this.f[n] *= Math.exp(-d / (7 + 20 * (this.rnd ? this.rnd[n] : 0.5))); this.ch[n] = Math.min(1, this.ch[n] + d * 0.05); } this.upload(); }, // patch by patch, until only charred ground is left
+  /** the end begins: fire runs from dir (the last hit) round the whole world, sea and all. k: 0 nothing yet, 1 every cell alight */
+  engulf(k, now, all = false, dir = null) {
     if (all) { this.f.fill(1); for (let n = 0; n < N; n++) if (this.ch[n] < 0.85) this.ch[n] = 0.85; } // by the burst the whole surface is alight and charred, however fast the end came
     if (!this.rnd) { const gw = 24, gh = 12, g = Float32Array.from({ length: (gw + 1) * (gh + 1) }, () => Math.random()); this.rnd = new Float32Array(N); // patchy, so it sweeps across in tongues
       for (let j = 0; j < H; j++) for (let i = 0; i < W; i++) { const u = i / W * gw, v = j / H * gh, i0 = Math.floor(u), j0 = Math.floor(v), fu = u - i0, fv = v - j0, a = g[j0 * (gw + 1) + i0 % gw], b = g[j0 * (gw + 1) + (i0 + 1) % gw], c = g[(j0 + 1) * (gw + 1) + i0 % gw], d = g[(j0 + 1) * (gw + 1) + (i0 + 1) % gw];
         this.rnd[j * W + i] = 0.65 * ((a + (b - a) * fu) * (1 - fv) + (c + (d - c) * fu) * fv) + 0.35 * Math.random(); } }
-    const lim = k * 1.3; for (let n = 0; n < N; n++) if (this.rnd[n] < lim) { this.fuel[n] = 1; if (this.f[n] < 1) this.f[n] = Math.min(1, this.f[n] + 0.12); }
+    if (!this.order) { this.order = new Float32Array(N); const d = dir || { x: 1, y: 0, z: 0 }; // when each cell catches: by its distance from the hit, in ragged tongues
+      for (let j = 0; j < H; j++) { const la = ((j + 0.5) / H - 0.5) * Math.PI, cl = Math.cos(la), sl = Math.sin(la); for (let i = 0; i < W; i++) { const lo = ((i + 0.5) / W - 0.5) * 2 * Math.PI, n = j * W + i; this.order[n] = Math.acos(clamp(cl * Math.cos(lo) * d.x + cl * Math.sin(lo) * d.y + sl * d.z, -1, 1)) / Math.PI * 0.74 + this.rnd[n] * 0.24; } } }
+    const lim = k; for (let n = 0; n < N; n++) if (this.order[n] < lim) { this.fuel[n] = 1; if (this.f[n] < 1) this.f[n] = Math.min(1, this.f[n] + 0.12); }
     this.active = true; this.lastHit = now;
   },
   update(dt, now) {

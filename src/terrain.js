@@ -462,9 +462,9 @@ const tubeMat = new THREE.ShaderMaterial({ side: THREE.DoubleSide, uniforms: { u
 float vno(vec3 p){ vec3 i=floor(p), f=fract(p); f=f*f*(3.0-2.0*f); float n=dot(i,vec3(1.0,57.0,113.0)); vec4 a=fract(sin(vec4(n,n+1.0,n+57.0,n+58.0))*43758.5453), b=fract(sin(vec4(n+113.0,n+114.0,n+170.0,n+171.0))*43758.5453); vec4 m=mix(a,b,f.z); vec2 q=mix(m.xy,m.zw,f.y); return mix(q.x,q.y,f.x); }
 void main(){ float ahead=uReach-dot(vPl,uAx); if(ahead<0.0) discard; ` + LOG_F + ` float depth=1.0-length(vPl)/${R}.0; vec3 n=-normalize(vN)*(gl_FrontFacing?-1.0:1.0);
   vec3 w=pow(abs(normalize(vN)),vec3(4.0)); w/=w.x+w.y+w.z; vec3 q=vPl/900.0; float tx=texture(tGround,vec3(q.yz,4.0)).a*w.x+texture(tGround,vec3(q.zx,4.0)).a*w.y+texture(tGround,vec3(q.xy,4.0)).a*w.z;
-  float band=0.5+0.5*sin(depth*${R}.0*0.012+tx*4.0); vec3 rock=mix(vec3(0.20,0.15,0.11),vec3(0.075,0.062,0.058),band)*(0.5+1.1*tx);
-  float coreK=smoothstep(0.455,0.475,depth), molten=smoothstep(0.38,0.44,depth)*(1.0-coreK); rock=mix(rock,vec3(0.30,0.29,0.28)*(0.6+0.8*tx),coreK);
-  vec3 col=rock*(max(dot(n,uSun),0.0)*1.6+0.2)+vec3(1.7,0.42,0.06)*molten*(0.6+0.5*vno(vPl*0.02+uTime*0.2));
+  float wob=vno(vPl*0.0016)*9.0+vno(vPl*0.005)*4.0, band=0.5+0.5*sin(depth*${R}.0*0.006+wob+tx*4.0); vec3 rock=mix(vec3(0.20,0.15,0.11),vec3(0.075,0.062,0.058),band)*(0.5+1.1*tx);
+  float molten=smoothstep(0.36,0.46,depth); rock=mix(rock,vec3(0.055,0.022,0.014),molten); // past the crust the walls are melt
+  vec3 col=rock*(max(dot(n,uSun),0.0)*1.6+0.2); { float m1=vno(vPl*0.0022+uTime*0.12), m2=1.0-abs(vno(vPl*0.006+m1*3.0-uTime*0.1)*2.0-1.0), mh=clamp(0.2+0.6*m1+0.6*m2*m2-0.3*tx,0.0,1.2); col+=mix(vec3(0.55,0.05,0.005),vec3(2.8,1.0,0.14),mh*mh)*molten; }
   col+=vec3(2.6,0.5,5.2)*uPurple*(exp(-ahead/500.0)*step(uReach,1e8)*2.0+0.35*smoothstep(0.35,0.75,vno(vPl*0.008+uTime*0.4)));   // the drill's own glow, brightest where it is cutting
   col+=mix(vec3(1.6,0.42,0.06),vec3(1.1,0.22,1.7),clamp(uPurple*1.5,0.0,1.0))*uHeat*(0.05+0.6*smoothstep(0.45,0.8,vno(vPl*0.006+vec3(0.0,0.0,uTime*0.15))))*(0.3+0.7*tx);   // fresh walls glow, in flowing streaks
   gl_FragColor=vec4(col,1.0); }` });
@@ -472,7 +472,9 @@ void main(){ float ahead=uReach-dot(vPl,uAx); if(ahead<0.0) discard; ` + LOG_F +
 const AROUND = 56, ALONG = 44, _q0 = new V3(), _p0 = new V3();
 function shape(m) {
   const c = m.userData.c, ax = new V3(c.x, c.y, c.z), o = new V3(c.ox || 0, c.oy || 0, c.oz || 0), e1 = new V3(ax.y, -ax.x, 0.1).cross(ax).normalize(), e2 = new V3().crossVectors(ax, e1), pos = m.geometry.attributes.position.array, core = c.core || 0;
-  const end = (q, sign) => { const q2 = q.lengthSq(); if (!c.drill) return sign * Math.sqrt(Math.max(1, (R - 0.05 * c.rho) ** 2 - q2)); let s = sign * Math.sqrt(Math.max(0, R * R - q2)); for (let i = 0; i < 4; i++) { _p0.copy(q).addScaledVector(ax, s).normalize(); const r = R + clamp(heightAt(_p0.x, _p0.y, _p0.z, c.rho * 0.1), -R * 0.4, 80); s = sign * Math.sqrt(Math.max(0, r * r - q2)); } return s; };
+  /* where the wall meets the ground: walk in along it from outside until the point is under the surface, then close in on the spot */
+  const under = (q, s) => { _p0.copy(q).addScaledVector(ax, s); const l = _p0.length(); _p0.divideScalar(l); return l <= R + clamp(heightAt(_p0.x, _p0.y, _p0.z, c.rho * 0.1), -R * 0.97, 80); };
+  const end = (q, sign) => { const top = Math.sqrt(Math.max(1, (R + 60) ** 2 - q.lengthSq())), ST = 26; let a = top, b = 0; for (let i = 1; i <= ST; i++) { const s = top * (1 - i / ST); if (under(q, sign * s)) { b = s; break; } a = s; } for (let i = 0; i < 7; i++) { const m = (a + b) / 2; if (under(q, sign * m)) b = m; else a = m; } return sign * Math.max(1, b - (c.drill ? 0 : c.rho * 0.05)); };
   for (let a = 0; a <= AROUND; a++) { const th = a / AROUND * Math.PI * 2, C = Math.cos(th), S = Math.sin(th); _q0.copy(o).addScaledVector(e1, C * c.rho).addScaledVector(e2, S * c.rho); const s0 = end(_q0, -1), s1 = core ? -Math.sqrt(Math.max(0, core * core - _q0.lengthSq())) + 30 : end(_q0, 1);
     for (let b = 0; b <= ALONG; b++) { const s = s0 + (s1 - s0) * b / ALONG, f = 2.1 / c.rho; _p0.copy(_q0).addScaledVector(ax, s); const n = vnoise(_p0.x * f + 5, _p0.y * f, _p0.z * f) * 0.7 + vnoise(_p0.x * f * 2.7, _p0.y * f * 2.7 + 9, _p0.z * f * 2.7) * 0.3, g = c.rho * 0.42 * n; _p0.addScaledVector(e1, C * g).addScaledVector(e2, S * g); const k = (a * (ALONG + 1) + b) * 3; pos[k] = _p0.x; pos[k + 1] = _p0.y; pos[k + 2] = _p0.z; } }
   m.geometry.attributes.position.needsUpdate = true; m.geometry.computeVertexNormals(); c.ver = Deform.version;
@@ -500,8 +502,8 @@ function capTunnel(m, mat) {
 function reachTunnel(m, s) { const c = m.userData.c; if (slots[c.slot] !== m) return; U.uTunO.value[c.slot].w = s; m.material.uniforms.uReach.value = s; if (m.userData.cap) m.userData.cap.visible = s >= c.s1; }
 /** set which craters glow (called every frame by the game) */
 function setHeat(craters, now) {
-  tubes.position.copy(eye).negate(); for (const m of slots) if (m) { const c = m.userData.c, u = m.material.uniforms; u.uHeat.value = Math.max(0.2, Deform.heat(c, now)); u.uPurple.value = c.drill ? Math.exp(-(now - c.t0) / 5) : 0; }
-  if (now - checkT > 0.12 || now < checkT) { checkT = now; const m = slots.find(m => m && m.userData.c.drill && m.userData.c.ver !== Deform.version); if (m) shape(m); } // the ground at a mouth has moved: the tube follows it
+  tubes.position.copy(eye).negate(); for (const m of slots) if (m) { const c = m.userData.c, u = m.material.uniforms; u.uHeat.value = Math.max(0.2, Deform.heat(c, now), state.phase === 'alive' ? 0 : 1.8); u.uPurple.value = c.drill ? Math.exp(-(now - c.t0) / 5) : 0; }
+  if (now - checkT > 0.12 || now < checkT) { checkT = now; const m = slots.find(m => m && m.userData.c.ver !== Deform.version); if (m) shape(m); } // the ground at a mouth has moved: the tube follows it
   const hot = craters.map(c => ({ c, h: Deform.heat(c, now) })).filter(o => o.h > 0.004).sort((p, q) => q.h * q.c.r - p.h * p.c.r).slice(0, NCR);
   for (let i = 0; i < NCR; i++) { const o = hot[i]; if (o) { U.uCr.value[i].set(o.c.x, o.c.y, o.c.z, o.c.a); U.uCrH.value[i].x = o.h; } else U.uCrH.value[i].x = 0; }
 }
