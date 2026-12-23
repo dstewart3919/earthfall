@@ -24,11 +24,11 @@ export const Deform = {
   maxCut: 0, // deepest cut so far, km
   cellOf(x, y, z) { const i = clamp(Math.floor((Math.atan2(y, x) * 180 / Math.PI + 180) / CELL), 0, NX - 1), j = clamp(Math.floor((Math.asin(clamp(z, -1, 1)) * 180 / Math.PI + 90) / CELL), 0, NY - 1); return j * NX + i; },
   /** add a crater. radius and depth in km. Returns it. */
-  add(dir, r, depth, now, bore = false) {
+  add(dir, r, depth, now, bore = false, gouge = false) {
     this.version++; const floor = bore ? 0 : this.sample(dir.x, dir.y, dir.z, _q).cut;
     // a hit inside an existing crater digs that one deeper instead; big rocks dig a third of the way to the core each time
-    if (!bore) for (const c of this.grid[this.cellOf(dir.x, dir.y, dir.z)]) if (!c.bore && c.r >= r * 0.6 && Math.hypot(c.x - dir.x, c.y - dir.y, c.z - dir.z) < c.a * 0.5) { this.dig(c, r > 100 ? R * 0.34 : depth, now); return c; }
-    const c = { seed: Math.random() * 90, x: dir.x, y: dir.y, z: dir.z, r, a: r / R, total: 0, depth: 0, rim: bore ? 0 : Math.min(depth * 0.1, 6), bore, t0: now, through: false };
+    if (!bore && !gouge) for (const c of this.grid[this.cellOf(dir.x, dir.y, dir.z)]) if (!c.bore && !c.gouge && c.r >= r * 0.6 && Math.hypot(c.x - dir.x, c.y - dir.y, c.z - dir.z) < c.a * 0.5) { this.dig(c, r > 100 ? R * 0.34 : depth, now); return c; }
+    const c = { seed: Math.random() * 90, x: dir.x, y: dir.y, z: dir.z, r, a: r / R, total: 0, depth: 0, rim: bore ? 0 : Math.min(depth * 0.1, 6), bore, gouge, t0: now, through: false }; // gouge: a bite of its own, never deepened in place, so it can never become a shaft
     c.stack = floor > depth * 0.3; // it landed in ground already dug out: this one is dug down from that floor, not from the old surface
     this.dig(c, depth, now); if (c.stack) this.maxCut = Math.max(this.maxCut, Math.min(R * 0.97, floor + depth));
     return this.file(c);
@@ -51,7 +51,7 @@ export const Deform = {
   mold(dir, r, depth, now) {
     this.version++;
     for (const c of this.grid[this.cellOf(dir.x, dir.y, dir.z)]) if (c.soft && c.r > r * 0.6 && c.r < r * 1.7 && Math.hypot(c.x - dir.x, c.y - dir.y, c.z - dir.z) < c.a * 0.4) { c.wetT = 0; c.lim = undefined; c.depth = Math.min(c.depth + depth, R * 0.93); c.total = c.depth; c.t0 = now; this.maxCut = Math.max(this.maxCut, c.depth); return c; }
-    const c = { seed: 0, soft: true, x: dir.x, y: dir.y, z: dir.z, r, a: r / R, total: depth, depth, rim: 0, bore: false, t0: now, through: false }; this.maxCut = Math.max(this.maxCut, depth);
+    const c = { seed: Math.random() * 90, soft: true, x: dir.x, y: dir.y, z: dir.z, r, a: r / R, total: depth, depth, rim: 0, bore: false, t0: now, through: false }; this.maxCut = Math.max(this.maxCut, depth);
     return this.file(c);
   },
   /** put ground back inside an angle: every hole there gets shallower by the share k, and is forgotten once it is gone */
@@ -85,6 +85,8 @@ export const Deform = {
       const c = L[k]; let t = Math.hypot(x - c.x, y - c.y, z - c.z) / c.a; // distance in crater radii
       if (t >= 3.4) continue;
       if (c.sea && c.lim < sea && t < (c.soft ? 1.6 : 1.3)) sea = c.lim;
+      if (c.soft && c.r > 1200) { const px = (x - c.x) / c.a, py = (y - c.y) / c.a, pz = (z - c.z) / c.a, s = c.seed; // a dent this size shows its outline from orbit: make it wander
+        t *= 0.7 + 0.42 * vn(px * 1.7 + s, py * 1.7 + s * 1.7, pz * 1.7 + s * 0.6) + 0.26 * vn(px * 6 + s * 2.1, py * 6 + s, pz * 6 + s * 1.3); }
       if (c.soft) { if (t < 1.6) { const u = 1 - t * t / 2.56; soft += c.depth * u * u * u; if (!out.r) out.r = c.r; } const b = t < 1.3 ? 1 : 1 - (t - 1.3) / 1.3; if (b > out.burn) out.burn = b; continue; }
       let chunk = 0;
       if (!c.bore && c.r > 12) { // a real hole is not a bowl: the edge is ragged where slabs came away, and the walls drop in broken steps

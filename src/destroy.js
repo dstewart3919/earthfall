@@ -81,13 +81,16 @@ function fireball(dir, size) {
   items.push({ update(dt) { t += dt / 2.6; m.scale.setScalar(size * (0.3 + 1.2 * Math.sqrt(t))); rel(m, p); m.material.uniforms.uK.value = Math.pow(1 - t, 2) * 1.6; if (t >= 1) { group.remove(m); return false; } } });
 }
 /** something hit the ground: dig the crater, scorch the surroundings, flash, shake */
-export function impactAt(dir, radiusKm, damage, depthKm = radiusKm * 0.2) {
+export function impactAt(dir, radiusKm, damage, depthKm = radiusKm * 0.2, gouge = false) {
   if (shielded(dir)) { shieldHit(dir); return; }
   if (state.phase === 'gone') return;
-  hitDir.copy(dir); const c = Deform.add(dir, radiusKm, depthKm, state.t); if (!c.through && Deform.sample(dir.x, dir.y, dir.z, _hs).cut > R * 0.95) Deform.dig(c, R * 2, state.t); c.sea = Earth.isSea(dir); // the last of the way: it comes out the other side
+  hitDir.copy(dir); let at = dir;
+  if (gouge) { const floor = Deform.sample(dir.x, dir.y, dir.z, _hs).cut; // ground already torn open: this one rips out a bite beside the last, wider rather than deeper
+    if (floor > 250) { at = side(dir, radiusKm * rand(0.45, 0.8) / R); radiusKm *= rand(0.7, 1.05); depthKm *= clamp(1 - floor / 2600, 0.12, 1); } }
+  const c = Deform.add(at, radiusKm, depthKm, state.t, false, gouge); if (!gouge && !c.through && Deform.sample(dir.x, dir.y, dir.z, _hs).cut > R * 0.95) Deform.dig(c, R * 2, state.t); c.sea = Earth.isSea(dir); // the last of the way: it comes out the other side
   if (c.through && !c.tube) { c.tube = true; Earth.addTunnel(c); }
-  if (radiusKm > 30) Deform.mold(dir, radiusKm * 2.2, depthKm * 0.35, state.t).sea = c.sea; // the ground round the hole sags into it, and these dents add up
-  Earth.invalidate(dir, (radiusKm * 3.7) / R);
+  if (radiusKm > 30) Deform.mold(at, radiusKm * 2.2, depthKm * 0.35, state.t).sea = c.sea; // the ground round the hole sags into it, and these dents add up
+  Earth.invalidate(at, (radiusKm * 3.7) / R);
   Fire.ignite(dir, Math.max(0.03, (radiusKm * 2.2) / R), 1, state.t); // the surroundings catch fire
   if (radiusKm > 30) { Earth.scarAt(dir, radiusKm, 1, 1); Earth.scarAt(dir, radiusKm * 2.2, 0.35, 0.5); } // the orbit-scale mark
   fireball(dir, radiusKm * 1.3); shock(dir, radiusKm * 6); Weather.hit(dir, radiusKm);
@@ -124,13 +127,13 @@ const cyl = new THREE.CylinderGeometry(1, 1, 1, 6, 1, true);
 // a ship of the fleet: the Dagger model on its own node, sized in km
 function craft(km) { if (!Ship.model) return null; const n = new THREE.Group(), m = cloneModel(Ship.model); m.traverse(o => { o.frustumCulled = false; }); m.updateMatrixWorld(true); const box = new THREE.Box3().setFromObject(m), s = box.getSize(new V3()); n.add(m); m.position.set(0, 0, 0); n.scale.setScalar(km / Math.max(s.x, s.y, s.z)); group.add(n); return n; }
 const _hs = { cut: 0, rim: 0, burn: 0, r: 0 };
-/* The planet cracker does not dig: it splits the crust. Jagged fissures run out from where it strikes, fork as they go, and
-   are cut into the ground as they grow. No crater to speak of, and never a tunnel, however often one spot is hit. */
+/* The planet cracker blows out a huge ragged crater and splits the crust round it: jagged fissures run out from the strike,
+   fork as they go, and are cut into the ground as they grow. Shots that overlap widen the wound; they never bore a shaft. */
 function crackCrust(dir) {
   if (shielded(dir)) { shieldHit(dir); return; } if (state.phase !== 'alive') return;
-  hitDir.copy(dir); state.shake = 1; shock(dir, 5200, [0.5, 1, 0.8]); shock(dir, 2600); fireball(dir, 420); Weather.hit(dir, 900); Fire.ignite(dir, 0.08, 1, state.t); hurt(1.25);
-  const turn0 = Math.random() * 6.28, side = new V3(dir.y, -dir.x, 0.05).cross(dir).normalize(), tips = [], n = 5;
-  for (let i = 0; i < n; i++) tips.push({ p: dir.clone(), h: side.clone().applyAxisAngle(dir, turn0 + (i + rand(-0.25, 0.25)) * 6.283 / n), left: rand(0.55, 1.0), w: 1, bend: 0 });
+  impactAt(dir, 1400, 1.25, 900, true); if (state.phase === 'gone') return;
+  const turn0 = Math.random() * 6.28, across = new V3(dir.y, -dir.x, 0.05).cross(dir).normalize(), tips = [], n = 5;
+  for (let i = 0; i < n; i++) tips.push({ p: dir.clone(), h: across.clone().applyAxisAngle(dir, turn0 + (i + rand(-0.25, 0.25)) * 6.283 / n), left: rand(0.55, 1.0), w: 1, bend: 0 });
   const STEP = 0.0105; let acc = 0;
   items.push({ update(dt) { if (state.phase === 'gone') return false; acc += dt * 0.55; let k = 0; // radians a second
     while (acc >= STEP && tips.length && k++ < 5) { acc -= STEP;
@@ -146,6 +149,7 @@ function crackCrust(dir) {
 }
 const _m4 = new THREE.Matrix4(), sst = x => x * x * (3 - 2 * x);
 const jitter = (dir, ang) => new V3().randomDirection().multiplyScalar(ang * Math.random()).add(dir).normalize();
+const side = (dir, ang) => { const a = new V3().randomDirection().cross(dir).normalize(); return dir.clone().applyAxisAngle(a, ang); }; // a point that far away, any way round
 const later = (s, fn) => items.push({ update(dt) { if ((s -= dt) > 0) return; fn(); return false; } });
 export const Weapons = {
   /** a small rock, for craters you can fly down and look at (about 8 km across) */
@@ -241,7 +245,7 @@ export const Weapons = {
   cracker(dir) {
     const m = new THREE.Mesh(new THREE.CylinderGeometry(1, 1, 1, 16, 1, true), glow(2, 6, 4)); m.frustumCulled = false; group.add(m);
     const from = dir.clone().multiplyScalar(R * 9), hit = dir.clone().multiplyScalar(R); let t = 0, fired = false;
-    items.push({ update(dt) { t += dt; const w = t < 2 ? 12 + t * 14 : 95 * Math.max(0, 1 - (t - 2) / 1.2); rel(m, _a.copy(from).lerp(hit, 0.5)); m.quaternion.setFromUnitVectors(new V3(0, 1, 0), dir); m.scale.set(w, R * 8, w); m.material.uniforms.uK.value = t < 2 ? 0.4 + 0.3 * Math.sin(t * 30) : 2;
+    items.push({ update(dt) { t += dt; const w = t < 2 ? 12 + t * 20 : 420 * Math.max(0, 1 - (t - 2) / 1.6); rel(m, _a.copy(from).lerp(hit, 0.5)); m.quaternion.setFromUnitVectors(new V3(0, 1, 0), dir); m.scale.set(w, R * 8, w); m.material.uniforms.uK.value = t < 2 ? 0.4 + 0.3 * Math.sin(t * 30) : 2;
       if (t >= 2 && !fired) { fired = true; crackCrust(dir); }
       if (t > 3.6) { group.remove(m); return false; } } });
   }
