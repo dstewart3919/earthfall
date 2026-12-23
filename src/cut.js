@@ -1,7 +1,8 @@
 /* Cutting the planet up. Nothing here touches the page or three.js, so it runs in a worker (cut.worker.js), and on
    the main thread where workers are not allowed. The same input always gives the same pieces either way. */
 import { R } from './num.js';
-import { Deform } from './deform.js';
+let Deform = null; // the damage record of the world being cut
+export const useDamage = D => { Deform = D; };
 import { STRIDE, makeShape, fracture, pickSites } from './vendor/rock-smasher/js/rock.js';
 
 const AMP = 0.085, FREQ = 2.2;

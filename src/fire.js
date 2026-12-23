@@ -9,9 +9,12 @@ import { vn, meltAt } from './deform.js';
 
 const W = 256, H = 128, N = W * H, STEP = 1 / 15, SPREAD = 0.13, CALM = 8, DIE_AFTER = 10;
 const MELT_MAX = 110, MELT_RATE = 7, FLUSH = 12; // fire eats up to this many km of crust, at this many km a second at full burn; the ground is redrawn every FLUSH km
+/** one fire model per world. airless: nothing spreads far or eats much ground, the rock only glows and cools */
+export function makeFire(airless = false) {
 const data = new Uint8Array(N * 2);
-export const tex = new THREE.DataTexture(data, W, H, THREE.RGFormat); tex.wrapS = THREE.RepeatWrapping; tex.minFilter = tex.magFilter = THREE.LinearFilter; tex.needsUpdate = true;
-export const Fire = {
+const tex = new THREE.DataTexture(data, W, H, THREE.RGFormat); tex.wrapS = THREE.RepeatWrapping; tex.minFilter = tex.magFilter = THREE.LinearFilter; tex.needsUpdate = true;
+const Fire = {
+  tex,
   f: new Float32Array(N), nf: new Float32Array(N), fuel: new Float32Array(N), fuel0: new Float32Array(N), ch: new Float32Array(N), cw: new Float32Array(H), jump: new Int32Array(H),
   acc: 0, burning: 0, active: false, lastHit: -1e9,
   melt: new Float32Array(N), shown: new Float32Array(N), eat: true, onMelt: null, flushT: 0, // km of ground burnt away per cell (Worldshatter's fire ate the crust too)
@@ -65,13 +68,13 @@ export const Fire = {
     this.upload();
   },
   step(dt, now) {
-    const { f, nf, fuel, ch } = this, calm = Math.max(0, now - this.lastHit), sp = SPREAD * dt * Math.exp(-calm / CALM), die = calm > DIE_AFTER ? Math.min(1, (calm - DIE_AFTER) / 6) : 0;
+    const { f, nf, fuel, ch } = this, calm = Math.max(0, now - this.lastHit), sp = (airless ? 0.02 : SPREAD) * dt * Math.exp(-calm / CALM), die = calm > DIE_AFTER ? Math.min(1, (calm - DIE_AFTER) / 6) : 0;
     nf.set(f); let burn = 0, tot = 0;
     for (let j = 0; j < H; j++) { const row = j * W, cw = this.cw[j], jm = this.jump[j];
       for (let i = 0; i < W; i++) { const k = row + i, fi = f[k]; tot += cw;
         if (fi < 0.12) { if (fi > 0) nf[k] -= fi * 0.6 * dt + 0.002; continue; }
         burn += cw; fuel[k] = Math.max(0, fuel[k] - dt * 0.07 * fi); ch[k] = Math.min(1, ch[k] + dt * 0.9 * fi);
-        if (this.eat) { const cap = MELT_MAX * (0.3 + 0.7 * this.fuel0[k]); if (this.melt[k] < cap) this.melt[k] = Math.min(cap, this.melt[k] + dt * MELT_RATE * fi); }
+        if (this.eat) { const cap = (airless ? 14 : MELT_MAX) * (0.3 + 0.7 * this.fuel0[k]); if (this.melt[k] < cap) this.melt[k] = Math.min(cap, this.melt[k] + dt * MELT_RATE * fi); }
         nf[k] += (fuel[k] > 0.22 ? dt * 0.8 * (1 - die) : -dt * 0.3) - dt * 0.45 * die;
         if (this.fuel0[k] < 0.2) continue; // burning sea does not spread
         const s = sp * fi, L = row + ((i - jm + W) % W), Rr = row + ((i + jm) % W);
@@ -82,3 +85,5 @@ export const Fire = {
   },
   upload() { for (let k = 0; k < N; k++) { data[k * 2] = this.f[k] * 255; data[k * 2 + 1] = this.ch[k] * 255; } tex.needsUpdate = true; }
 };
+return Fire;
+}

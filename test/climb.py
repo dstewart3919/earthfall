@@ -1,7 +1,7 @@
 import json
 async def look(name):
     await ef('__ef.settle()'); await steps(1,0); await shot(name); print(name, await ef('JSON.stringify(__ef.info())'))
-print('ground h', await ef('__ef.Earth.groundAt(__ef.Ship.home)'))
+print('ground h', await ef('__ef.Earth.groundAt(__ef.WORLDS[0].home)'))
 await steps(2); await look('b0')
 await ef("__ef.auto('launch')")
 t=0

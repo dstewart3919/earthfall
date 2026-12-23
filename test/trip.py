@@ -14,7 +14,7 @@ for k in range(160):
     if k%10==0: print(k+1,'s alt %.2f spd %.3f'%(i['alt'],i['spd']), i['auto'], i['landed'])
     if k==12: await ef('__ef.settle()'); await shot('t2')
     if i['landed'] or not i['auto']: break
-print('return ended after', k+1, 's', i, 'dist home km', await ef('__ef.Ship.pos.clone().normalize().angleTo(__ef.Ship.home)*6371'))
+print('return ended after', k+1, 's', i, 'dist home km', await ef('__ef.Ship.pos.clone().normalize().angleTo(__ef.WORLDS[0].home)*6371'))
 await steps(60); await ef('__ef.settle()'); await shot('t3'); print(await info())
 # destroy mode
 await ef("__ef.setMode('destroy')"); await steps(30); await ef('__ef.settle()'); await shot('d1')

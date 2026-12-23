@@ -8,7 +8,7 @@
    2. Debris: small boulders from generateRock, drawn instanced. Pieces shed them as they go and throw a burst
       of them when they hit each other or the core. */
 import * as THREE from 'three';
-import { R, MOBILE, V3, eye, LOG_PARS_V, LOG_V, LOG_PARS_F, LOG_F } from './world.js';
+import { R, MOBILE, V3, LOG_PARS_V, LOG_V, LOG_PARS_F, LOG_F } from './world.js';
 import { generateRock } from './vendor/rock-smasher/js/rock.js';
 import { ROCK_GLSL, tRock } from './pom.js';
 import { S as SHADE, SHADE_V, SHADE_F } from './shadow.js';
@@ -38,15 +38,15 @@ const _ta = new V3(), _tb = new V3(), _tc = new V3(), _tp = new V3(), _tri = new
 /* ---------- dust: soft puffs that swell, thin out and vanish ---------- */
 const DN = MOBILE ? 260 : 500;
 export class Dust {
-  constructor(group, sun) { this.group = group; this.i = 0; this.p = new Float32Array(DN * 3); this.w = new Float32Array(DN * 3); this.v = new Float32Array(DN * 3); this.a = new Float32Array(DN * 3); this.age = new Float32Array(DN).fill(9); this.sz = new Float32Array(DN);
+  constructor(group, sun, eye, scale = 1) { this.eye = eye; this.group = group; this.i = 0; this.p = new Float32Array(DN * 3); this.w = new Float32Array(DN * 3); this.v = new Float32Array(DN * 3); this.a = new Float32Array(DN * 3); this.age = new Float32Array(DN).fill(9); this.sz = new Float32Array(DN);
     const g = this.g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(this.p, 3).setUsage(THREE.DynamicDrawUsage)); g.setAttribute('aA', new THREE.BufferAttribute(this.a, 3).setUsage(THREE.DynamicDrawUsage)); // size, opacity, seed
-    this.m = new THREE.Points(g, new THREE.ShaderMaterial({ uniforms: { uSun: { value: sun.value }, uPx: { value: 900 } }, transparent: true, depthWrite: false,
+    this.m = new THREE.Points(g, new THREE.ShaderMaterial({ uniforms: { uSun: { value: sun.value }, uPx: { value: 900 * scale } }, transparent: true, depthWrite: false,
       vertexShader: LOG_PARS_V + `attribute vec3 aA; uniform float uPx; varying vec2 vK; void main(){ vK=aA.yz; vec4 mv=modelViewMatrix*vec4(position,1.0); gl_Position=projectionMatrix*mv; gl_PointSize=aA.y>0.0 ? clamp(aA.x*uPx/max(-mv.z,1.0),0.0,220.0) : 0.0; ` + LOG_V + `}`,
       fragmentShader: LOG_PARS_F + `varying vec2 vK; float h(vec2 p){ return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5); } float vn(vec2 p){ vec2 i=floor(p), f=fract(p); f=f*f*(3.0-2.0*f); return mix(mix(h(i),h(i+vec2(1,0)),f.x),mix(h(i+vec2(0,1)),h(i+vec2(1,1)),f.x),f.y); }
 void main(){ ` + LOG_F + ` vec2 c=gl_PointCoord*2.0-1.0; float n=vn(c*2.6+vK.y*40.0)*0.6+vn(c*6.0+vK.y*70.0)*0.4, a=smoothstep(1.0,0.15,length(c)+(n-0.5)*0.7)*vK.x; if(a<0.004) discard; gl_FragColor=vec4(mix(vec3(0.09,0.075,0.064),vec3(0.40,0.34,0.29),n),a); }` }));
     this.m.frustumCulled = false; this.m.renderOrder = 7; group.add(this.m); }
   puff(pos, vel, size) { const i = this.i; this.i = (i + 1) % DN; this.w.set([pos.x, pos.y, pos.z], i * 3); this.v.set([vel.x, vel.y, vel.z], i * 3); this.age[i] = 0; this.sz[i] = size; this.a[i * 3 + 2] = Math.random(); }
-  update(dt) { const { w, v, p, a, age, sz } = this; for (let i = 0; i < DN; i++) { const o = i * 3; if (age[i] >= 1) { a[o + 1] = 0; continue; } age[i] += dt / 2.4; const t = Math.min(1, age[i]); for (let k = 0; k < 3; k++) w[o + k] += v[o + k] * dt; p[o] = w[o] - eye.x; p[o + 1] = w[o + 1] - eye.y; p[o + 2] = w[o + 2] - eye.z; a[o] = sz[i] * (1 + 2.6 * Math.sqrt(t)); a[o + 1] = 0.62 * (1 - t) * (1 - t) * Math.min(1, t * 12); }
+  update(dt) { const { w, v, p, a, age, sz, eye } = this; for (let i = 0; i < DN; i++) { const o = i * 3; if (age[i] >= 1) { a[o + 1] = 0; continue; } age[i] += dt / 2.4; const t = Math.min(1, age[i]); for (let k = 0; k < 3; k++) w[o + k] += v[o + k] * dt; p[o] = w[o] - eye.x; p[o + 1] = w[o + 1] - eye.y; p[o + 2] = w[o + 2] - eye.z; a[o] = sz[i] * (1 + 2.6 * Math.sqrt(t)); a[o + 1] = 0.62 * (1 - t) * (1 - t) * Math.min(1, t * 12); }
     this.g.attributes.position.needsUpdate = this.g.attributes.aA.needsUpdate = true; }
   dispose() { this.group.remove(this.m); this.g.dispose(); this.m.material.dispose(); }
 }
@@ -62,7 +62,7 @@ void main(){ ` + LOG_F + ` vec3 Vo=normalize(vVo), Lo=normalize(vLo); float laye
   gl_FragColor=vec4(rockLit(rk,Vo,Lo,layer,clamp(0.3+vHeat,0.0,1.0),0.1)+vec3(1.6,0.4,0.05)*vHeat*(1.0-rk.h)*step(1.5,layer),1.0); }` });
 const _m = new THREE.Matrix4(), _q = new THREE.Quaternion(), _p = new V3(), _sc = new V3();
 export class Debris {
-  constructor(group, tGround, sun, CAP = CAP0) {
+  constructor(group, tGround, sun, eye, CAP = CAP0) { this.eye = eye;
     const PER = CAP / KINDS; this.cap = CAP; this.life = new Float32Array(CAP).fill(1e9); this.onEnd = null; // onEnd(i): a crumb has worn away
     mat.uniforms.uSun = sun; this.group = group; this.next = 0; this.live = 0;
     this.p = new Float32Array(CAP * 3); this.v = new Float32Array(CAP * 3); this.ax = new Float32Array(CAP * 3); this.ang = new Float32Array(CAP); this.w = new Float32Array(CAP); this.size = new Float32Array(CAP); this.heat = new Float32Array(CAP);
@@ -77,7 +77,7 @@ export class Debris {
   spawn(pos, vel, size, heat = 0, life = 1e9) { const CAP = this.cap, i = this.next; this.next = (i + 1) % CAP; this.live = Math.min(CAP, this.live + 1); this.life[i] = life;
     this.p.set([pos.x, pos.y, pos.z], i * 3); this.v.set([vel.x, vel.y, vel.z], i * 3); _p.randomDirection(); this.ax.set([_p.x, _p.y, _p.z], i * 3); this.ang[i] = Math.random() * 6; this.w[i] = 0.2 + Math.random() * 1.6; this.size[i] = size; this.heat[i] = heat; }
   update(dt, GM, coreR) {
-    const { p, v, ax, ang, w, size, heat, life } = this, ground = typeof coreR === 'function'; // coreR: a radius, or a function giving the ground's radius along a direction
+    const { p, v, ax, ang, w, size, heat, life, eye } = this, ground = typeof coreR === 'function'; // coreR: a radius, or a function giving the ground's radius along a direction
     for (let i = 0; i < this.cap; i++) { const o = i * 3, k = i % KINDS, j = (i / KINDS) | 0, m = this.meshes[k];
       if (size[i] > 0) { const x = p[o], y = p[o + 1], z = p[o + 2], r2 = x * x + y * y + z * z, r = Math.sqrt(r2);
         if (life[i] < 1e8 && (life[i] -= dt) <= 0) { if (this.onEnd) this.onEnd(i); size[i] = 0; }

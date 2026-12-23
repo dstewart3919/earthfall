@@ -18,7 +18,7 @@ export function meltAt(m, x, y, z) { const W = 256, H = 128;
 }
 const _q = { cut: 0, rim: 0, burn: 0, r: 0 };
 const CELL = 5, NX = 360 / CELL, NY = 180 / CELL; // lookup grid, degrees
-export const Deform = {
+export const makeDeform = () => ({
   list: [], // { x, y, z, a (angular radius), r (km), depth (km), rim (km), bore, t0 (time of last heating), big }
   grid: Array.from({ length: NX * NY }, () => []),
   maxCut: 0, // deepest cut so far, km
@@ -113,4 +113,4 @@ export const Deform = {
   /** how hot is a crater now? fresh ones glow, big ones stay molten for good */
   heat(c, now) { const age = now - c.t0, tau = 20 + Math.min(c.r, 400) * 0.25; return Math.max(c.r > 80 || c.depth > 60 ? 0.3 : 0, Math.exp(-age / tau)); },
   clear() { this.melted = false; this.list.length = 0; this.tunnels.length = 0; this.grid.forEach(g => (g.length = 0)); this.maxCut = 0; }
-};
+});

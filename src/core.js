@@ -12,11 +12,11 @@
 // hide and reveal the melt as the core turns, and the plates themselves are rock-smasher materials (pom.js), basalt
 // while they are young and iron once they are hard, each with its own parallax.
 import * as THREE from 'three';
-import { R, MOBILE, eye, sunDir, LOG_PARS_V, LOG_V, LOG_PARS_F, LOG_F, GLOW } from './world.js';
+import { R, MOBILE, sunDir, LOG_PARS_V, LOG_V, LOG_PARS_F, LOG_F, GLOW } from './world.js';
 import { ROCK_GLSL, tRock } from './pom.js';
 import { S as SHADE, SHADE_V, SHADE_F, LAYER } from './shadow.js';
 
-export const CORE_R = R * 0.5;
+const CORE_R = R * 0.5;
 const COOL_START = 3, COOL_TIME = 55; // seconds after the break-up
 
 const WOBBLE = `uniform float uPh, uAmp, uLump;
@@ -24,7 +24,7 @@ float slosh(vec3 d){ return sin(dot(d,vec3(1.7,2.3,-1.1))+uPh*1.3)*0.45+sin(dot(
 float lump(vec3 d){ return sin(dot(d,vec3(2.1,-1.4,1.9))+0.6)*0.5+sin(dot(d,vec3(-3.3,2.8,1.2))+2.1)*0.3+sin(dot(d,vec3(1.3,4.6,-3.9)))*0.2; }
 vec3 shape(vec3 d){ return d*(1.0+uAmp*slosh(d)+uLump*lump(d)); }`;
 
-const mat = new THREE.ShaderMaterial({
+const coreMat = new THREE.ShaderMaterial({
   uniforms: { tRock, ...SHADE, uSun: { value: sunDir }, uCool: { value: 0 }, uPh: { value: 0 }, uAmp: { value: 0 }, uLump: { value: 0.018 } },
   vertexShader: LOG_PARS_V + SHADE_V + WOBBLE + `uniform vec3 uSun; varying vec3 vP, vN, vV, vL;
 void main(){ vec3 d=normalize(position), p=shape(d);
@@ -89,21 +89,23 @@ void main(){ ` + LOG_F + `
   gl_FragColor=vec4(lit*crust+em,1.0+max(em.r,max(em.g,em.b))); }`
 });
 // the hot gas round it while it is liquid
-const haloMat = new THREE.ShaderMaterial({ uniforms: { uK: { value: 0 } }, transparent: true, depthWrite: false, ...GLOW, side: THREE.BackSide,
+const haloMat0 = new THREE.ShaderMaterial({ uniforms: { uK: { value: 0 } }, transparent: true, depthWrite: false, ...GLOW, side: THREE.BackSide,
   vertexShader: LOG_PARS_V + `varying vec3 vN, vV; void main(){ vN=normalMatrix*normal; vec4 mv=modelViewMatrix*vec4(position,1.0); vV=-mv.xyz; gl_Position=projectionMatrix*mv; ` + LOG_V + `}`,
   fragmentShader: LOG_PARS_F + `uniform float uK; varying vec3 vN, vV; void main(){ ` + LOG_F + ` float f=abs(dot(normalize(vN),normalize(vV))); gl_FragColor=vec4(vec3(1.6,0.42,0.06)*pow(smoothstep(0.0,0.62,f),2.5)*uK,1.0); }` });
 
+export function makeCore(eye) {
+const mat = coreMat.clone(), haloMat = haloMat0.clone(); mat.uniforms.tRock = tRock; mat.uniforms.uSun.value = sunDir; Object.assign(mat.uniforms, SHADE);
 let mesh = null, halo = null, ph = 0;
-export function start(group) {
+function start(group) {
   stop(group); ph = Math.random() * 20;
   mesh = new THREE.Mesh(new THREE.SphereGeometry(1, 128, 80), mat); mesh.frustumCulled = false; mesh.layers.enable(LAYER); mesh.scale.set(CORE_R, CORE_R, CORE_R * 0.97);
   halo = new THREE.Mesh(new THREE.SphereGeometry(1, 48, 32), haloMat); halo.frustumCulled = false; halo.renderOrder = 4;
   group.add(mesh, halo); update(0, 0);
 }
-export function stop(group) { if (mesh) { group.remove(mesh, halo); mesh.geometry.dispose(); halo.geometry.dispose(); mesh = halo = null; } }
+function stop(group) { if (mesh) { group.remove(mesh, halo); mesh.geometry.dispose(); halo.geometry.dispose(); mesh = halo = null; } }
 /** 0 liquid, 1 solid iron */
-export const coolAt = t => { const c = Math.min(1, Math.max(0, (t - COOL_START) / COOL_TIME)); return c * c * (3 - 2 * c); };
-export function update(t, dt) {
+const coolAt = t => { const c = Math.min(1, Math.max(0, (t - COOL_START) / COOL_TIME)); return c * c * (3 - 2 * c); };
+function update(t, dt) {
   if (!mesh) return;
   const c = coolAt(t), fluid = (1 - c) * (1 - c), U = mat.uniforms;
   ph += dt * (0.25 + 1.5 * fluid) * (c < 1 ? 1 : 0) * fluid; // the clock stops as it sets
@@ -111,4 +113,6 @@ export function update(t, dt) {
   const s = CORE_R * (1 + 0.07 * Math.exp(-t * 0.45) * Math.cos(t * 2.4)); // it rings as the pressure comes off
   mesh.scale.set(s, s, s * 0.97); mesh.rotation.z += dt * 0.04; mesh.position.copy(eye).negate();
   halo.scale.setScalar(s * 1.3); halo.position.copy(mesh.position); haloMat.uniforms.uK.value = 0.2 * fluid; halo.visible = fluid > 0.01;
+}
+return { CORE_R, start, stop, coolAt, update };
 }

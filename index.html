@@ -20,6 +20,7 @@ button.on{border-color:var(--hot);color:var(--hot)}
 #read b{display:block;font-size:26px;font-weight:600;line-height:1.1}
 #read span{color:var(--dim);font-size:13px}
 #read #regime{color:var(--hot);font-size:15px;margin-top:6px}
+#bWorld{position:absolute;right:12px;top:calc(64px + env(safe-area-inset-top))}#bWorld.low{top:calc(104px + env(safe-area-inset-top))}
 #top{right:12px;top:12px;display:flex;gap:8px}
 #tip{left:50%;top:150px;transform:translateX(-50%);width:min(92%,520px);text-align:center;color:var(--dim);font-size:13px;pointer-events:none;text-shadow:0 1px 6px #000;transition:opacity 1s}
 #auto{left:12px;bottom:calc(max(12px,env(safe-area-inset-bottom)) + 150px);display:flex;gap:8px}
@@ -56,6 +57,7 @@ button.on{border-color:var(--hot);color:var(--hot)}
 <div class="hud" id="hud" hidden>
   <div id="read"><span>Altitude</span><b id="alt">0 m</b><span>Speed</span><b id="spd">0 km/h</b><div id="regime">Landed</div></div>
   <div id="top"><button id="bMode">Strike view</button><button id="bMenu" aria-label="Map settings">Maps</button></div>
+  <button id="bWorld">Fly to Moon</button>
   <div id="tip"></div>
   <div id="auto"><button id="bLaunch">Launch to orbit</button><button id="bReturn">Return and land</button></div>
   <div id="stick"><i></i></div>

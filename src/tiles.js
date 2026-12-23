@@ -5,7 +5,8 @@
 //   - Google Maps key: Google Photorealistic 3D Tiles, the same data Google Earth shows
 import * as THREE from 'three';
 import { R, V3, eye, clamp } from './world.js';
-import * as Earth from './earth.js';
+import { EARTH } from './worlds.js';
+const Earth = EARTH.ground;
 
 const CDN = 'https://cdn.jsdelivr.net/npm/3d-tiles-renderer@0.5.5/build/';
 const TERRARIUM = 'https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png';

@@ -1,9 +1,10 @@
 /* Smoke, ash and steam over damage. Soft lit puffs that climb out of hot holes and burning ground, spread as they rise,
    and drift away on the wind. White steam stands over holes the sea is running back into. */
 import * as THREE from 'three';
-import { R, MOBILE, V3, eye, sunDir, state, rand, LOG_PARS_V, LOG_V, LOG_PARS_F, LOG_F } from './world.js';
-import { Deform } from './deform.js';
-import { Fire } from './fire.js';
+import { R, MOBILE, V3, sunDir, rand, LOG_PARS_V, LOG_V, LOG_PARS_F, LOG_F } from './world.js';
+
+export function makeSmoke(at) {
+const { eye, state, Deform, Fire } = at;
 
 const N = MOBILE ? 240 : 460, VS = LOG_PARS_V + `attribute vec4 aA; attribute vec3 aB; uniform float uPx; varying vec4 vA; varying vec3 vB; varying float vF;
 void main(){ vA=aA; vB=aB; vec4 mv=modelViewMatrix*vec4(position,1.0); gl_Position=projectionMatrix*mv; float px=aA.x*uPx/max(-mv.z,1.0); vF=1.0-smoothstep(180.0,420.0,px); gl_PointSize=aA.y>0.0 ? min(px,300.0) : 0.0; ` + LOG_V + `}`;
@@ -18,18 +19,18 @@ void main(){ ` + LOG_F + ` vec2 c=gl_PointCoord*2.0-1.0; c.y=-c.y; float s=sin(v
 const w = new Float32Array(N * 3), v = new Float32Array(N * 3), p = new Float32Array(N * 3), A = new Float32Array(N * 4), B = new Float32Array(N * 3), age = new Float32Array(N).fill(9), life = new Float32Array(N).fill(1), sz = new Float32Array(N), op = new Float32Array(N);
 const g = new THREE.BufferGeometry(); for (const [k, a, n] of [['position', p, 3], ['aA', A, 4], ['aB', B, 3]]) g.setAttribute(k, new THREE.BufferAttribute(a, n).setUsage(THREE.DynamicDrawUsage));
 const mat = new THREE.ShaderMaterial({ uniforms: { uSunV: { value: new V3() }, uPx: { value: 900 } }, vertexShader: VS, fragmentShader: FS, transparent: true, depthWrite: false });
-export const mesh = new THREE.Points(g, mat); mesh.frustumCulled = false; mesh.renderOrder = 6; mesh.visible = false;
+const mesh = new THREE.Points(g, mat); mesh.frustumCulled = false; mesh.renderOrder = 6; mesh.visible = false;
 let next = 0, live = 0; const up = new V3(), d = new V3();
 /** size km, white 0..1, glow 0..1 */
-export function puff(dir, height, size, white, glow, opacity = 0.42) {
+function puff(dir, height, size, white, glow, opacity = 0.42) {
   const i = next; next = (i + 1) % N; const o = i * 3; w[o] = dir.x * (R + height); w[o + 1] = dir.y * (R + height); w[o + 2] = dir.z * (R + height);
   const climb = size * rand(0.10, 0.22) + 3, l = Math.hypot(dir.x, dir.y) || 1, wind = size * rand(0.05, 0.12) + 2; // eastwards, faster aloft
   v[o] = dir.x * climb - dir.y / l * wind + rand(-1, 1) * size * 0.03; v[o + 1] = dir.y * climb + dir.x / l * wind + rand(-1, 1) * size * 0.03; v[o + 2] = dir.z * climb + rand(-1, 1) * size * 0.03;
   age[i] = 0; life[i] = rand(8, 15); sz[i] = size; op[i] = opacity; A[i * 4 + 2] = Math.random(); B[o] = white; B[o + 1] = glow; B[o + 2] = Math.random() * 6; }
 let acc = 0;
-export function clear() { age.fill(9); }
-export function update(dt, camera, viewH, flooding) {
-  mat.uniforms.uSunV.value.copy(sunDir).transformDirection(camera.matrixWorldInverse); mat.uniforms.uPx.value = viewH * 0.5 * camera.projectionMatrix.elements[5];
+function clear() { age.fill(9); }
+function update(dt, camera, viewH, flooding) {
+  mat.uniforms.uSunV.value.copy(sunDir).transformDirection(camera.matrixWorldInverse); mat.uniforms.uPx.value = viewH * 0.5 * camera.projectionMatrix.elements[5] * at.s;
   if (state.phase === 'alive') { acc += dt * (MOBILE ? 16 : 28);
     const hot = Deform.list.filter(c => !c.soft && c.r > 8 && !(c.lim === 0) && Deform.heat(c, state.t) > 0.2);
     while (acc >= 1) { acc -= 1;
@@ -41,4 +42,6 @@ export function update(dt, camera, viewH, flooding) {
     for (let k = 0; k < 3; k++) { w[o + k] += v[o + k] * slow * dt; p[o + k] = w[o + k] - (k === 0 ? eye.x : k === 1 ? eye.y : eye.z); }
     const r = Math.hypot(w[o], w[o + 1], w[o + 2]); A[q] = sz[i] * (0.8 + 2.4 * Math.sqrt(t)); A[q + 1] = op[i] * Math.min(1, t * 8) * (1 - t) * (1 - t * 0.4); A[q + 3] = Math.min(1, Math.max(0, (w[o] * sunDir.x + w[o + 1] * sunDir.y + w[o + 2] * sunDir.z) / r * 4 + 0.5)); B[o + 1] *= Math.exp(-dt * 0.5); B[o + 2] += dt * 0.05; }
   mesh.visible = live > 0; if (live) for (const k in g.attributes) g.attributes[k].needsUpdate = true;
+}
+return { mesh, puff, clear, update };
 }

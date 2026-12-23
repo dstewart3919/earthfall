@@ -1,8 +1,8 @@
 // The Obsidian Dagger (model from rig-motion-lab) and how it flies.
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { R, HOME, V3, eye, sunDir, state, clamp, lerp, sstep, llToDir, LOG_PARS_V, LOG_V, LOG_PARS_F, LOG_F, GLOW } from './world.js';
-import { altitude, groundAt } from './earth.js';
+import { R, V3, eye, sunDir, state, clamp, lerp, sstep, LOG_PARS_V, LOG_V, LOG_PARS_F, LOG_F, GLOW } from './world.js';
+import { EARTH, WORLDS, worldAt } from './worlds.js';
 
 export const scene = new THREE.Scene(); // drawn after the atmosphere, so the ship is never hazed over
 const sunLight = new THREE.DirectionalLight(0xfff2e0, 3.2), fill = new THREE.HemisphereLight(0x6f8fc0, 0x20242c, 0.9);
@@ -33,7 +33,7 @@ export const Ship = {
   pos: new V3(), q: new THREE.Quaternion(), f: new V3(), u: new V3(), r: new V3(),
   speed: 0, throttle: 0, boost: false, alt: 0, heat: 0, landed: true,
   stick: { x: 0, y: 0 }, auto: null, // 'launch' | 'return' | null
-  home: new V3(), camPos: new V3(), camQ: new THREE.Quaternion(), bank: 0, pitchVis: 0, ready: false,
+  at: EARTH, camPos: new V3(), camQ: new THREE.Quaternion(), bank: 0, pitchVis: 0, ready: false,
 
   async init(onProgress) {
     const g = await new GLTFLoader().loadAsync('assets/dagger.glb'); onProgress();
@@ -45,9 +45,8 @@ export const Ship = {
     this.reset(); this.ready = true;
   },
   reset() {
-    llToDir(HOME.lat, HOME.lon, this.home);
-    const up = this.home, h = groundAt(up);
-    this.pos.copy(up).multiplyScalar(R + h + GEAR);
+    this.at = EARTH; const up = EARTH.home;
+    this.pos.copy(up).multiplyScalar(R + EARTH.groundAt(up) + GEAR);
     // face roughly toward the sun so it is in view at the start
     const fwd = new V3().copy(sunDir).addScaledVector(up, -sunDir.dot(up)).normalize().applyAxisAngle(up, -0.5);
     this.q.setFromRotationMatrix(new THREE.Matrix4().lookAt(new V3(), fwd, up));
@@ -58,7 +57,7 @@ export const Ship = {
   vmax(alt) { return clamp(0.16 + 0.085 * alt + 0.00004 * alt * alt, 0.16, 30000); },
 
   update(dt) {
-    const gone = state.phase === 'gone', up = _up.copy(this.pos).normalize(); this.alt = gone ? this.pos.length() : altitude(this.pos);
+    const w = this.at = worldAt(this.pos), altitude = p => w.altitude(p), gone = w.state.phase === 'gone', up = _up.copy(this.pos).sub(w.C).normalize(); this.alt = altitude(this.pos);
     if (gone && this.landed) { this.landed = false; }
     let yaw = -this.stick.x, pitch = this.stick.y, thr = this.throttle, boost = this.boost;
     if (this.auto === 'land') { // straight down onto the pad, levelling out
@@ -85,27 +84,36 @@ export const Ship = {
     this.speed += (target - this.speed) * (1 - Math.exp(-dt * (target > this.speed ? 0.9 : 1.6)));
     this.pos.addScaledVector(this.f, this.speed * dt);
     // ground: skim, and settle when slow
-    this.alt = gone ? this.pos.length() : altitude(this.pos);
+    this.alt = altitude(this.pos);
     if (this.alt < GEAR) {
       this.pos.addScaledVector(up, GEAR - this.alt); this.alt = GEAR;
       if (this.f.dot(up) < 0) { const lv = _a.copy(this.f).addScaledVector(up, -this.f.dot(up)).normalize(); this.q.premultiply(_q.setFromUnitVectors(this.f, lv)); this.axes(); }
       if (thr < 0.05 && this.speed < 0.05) { this.landed = true; this.speed = 0; }
     }
     // re-entry heating: fast and deep in the air
-    const air = Math.exp(-Math.max(0, this.alt) / 22), want = clamp((this.speed - 1.6) / 5, 0, 1) * clamp(air * 6, 0, 1) * (this.alt < 110 ? 1 : 0);
+    const air = Math.exp(-Math.max(0, this.alt) / 22), want = clamp((this.speed - 1.6) / 5, 0, 1) * clamp(air * 6, 0, 1) * (this.alt < 110 && !w.airless ? 1 : 0);
     this.heat += (want - this.heat) * Math.min(1, dt * 1.5);
     this.followCamera(dt, up);
   },
+  /** the world the autopilot is making for, if it is flying between them */
+  goal() { return WORLDS.find(w => w.name === this.auto); },
   autopilot(up, dt) {
     const alt = this.alt, elev = Math.asin(clamp(this.f.dot(up), -1, 1)); let wantElev = 0, thr = 1, boost = true, yaw = 0;
     if (this.auto === 'launch') {
       wantElev = alt < 0.3 ? 0.2 : alt < 120 ? 0.6 : lerp(0.6, 0.0, sstep(120, 400, alt));
       if (alt > 420) { this.auto = null; this.throttle = 0; thr = 0; boost = false; }
+    } else if (this.goal()) { // to another world: climb clear, turn to it, slow down as it nears
+      const T = this.goal(), w = this.at, to = _a.copy(T.C).sub(this.pos), near = T.altitude(this.pos); boost = false;
+      if (w !== T && alt < 250) { wantElev = alt < 0.3 ? 0.2 : 0.7; boost = true; }
+      else { const d = to.normalize(), c = _b.copy(w.C).sub(this.pos), along = c.dot(d); if (w !== T && along > 0 && c.lengthSq() - along * along < (w.R * 1.15) ** 2) d.addScaledVector(up, 1.4).normalize(); // the world being left is in the way: go round
+        const a = Math.acos(clamp(this.f.dot(d), -1, 1)); if (a > 1e-4) { _q.setFromUnitVectors(this.f, d); _q2.identity().slerp(_q, Math.min(1, dt * 0.9 / a)); this.q.premultiply(_q2).normalize(); this.axes(); }
+        const v = this.vmax(alt); boost = a < 0.5 && near > T.R * 8; thr = a > 0.5 ? 0.15 : clamp(near * 0.45 / v / (boost ? 3 : 1), 0, 1); this.throttle = thr;
+        if (near < T.R * 0.8) { this.auto = null; this.throttle = 0; this.speed = Math.min(this.speed, 60); return { yaw: 0, pitch: 0, thr: 0, boost: false }; }
+        return { yaw: 0, pitch: 0, thr, boost }; }
     } else {
-      const toHome = _a.copy(this.home).multiplyScalar(R + groundAt(this.home)).sub(this.pos), dist = toHome.length();
-      const ang = Math.acos(clamp(up.dot(this.home), -1, 1)), arc = ang * R;
+      const home = this.at.home, ang = Math.acos(clamp(up.dot(home), -1, 1)), arc = ang * this.at.R;
       // heading: turn toward home along the ground
-      const flat = _b.copy(this.home).addScaledVector(up, -this.home.dot(up)); const fl = _c.copy(this.f).addScaledVector(up, -this.f.dot(up));
+      const flat = _b.copy(home).addScaledVector(up, -home.dot(up)); const fl = _c.copy(this.f).addScaledVector(up, -this.f.dot(up));
       if (flat.lengthSq() > 1e-10 && fl.lengthSq() > 1e-6) { flat.normalize(); fl.normalize(); yaw = clamp(Math.atan2(_d.crossVectors(fl, flat).dot(up), fl.dot(flat)) * 2.5, -1, 1); }
       // glide slope: hold a height that shrinks with the distance left
       const wantAlt = clamp(arc * 0.22, 0.05, 1200) + (arc < 3 ? 0 : 0.15);
@@ -127,9 +135,9 @@ export const Ship = {
     const back = 0.19 + sp * 0.03, want = _a.copy(this.pos).addScaledVector(this.f, -back).addScaledVector(this.u, 0.05);
     const k = 1 - Math.exp(-dt * 9); this.camPos.lerp(want, this.landed || dt === 0 ? 1 : 1); // rigid follow keeps the ship steady at any speed
     this.camQ.slerp(_q.setFromRotationMatrix(_m.lookAt(want, _b.copy(this.pos).addScaledVector(this.f, 0.6), this.u)), k);
-    const ca = state.phase === 'gone' ? 1 : altitude(this.camPos); if (ca < 0.004) this.camPos.addScaledVector(up, 0.004 - ca);
+    const w = this.at, ca = w.state.phase === 'gone' ? 1 : w.altitude(this.camPos); if (ca < 0.004) this.camPos.addScaledVector(up, 0.004 - ca);
     // sunlight on the hull: off in the planet's shadow
-    const b = this.pos.dot(sunDir), c = this.pos.lengthSq() - R * R, inShadow = b < 0 && b * b - c > 0 && state.phase !== 'gone';
+    const rel = _c.copy(this.pos).sub(w.C), b = rel.dot(sunDir), c = rel.lengthSq() - w.R * w.R, inShadow = b < 0 && b * b - c > 0 && w.state.phase !== 'gone';
     sunLight.intensity += ((inShadow ? 0.05 : 3.2) - sunLight.intensity) * 0.1;
     sunLight.position.copy(holder.position).addScaledVector(sunDir, 10); sunLight.target.position.copy(holder.position);
     fill.intensity = this.alt < 60 ? 0.9 : 0.35;
@@ -137,12 +145,12 @@ export const Ship = {
   /** put the model where the ship is, relative to the camera (call after the camera has moved) */
   anchor() { holder.position.subVectors(this.pos, eye); holder.quaternion.copy(this.q); sunLight.position.copy(holder.position).addScaledVector(sunDir, 10); sunLight.target.position.copy(holder.position); },
   /** the ground may have changed under the ship (damage from destroy mode): sit on it, or stay clear of it */
-  reground() { const up = _up.copy(this.pos).normalize(), a = altitude(this.pos); if (this.landed || a < GEAR) this.pos.addScaledVector(up, GEAR - a); this.snapCamera(); },
+  reground() { const up = _up.copy(this.pos).sub(this.at.C).normalize(), a = this.at.altitude(this.pos); if (this.landed || a < GEAR) this.pos.addScaledVector(up, GEAR - a); this.snapCamera(); },
   snapCamera() { this.axes(); this.camPos.copy(this.pos).addScaledVector(this.f, -0.19).addScaledVector(this.u, 0.05); this.camQ.setFromRotationMatrix(_m.lookAt(this.camPos, _b.copy(this.pos).addScaledVector(this.f, 0.6), this.u)); },
   setVisible(v) { holder.visible = v; },
   /** where am I? a short label for the HUD */
-  regime() { const a = this.alt; return this.landed ? 'Landed' : a < 12 ? 'Troposphere' : a < 50 ? 'Stratosphere' : a < 100 ? 'Mesosphere' : a < 160 ? 'Kármán line' : a < 2000 ? 'Low orbit' : a < 36000 ? 'High orbit' : 'Deep space'; }
+  regime() { const a = this.alt; if (this.at.airless) return this.landed ? 'Landed on the ' + this.at.title : a < 100 ? this.at.title + ', low pass' : a < 5000 ? this.at.title + ' orbit' : 'Deep space'; return this.landed ? 'Landed' : a < 12 ? 'Troposphere' : a < 50 ? 'Stratosphere' : a < 100 ? 'Mesosphere' : a < 160 ? 'Kármán line' : a < 2000 ? 'Low orbit' : a < 36000 ? 'High orbit' : 'Deep space'; }
 };
 const NOSE_TURN = Math.PI; // set after checking which way the model's nose points
 const GEAR = 0.006;
-const _up = new V3(), _a = new V3(), _b = new V3(), _c = new V3(), _d = new V3(), _q = new THREE.Quaternion(), _m = new THREE.Matrix4(), _X = new V3(1, 0, 0), _Y = new V3(0, 1, 0);
+const _up = new V3(), _a = new V3(), _b = new V3(), _c = new V3(), _d = new V3(), _q = new THREE.Quaternion(), _q2 = new THREE.Quaternion(), _m = new THREE.Matrix4(), _X = new V3(1, 0, 0), _Y = new V3(0, 1, 0);

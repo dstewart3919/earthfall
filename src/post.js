@@ -1,8 +1,7 @@
 // Rendering pipeline: scene -> atmosphere + clouds -> ship -> god rays + bloom -> lens flare + tone mapping.
 import * as THREE from 'three';
 import { W, WEATHER_GLSL } from './weather.js';
-import { tex as fireTex, Fire } from './fire.js';
-import { Deform } from './deform.js';
+import { EARTH } from './worlds.js';
 import * as Shadow from './shadow.js';
 import { R, ATMO_TOP, MOBILE, V3, eye, sunDir, sunPos, state, clamp } from './world.js';
 
@@ -152,7 +151,7 @@ void main(){
 export const Post = {
   init(r, cloudTex) {
     renderer = r;
-    this.uA = { tColor: { value: null }, tDepth: { value: null }, tCloudMap: { value: cloudTex }, tFire: { value: fireTex }, ...W, uEye: { value: new V3() }, uSun: { value: sunDir },
+    this.uA = { tColor: { value: null }, tDepth: { value: null }, tCloudMap: { value: cloudTex }, tFire: { value: EARTH.Fire.tex }, ...W, uEye: { value: new V3() }, uSun: { value: sunDir },
       uCamX: { value: new V3() }, uCamY: { value: new V3() }, uCamZ: { value: new V3() }, uLogFar: { value: 1 }, uTime: { value: 0 }, uAtmoK: { value: 1 }  , uGone: { value: 0 } };
     this.atmo = mat(ATMO_FS, this.uA);
     this.down = mat(DOWN_FS, { t: { value: null }, px: { value: new THREE.Vector2() }, thr: { value: 0 } });
@@ -175,14 +174,16 @@ export const Post = {
     this.raysRT = rt(w >> 2, h >> 2); (this.sh || []).forEach(t => t.dispose()); this.sh = [0, 1, 2].map(() => rt(Math.max(8, w >> 2), Math.max(8, h >> 2)));
   },
   /** where the light comes from: from orbit (and once the planet is gone) its middle, so shafts stream outwards; from low down, the hottest hole in view */
-  source(camera) {
-    const put = p => { _w.copy(p).sub(eye).applyMatrix4(camera.matrixWorldInverse); if (_w.z > -1) return null; _w.applyMatrix4(camera.projectionMatrix); const x = _w.x * 0.5 + 0.5, y = _w.y * 0.5 + 0.5, off = Math.max(Math.abs(x - 0.5), Math.abs(y - 0.5)); return { x, y, k: 1 - clamp((off - 0.55) / 0.75, 0, 1) }; };
+  source(camera, at) {
+    const { eye, state, Deform } = at; // the world in view, in its own units
+    const put = p => { _w.copy(p).sub(eye).multiplyScalar(at.s).applyMatrix4(camera.matrixWorldInverse); if (_w.z > -1) return null; _w.applyMatrix4(camera.projectionMatrix); const x = _w.x * 0.5 + 0.5, y = _w.y * 0.5 + 0.5, off = Math.max(Math.abs(x - 0.5), Math.abs(y - 0.5)); return { x, y, k: 1 - clamp((off - 0.55) / 0.75, 0, 1) }; };
     if (state.phase === 'gone' || eye.length() > R * 1.6) return put(_p.set(0, 0, 0));
     let best = null, score = 0.0004; for (const c of Deform.list) { if (c.r < 1.5) continue; _p.set(c.x, c.y, c.z).multiplyScalar(R - Math.min(c.depth, 400) * 0.6); const s = Deform.heat(c, state.t) * c.r / (_p.distanceTo(eye) + 1); if (s <= score) continue; const q = put(_p); if (q && q.k > 0) { best = q; score = s; } }
     return best;
   },
-  shafts(camera, fx) {
-    const hot = state.phase !== 'alive' || Deform.list.length || Fire.burning > 0, L = hot ? this.source(camera) : null, was = this.shaftOn; this.shaftOn = !!(L && L.k > 0);
+  shafts(camera, fx, at) {
+    const { state, Deform, Fire } = at;
+    const hot = state.phase !== 'alive' || Deform.list.length || Fire.burning > 0, L = hot ? this.source(camera, at) : null, was = this.shaftOn; this.shaftOn = !!(L && L.k > 0);
     if (!this.shaftOn) { if (was !== false) { this.shaft.uniforms.uK.value = 0; this.shaft.uniforms.t.value = this.sh[0].texture; pass(this.shaft, this.sh[2]); } return; }
     const [A, B, C] = this.sh, E = this.emit.uniforms, S = this.shaft.uniforms; E.t.value = this.lit.texture; E.px.value.set(1 / this.lit.width, 1 / this.lit.height); pass(this.emit, A);
     S.uLight.value.set(L.x, L.y); S.uAspect.value = camera.aspect; const n = MOBILE ? 14 : 22;
@@ -190,8 +191,8 @@ export const Post = {
     S.t.value = C.texture; S.uDensity.value = (0.92 / n) * 2.2; S.uDecay.value = 1; S.uN.value = 14; S.uK.value = L.k * SHAFTS * (state.mode === 'flight' ? 0.55 : 1); S.uBal.value = 5; pass(this.shaft, B); // then the gaps between them filled in
   },
   /** draw one frame. world: scene with the sky, sun and Earth; front: scene with the ship (drawn over the atmosphere) */
-  render(world, front, camera, fx) {
-    const r = renderer, A = this.uA; Shadow.draw(r, world);
+  render(world, front, camera, fx, at) {
+    const r = renderer, A = this.uA; Shadow.draw(r, world, at);
     r.setRenderTarget(this.scene); r.clear(); r.render(world, camera);
     // atmosphere and clouds
     const t = Math.tan((camera.fov * Math.PI) / 360), e = camera.matrixWorld.elements;
@@ -221,7 +222,7 @@ export const Post = {
     const edge = on ? Math.max(0, 1 - Math.max(0, Math.max(Math.abs(sp.x), Math.abs(sp.y)) - 0.9) / 0.7) : 0;
     this.rays.uniforms.t.value = C[0].texture; this.rays.uniforms.uSunUv.value.copy(su); this.rays.uniforms.uAspect.value = camera.aspect; this.rays.uniforms.uK.value = edge * fx.rays;
     pass(this.rays, this.raysRT);
-    this.shafts(camera, fx);
+    this.shafts(camera, fx, at);
     const F = this.uF; F.tShafts.value = this.sh[this.shaftOn ? 1 : 2].texture; F.tColor.value = this.lit.texture; F.tBloom.value = C[1].texture; F.tBright.value = C[0].texture; F.uPx.value.set(1 / C[0].width, 1 / C[0].height); F.tRays.value = this.raysRT.texture; F.uAspect.value = camera.aspect; F.uSunVis.value = this.vis * fx.flare; F.uTime.value = state.t; F.uHeat.value = fx.heat; F.uExposure.value = fx.exposure;
     pass(this.final, this.ldr); this.fxaa.uniforms.t.value = this.ldr.texture; this.fxaa.uniforms.px.value.set(1 / this.w, 1 / this.h); pass(this.fxaa, null);
   }
