@@ -76,12 +76,14 @@ void main(){ ` + LOG_F + `
   em+=vec3(1.6,0.26,0.012)*(1.0-smoothstep(0.1,1.0,H))*crust*(1.0-c)*(1.0-c)*1.1; // the melt lights the walls of the cracks from below
   em+=bb(0.34*(1.0-set))*crust*0.2; // new crust is still red hot
   // plates: basalt slag at first; each turns to bare iron in its own time
-  float metal=smoothstep(0.0,0.18,c-0.62-0.3*v1.y), layer=metal>0.5 ? 2.0 : 5.0;
+  float metal=smoothstep(0.0,0.40,c-0.40-0.2*v1.y);
   vec3 tilt=normalize(vec3(h31(vec3(v1.y*91.7,1.0,2.0)),h31(vec3(v1.y*13.1,3.0,5.0)),h31(vec3(v1.y*47.3,7.0,1.0)))-0.5), et=e-n*dot(e,n);
   float slope=clamp((plateH(v1.x+0.02,gap)-plateH(v1.x-0.02,gap))/0.04*D,0.0,2.2);
   vec3 nn=normalize(n+(tilt-n*dot(tilt,n))*0.22*crust+et*slope); // the walls face the crack, and each slab is tilted its own way
-  Rk rk=onBall(ph+tilt*0.7,n,V,L,layer,2.1,0.075); rk.n=normalize(nn+(rk.n-n)); rk.sh*=hs; rk.alb*=(0.6+0.8*v1.y)*mix(0.9,0.42,metal)*mix(0.45,1.0,H);
-  vec3 lit=rockLit(rk,V,L,layer,0.0,0.07);
+  // both materials are lit and faded one into the other while a plate is turning; before and after that only one is worked out
+  vec3 lit=vec3(0.0), wear=vec3((0.6+0.8*v1.y)*mix(0.45,1.0,H));
+  if(metal<0.996){ Rk rk=onBall(ph+tilt*0.7,n,V,L,5.0,2.1,0.075); rk.n=normalize(nn+(rk.n-n)); rk.sh*=hs; rk.alb*=wear*0.9; lit+=rockLit(rk,V,L,5.0,0.0,0.07)*(1.0-metal); }
+  if(metal>0.004){ Rk rk=onBall(ph+tilt*0.7,n,V,L,2.0,2.1,0.075); rk.n=normalize(nn+(rk.n-n)); rk.sh*=hs; rk.alb*=wear*0.42; lit+=rockLit(rk,V,L,2.0,0.0,0.07)*metal; }
   gl_FragColor=vec4(lit*crust+em,1.0+max(em.r,max(em.g,em.b))); }`
 });
 // the hot gas round it while it is liquid
