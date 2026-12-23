@@ -14,7 +14,7 @@ import { ROCK_GLSL, tRock } from './pom.js';
 import { STRIDE, generateRock } from './vendor/rock-smasher/js/rock.js';
 
 export function makeDestroy(B) {
-const { eye, state, Deform, Fire, Weather } = B, Earth = B.ground, Core = makeCore(eye), Cutter = makeCutter(B), Smoke = makeSmoke(B), TOP = R + B.top; // Earth: the ground of this world, whichever it is
+const { eye, state, Deform, Fire, Weather, Lava } = B, Earth = B.ground, Core = makeCore(eye), Cutter = makeCutter(B), Smoke = makeSmoke(B), TOP = R + B.top; // Earth: the ground of this world, whichever it is
 
 const group = new THREE.Group(); group.scale.setScalar(B.s); // lives in the world scene; positions are camera-relative
 const orbit = { yaw: 0, pitch: 0.3, dist: R * 3.4, q: new THREE.Quaternion() };
@@ -89,7 +89,7 @@ function impactAt(dir, radiusKm, damage, depthKm = radiusKm * 0.2, gouge = false
   const c = Deform.add(at, radiusKm, depthKm, state.t, false, gouge); if (!gouge && !c.through && Deform.sample(dir.x, dir.y, dir.z, _hs).cut > R * 0.95) Deform.dig(c, R * 2, state.t); c.sea = Earth.isSea(dir); // the last of the way: it comes out the other side
   if (c.through && !c.tube) { c.tube = true; Earth.addTunnel(c); }
   if (radiusKm > 30) Deform.mold(at, radiusKm * 2.2, depthKm * 0.35, state.t).sea = c.sea; // the ground round the hole sags into it, and these dents add up
-  Earth.invalidate(at, (radiusKm * 3.7) / R);
+  B.Sea.hit(at, radiusKm); if (radiusKm > 0.8) B.Lava.hit(at, radiusKm, gouge ? 1.2 : 1); Earth.invalidate(at, (radiusKm * (radiusKm > 545 ? 5.3 : 3.7)) / R);
   Fire.ignite(dir, Math.max(0.03, (radiusKm * 2.2) / R), 1, state.t); // the surroundings catch fire
   if (radiusKm > 30) { Earth.scarAt(dir, radiusKm, 1, 1); Earth.scarAt(dir, radiusKm * 2.2, 0.35, 0.5); } // the orbit-scale mark
   fireball(dir, radiusKm * 1.3); shock(dir, radiusKm * 6); Weather.hit(dir, radiusKm);
@@ -200,6 +200,7 @@ const Weapons = {
     if (state.phase === 'gone') return; if (stopped) { if (Math.random() < dt * 8) shieldHit(dir); return; }
     hitDir.copy(dir); if (Math.random() < dt * 5) shock(dir, K.r * 3.3, K.col.map(v => v / 6));
     if (K.dig) { const c = Deform.bore(dir, K.r, K.dig * dt, state.t); if (c.through && !c.tube) { c.tube = true; Earth.addTunnel(c); } }
+    if (!K.cold && (this.meltT = (this.meltT || 0) - dt) < 0) { this.meltT = 0.4; Lava.hit(dir, K.r * 1.6, 0.8); }
     Deform.mold(dir, K.r * 2.6, K.mold * dt, state.t); Earth.invalidate(dir, (K.r * 4.4) / R); // dragged, it cuts a trench
     if (K.cold) Fire.quench(dir, 0.12, Math.min(1, dt * 0.4)); else { Fire.ignite(dir, K.fire, 3 * dt, state.t); Earth.scarAt(dir, K.r * 1.1, 0.5, 0.25); }
     Weather.hit(dir, K.r * 1.3, 1, true); hurt(K.hurt * dt); state.shake = Math.max(state.shake, 0.08);

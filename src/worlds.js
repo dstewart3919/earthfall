@@ -1,4 +1,4 @@
-/* The worlds. Each has its own damage record, fire, ground, weapons and end, all made by the same code (deform.js, fire.js,
+/* The worlds. Each has its own damage record, fire, lava, sea, ground, weapons and end, all made by the same code (deform.js, fire.js,
    terrain.js, destroy.js), so whatever can be done to the Earth can be done to the Moon, and each keeps its own damage.
 
    Every world works in its own units: its middle is 0,0,0 and its radius is always R (6371). A smaller world is the same
@@ -9,6 +9,8 @@ import { R, V3, state, eye, sunDir, llToDir, HOME, HEIGHT_EXAG } from './world.j
 import { makeDeform } from './deform.js';
 import { makeFire } from './fire.js';
 import { Weather } from './weather.js';
+import { makeLava } from './lava.js';
+import { makeSea } from './sea.js';
 import { makeTerrain } from './terrain.js';
 
 const NOAIR = { hit() {}, clear() {} }; // weather for a world without any
@@ -20,7 +22,7 @@ function makeWorld(o) {
   B.toLocal = (p, out) => out.copy(p).sub(B.C).divideScalar(B.s); B.toWorld = (p, out) => out.copy(p).multiplyScalar(B.s).add(B.C);
   B.setEye = p => { B.eye.copy(p); if (!o.first) B.toWorld(p, eye); };
   B.track = () => { if (!o.first) B.toLocal(eye, B.eye); }; // call when the camera has moved
-  B.ground = makeTerrain(B, o); const _l = new V3();
+  B.Lava = makeLava(B); B.Sea = makeSea(B); B.ground = makeTerrain(B, o); const _l = new V3();
   B.groundAt = up => B.ground.groundAt(up) * B.s; // true km above the sphere
   B.altitude = p => (B.state.phase === 'gone' ? p.distanceTo(B.C) : B.ground.altitude(B.toLocal(p, _l)) * B.s); // of a point in space, true km
   return B;

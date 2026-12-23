@@ -137,6 +137,7 @@ function step(dt) {
   fx.sunAngR = SUN_R / eye.distanceTo(sunPos); fx.heat = Ship.heat;
   const facing = Math.max(0, _up.set(0, 0, -1).applyQuaternion(camera.quaternion).dot(_e2.subVectors(sunPos, eye).normalize()));
   fx.exposure = (1.0 - 0.25 * air * day) / (1 + Math.pow(fx.sunAngR * 11 * facing, 2)); // the eye adapts near the sun
+  for (const w of WORLDS) { w.Lava.update(dt, renderer); w.Sea.update(dt, renderer); }
   hud(dt);
 }
 const _up = new V3(), _e2 = new V3(), _q = new THREE.Quaternion(), _e = new THREE.Euler();
@@ -181,7 +182,7 @@ async function start() {
   setMode('flight'); eye.copy(Ship.camPos); WORLDS.forEach(w => { w.track(); w.ground.settle(); });
   $('hud').hidden = false; $('load').style.opacity = 0; setTimeout(() => ($('load').hidden = true), 900);
   const Destroy = EARTH.end, Earth = EARTH.ground, Deform = EARTH.Deform;
-  window.__ef = { V3, THREE, eye, camera, WORLDS, look, here, face(target) { Ship.q.setFromRotationMatrix(new THREE.Matrix4().lookAt(Ship.pos, target, Ship.pos.clone().sub(Ship.at.C).normalize())); Ship.snapCamera(); },
+  window.__ef = { renderer, V3, THREE, eye, camera, WORLDS, look, here, face(target) { Ship.q.setFromRotationMatrix(new THREE.Matrix4().lookAt(Ship.pos, target, Ship.pos.clone().sub(Ship.at.C).normalize())); Ship.snapCamera(); },
     place(lat, lon, alt, w = EARTH) { const d = new V3(Math.cos(lat * Math.PI / 180) * Math.cos(lon * Math.PI / 180), Math.cos(lat * Math.PI / 180) * Math.sin(lon * Math.PI / 180), Math.sin(lat * Math.PI / 180)); Ship.pos.copy(d).multiplyScalar(w.R + w.groundAt(d) + alt).add(w.C); Ship.at = w; Ship.landed = false; Ship.speed = 0; Ship.snapCamera(); },
     step(n = 1, dt = 1 / 60) { for (let i = 0; i < n; i++) step(dt); }, render, settle: () => WORLDS.forEach(w => { w.track(); w.ground.settle(); }), Ship, state, Destroy, Earth, Post, fx, setMode, auto, sunPos, fire: (w, d) => here().end.Weapons[w](d || here().eye.clone().normalize()), fireFromShip, Deform,
     info: () => ({ alt: Ship.alt, spd: Ship.speed, regime: Ship.regime(), auto: Ship.auto, landed: Ship.landed, patches: here().ground.stats.patches, building: here().ground.stats.building, phase: here().state.phase, integ: here().state.integ, vis: Post.vis }) };

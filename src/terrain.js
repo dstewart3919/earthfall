@@ -4,6 +4,8 @@
 import * as THREE from 'three';
 import { ROCK_GLSL, GROUND_POM_GLSL, tRock } from './pom.js';
 import { W, WEATHER_GLSL } from './weather.js';
+import { LAVA_GLSL } from './lava.js';
+import { SEA_GLSL } from './sea.js';
 import { R, HEIGHT_EXAG, MOBILE, V3, sunDir, clamp, lerp, loadImage, imagePixels, LOG_PARS_V, LOG_V, LOG_PARS_F, LOG_F } from './world.js';
 
 export function makeTerrain(B, cfg) {
@@ -98,7 +100,7 @@ const NCR = 12;
 const scar = document.createElement('canvas'); scar.width = 1024; scar.height = 512;
 const scarCtx = scar.getContext('2d');
 const U = {
-  tDay: { value: null }, tNight: { value: null }, tWater: { value: null }, tCloudMap: { value: null }, ...W, tGround: { value: null }, tRock,
+  tDay: { value: null }, ...B.Lava.U, ...B.Sea.U, tNight: { value: null }, tWater: { value: null }, tCloudMap: { value: null }, ...W, tGround: { value: null }, tRock,
   tScar: { value: new THREE.CanvasTexture(scar) }, tCity: { value: null },
   // New York inset (NASA HLS, 30 m): centre longitude, half width (radians), centre and half height in Mercator y
   // the hottest craters, for glow and firelight: xyz = centre direction, w = angular radius | x = heat
@@ -111,14 +113,17 @@ const U = {
   uSun: { value: sunDir }, uOff: { value: new V3() }, uEyeUp: { value: new V3() }, uTime: { value: 0 }, uCrack: { value: 0 }
 };
 const VERT = LOG_PARS_V + `
-attribute float aH, aCut, aBurn; varying vec2 vUv; varying vec3 vN, vP, vDir; varying float vH, vDist, vCut, vBurn;
-void main(){ vUv=uv; vN=normal; vP=position; vH=aH; vCut=aCut; vBurn=aBurn; vec4 mv=modelViewMatrix*vec4(position,1.0); vDist=length(mv.xyz)*${(1 / B.s).toFixed(6)};
+attribute float aH, aCut, aBurn; varying vec2 vUv; varying vec3 vN, vP, vDir; varying float vH, vDist, vCut, vBurn; uniform vec3 uEyeUp;
+${SEA_GLSL}
+void main(){ vUv=uv; vec3 position=position; if(uSeaOn>0.5 && aH<0.003 && aH>-0.5 && aCut<0.02) position+=normalize(position+uEyeUp)*texture2D(tSea,uv).r*6.0;   // big waves lift the sea itself
+  vN=normal; vP=position; vH=aH; vCut=aCut; vBurn=aBurn; vec4 mv=modelViewMatrix*vec4(position,1.0); vDist=length(mv.xyz)*${(1 / B.s).toFixed(6)};
   vDir=normalize((modelMatrix*vec4(position,1.0)).xyz - cameraPosition + vec3(0.0)); gl_Position=projectionMatrix*mv; ` + LOG_V + `}`;
 const GROUND_GLSL = (cfg.airless ? '#define AIRLESS\n' : '') + `
 uniform sampler2D tDay, tNight, tWater, tScar, tCity, tFire; uniform vec4 uCity; uniform vec4 uCr[${NCR}], uCrH[${NCR}]; uniform highp sampler2DArray tGround;
 ${ROCK_GLSL}
 ${GROUND_POM_GLSL}
 ${WEATHER_GLSL}
+${SEA_GLSL}
 uniform vec3 uSun, uOff; uniform float uTime, uCrack;
 float hash21(vec2 p){ p=fract(p*vec2(123.34,456.21)); p+=dot(p,p+45.32); return fract(p.x*p.y); }
 // smooth noise. The hash uses no sine, so it is the same on every graphics chip and never lines up into stripes
@@ -143,6 +148,7 @@ vec2 crackPlan(vec3 p){ float d1=9.0, d2=9.0; int best=0; vec3 a=vec3(0.0), b=ve
   for(int j=0;j<100;j++){ if(j>=uN2) break; if(int(uS2[j].w+0.5)!=best) continue; float d=distance(p,uS2[j].xyz); if(d<e1){ e2=e1; g=f; e1=d; f=uS2[j].xyz; } else if(d<e2){ e2=d; g=uS2[j].xyz; } }
   // true distance to the plane between the two nearest sites, so cracks are as thin where the sites crowd together as anywhere else
   return vec2((d2*d2-d1*d1)/max(distance(a,b),0.02), e2>8.0 ? 9.0 : (e2*e2-e1*e1)/max(distance(f,g),0.02)); }
+${LAVA_GLSL}
 float gShade=1.0;                    // shadow of other pieces of the planet, set by the pieces' own shader
 float flameI(vec3 fp){ vec3 warp=vec3(vno(fp*0.5+uTime*0.35),vno(fp*0.5+5.0-uTime*0.3),vno(fp*0.5+9.0+uTime*0.25))-0.5;
   float roll=vno(fp+warp*2.2+vec3(0.0,0.0,uTime*0.9)), lick=vno(fp*2.6-warp*1.5+vec3(uTime*1.3,0.0,0.0));
@@ -235,7 +241,7 @@ vec3 shadeGround(vec2 uv, vec3 N, vec3 up, vec3 localP, float h, float dist, vec
     rock=mix(rock,vec3(0.30,0.29,0.28)*(0.6+0.5*vno(up*90.0)),coreK);
     alb=mix(alb,alb*0.16,clamp(burn,0.0,1.0)*0.88*(0.55+0.45*vno(up*1500.0)));   // scorched ground around the hole
     alb=mix(alb,rock,cutK);
-    if(seaMask>0.5 && cut>0.05){ float fall=(1.0-smoothstep(6.0,60.0,cut))*smoothstep(0.30,0.75,vno(up*170.0+vec3(0.0,uTime*0.25,cut*0.05-uTime*0.7))+(1.0-rag)*0.3*(vno(up*2400.0)-0.5)); alb=mix(alb,vec3(0.62,0.72,0.78),fall*0.85); } }   // the sea pours over the rim
+    if(seaMask>0.5 && cut>0.05){ float fall=1.0-smoothstep(14.0,70.0,cut+18.0*(vno(up*60.0)-0.5)), run=vno(up*90.0+vec3(0.0,uTime*0.2,cut*0.06-uTime*0.8))*0.6+vno(up*420.0+vec3(uTime*0.3,0.0,cut*0.1-uTime*1.1))*0.4; vec3 pour=mix(vec3(0.008,0.035,0.080),vec3(0.36,0.45,0.52),smoothstep(0.40,0.85,run)*smoothstep(2.0,45.0,cut)); alb=mix(alb,pour,fall); n=normalize(mix(n,N,fall)); rkHot*=1.0-fall; farHot*=1.0-fall; } }   // the sea pours over the rim
   float farHotK=smoothstep(0.0,0.3,farHot);                         // open rock does not go black with char
   float ndl=dot(n,uSun), day=smoothstep(-0.12,0.22,ndl);
 #ifdef AIRLESS
@@ -256,14 +262,19 @@ vec3 shadeGround(vec2 uv, vec3 N, vec3 up, vec3 localP, float h, float dist, vec
         +D5*cos(dot(sp,D5)*370.0+uTime*2.0+ph*2.1)*0.035*(1.0-smoothstep(350.0,900.0,370.0*dist)); }
     if(w2>0.0) wv+=w2*0.09*(vec3(vno(sp*5.0+vec3(uTime*0.12,0.0,0.0)),vno(sp*5.0+vec3(7.0,uTime*0.1,0.0)),vno(sp*5.0+13.0))-0.5);
     wv+=w3*0.05*(vec3(vno(up*900.0+uTime*0.03),vno(up*900.0+7.0),vno(up*900.0+13.0-uTime*0.03))-0.5);
+    float tsF=0.0, tsH=0.0; if(uSeaOn>0.5){ const vec2 tx=vec2(1.0/512.0,1.0/256.0); vec4 S0=texture(tSea,uv); float cl=max(length(up.xy),0.05), gx=(texture(tSea,uv+vec2(tx.x,0.0)).r-texture(tSea,uv-vec2(tx.x,0.0)).r)/cl, gy=texture(tSea,uv+vec2(0.0,tx.y)).r-texture(tSea,uv-vec2(0.0,tx.y)).r; vec3 E=vec3(-up.y,up.x,0.0)/cl, Nn=cross(up,E); wv-=(E*gx+Nn*gy)*1.6; tsH=S0.r; float web=vno(up*150.0+uTime*0.12)*0.55+vno(up*560.0-uTime*0.2)*0.45, w5=1.0-smoothstep(20.0,160.0,dist); if(w5>0.0) web=mix(web,abs(vno(sp*vec3(1.1)+uTime*0.15)*2.0-1.0)*0.6+abs(vno(sp*4.7-uTime*0.3)*2.0-1.0)*0.4,w5*0.8); tsF=clamp(S0.b*1.2,0.0,1.0)*smoothstep(0.75-0.6*S0.b,1.05-0.6*S0.b,web+0.25); /* foam in a web, thinning as it dies */ }   // tsunamis (sea.js)
     vec3 wn=normalize(up+wv), hv=normalize(uSun+V); float fr=0.02+0.98*pow(1.0-max(dot(wn,V),0.0),5.0), sunUp=max(dot(up,uSun),0.0);
     float coast=0.0; for(int i=0;i<4;i++){ float a=float(i)*1.5708+0.4; vec2 q=vec2(cos(a)/max(0.25,length(up.xy)),sin(a)*2.0); coast+=1.0-texture(tWater,uv+q*0.0018).r; } float shelf=clamp(coast/2.4,0.0,1.0)*(0.75+0.5*vno(up*160.0)); /* the map has no depths, so shallows are where land is near */  vec3 body=mix(vec3(0.004,0.020,0.055)*(0.75+0.6*vno(up*7.0)),vec3(0.03,0.16,0.19),shelf*(1.0-wet));
     float churn=wet*0.4*smoothstep(0.4,0.8,vno(up*90.0+uTime*0.12)*0.7+vno(up*230.0-uTime*0.1)*0.4); body=mix(body,vec3(0.5,0.6,0.62),churn);            // where the sea has just closed over a hole it stays white for a while
+    body=mix(body,vec3(0.03,0.21,0.23),clamp(tsH*1.35,0.0,0.65)); body=mix(body,vec3(0.72,0.78,0.80),clamp(tsF,0.0,0.85));   // a crest is green and see-through, then breaks
+    body*=1.0-clamp(-tsH*1.6,0.0,0.6);   // troughs are dark
     float cap=w1*smoothstep(0.80,0.95,vno(sp*9.0+vec3(uTime*0.25,0.0,0.0))*0.6+vno(sp*60.0+uTime*0.8)*0.5)*0.5; body=mix(body,vec3(0.7,0.75,0.78),cap); // whitecaps
     col=body*(sunCol*sunUp*1.9*cs+vec3(0.10,0.15,0.24)*day);
     vec3 skyC=mix(vec3(0.30,0.48,0.75),vec3(0.75,0.45,0.30),1.0-smoothstep(0.0,0.35,dot(up,uSun)))*day; col=mix(col,skyC*0.7,fr*mix(0.9,0.5,w3));
     float gl=pow(max(dot(wn,hv),0.0),mix(900.0,70.0,w3)); col+=sunCol*gl*mix(7.0,0.22,w3)*cs*step(0.0,dot(up,uSun));
     float spk=w1*step(0.985,vno(sp*240.0+uTime*3.0))*pow(max(dot(up,hv),0.0),24.0); col+=sunCol*spk*14.0*cs; }
+  if(uSeaOn>0.5 && water<0.5 && cut<0.02){ float hi=texture(tSea,uv).a; if(hi>0.01){ float lim=hi*0.55, k=(1.0-smoothstep(lim*0.55,lim,h+0.05*vno(up*400.0)))*smoothstep(0.01,0.06,hi); // the wave runs over low land: brown water, white at its edge
+    float fr=smoothstep(lim*0.35,lim*0.8,h)*0.7+0.5*smoothstep(0.55,0.8,vno(up*300.0+uTime*0.2)); vec3 mud=mix(vec3(0.085,0.075,0.055),vec3(0.55,0.56,0.54),clamp(fr,0.0,1.0)); col=mix(col,mud*(sunCol*max(dot(up,uSun),0.0)*1.9*cs+vec3(0.08,0.11,0.16)*day),k*0.92); } }
   // city lights on the night side
   float night=1.0-smoothstep(-0.15,0.05,dot(up,uSun));
   col+=vec3(1.0,0.72,0.38)*pow(texture(tNight,uv).r,1.6)*night*1.6;
@@ -301,6 +312,7 @@ vec3 shadeGround(vec2 uv, vec3 N, vec3 up, vec3 localP, float h, float dist, vec
   if(sc.b>0.01 && uCrack<0.5){ float melt=sc.b*max(smoothstep(45.0,125.0,cut),smoothstep(0.15,0.75,sc.b)*0.85*step(cut,20.0))*(0.45+0.9*vno(up*260.0+uTime*0.12)); emit(col,mix(vec3(1.6,0.22,0.02),vec3(4.2,1.7,0.3),melt)*melt*1.5); }   // the floor of a fissure
   float lava=(1.0-water)*sc.r*(0.6+0.8*vno(up*220.0+uTime*0.2))*smoothstep(150.0,900.0,dist); // the orbit-scale glow; up close the craters light themselves
   emit(col,vec3(3.2,0.8,0.12)*lava*lava*(0.03+0.3*smoothstep(0.5,0.78,vno(up*70.0+uTime*0.03)))); // from orbit: veins of lava in a dark hole, not a white disc
+  if(uLvN>0) lavaOver(col,up,N,V,dist,uTime,cs);
   if(uCrack>0.001){
     // the cracks are the real break lines (see planFracture): main ones open first, the finer ones follow
     vec2 c=uN1>0 ? crackPlan(up) : vec2(crackLine(up),9.0);
@@ -453,7 +465,7 @@ function setHeat(craters, now) {
   for (let i = 0; i < NCR; i++) { const o = hot[i]; if (o) { U.uCr.value[i].set(o.c.x, o.c.y, o.c.z, o.c.a); U.uCrH.value[i].x = o.h; } else U.uCrH.value[i].x = 0; }
 }
 /** put the planet back as it was */
-function restore() { Fire.reset(); Deform.clear(); tubes.clear(); U.uTun.value.forEach(v => v.set(0, 0, 0, 0)); resetScars(); roots.forEach(r => r.dispose()); queue = []; roots = FACES.map((_, f) => new Node(f, 0, -1, -1, null)); roots.forEach(r => r.build()); setHeat([], 0); }
+function restore() { Fire.reset(); B.Lava.clear(); B.Sea.clear(); Deform.clear(); tubes.clear(); U.uTun.value.forEach(v => v.set(0, 0, 0, 0)); resetScars(); roots.forEach(r => r.dispose()); queue = []; roots = FACES.map((_, f) => new Node(f, 0, -1, -1, null)); roots.forEach(r => r.build()); setHeat([], 0); }
 
 /* ---------- damage ---------- */
 /** molten (blue channel): this is a fissure, open to the melt below */
