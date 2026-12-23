@@ -80,3 +80,7 @@ export function noiseVolume(N = 32) {
 }
 // additive glow that leaves the picture's alpha alone: alpha carries how much light molten rock gives off (pom.js, post.js)
 export const GLOW = { blending: THREE.CustomBlending, blendEquation: THREE.AddEquation, blendSrc: THREE.SrcAlphaFactor, blendDst: THREE.OneFactor, blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor };
+
+/** Beams and other hard light are drawn after the air and the clouds (post.js), or the haze would swallow them at the edge of the atmosphere.
+    They sit on this layer, and look the ground's depth up themselves. */
+export const LATE = { LAYER: 5, U: { tSceneD: { value: null }, uSceneP: { value: new THREE.Vector3() } } }; // uSceneP: 1/width, 1/height, 1 while the late pass runs

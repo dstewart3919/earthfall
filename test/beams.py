@@ -1,0 +1,23 @@
+D="(function(lat,lon){return new __ef.V3(Math.cos(lat*Math.PI/180)*Math.cos(lon*Math.PI/180),Math.cos(lat*Math.PI/180)*Math.sin(lon*Math.PI/180),Math.sin(lat*Math.PI/180))})"
+await ef('__ef.warm.then(()=>1)'); await steps(3); await ef("__ef.setMode('strike')")
+async def view(yaw,pitch=0.5): await ef("__ef.Destroy.orbit.yaw=%f; __ef.Destroy.orbit.pitch=%f; __ef.Destroy.orbit.dist=6371*2.9"%(yaw,pitch)); await steps(4); await ef('__ef.settle()')
+await view(-1.2)
+await ef("__ef.fire('cracker',"+D+"(38,-100))"); await steps(110); await shot('b0'); await steps(24); await shot('b1'); await steps(20); await shot('b2'); await steps(200)
+await ef("__ef.fire('cracker',"+D+"(38,-100))"); await steps(100); await shot('b3'); await steps(44); await shot('b4'); await steps(120)
+print('depth',await ef("Math.round(__ef.WORLDS[0].ground.groundAt("+D+"(38,-100)))"))
+await ef("__ef.fire('dread',"+D+"(38,-100))"); await steps(330); await shot('b5'); await ef("__ef.Destroy.rebuild()"); await steps(3)
+await ef("__ef.fire('star',"+D+"(38,-100))"); await steps(330); await shot('b6'); await ef("__ef.Destroy.rebuild()"); await steps(3)
+await view(-1.75,0.66)
+await ef("(()=>{const o=__ef.Destroy; for(let i=0;i<13;i++) o.impactAt("+D+"(38,-100),500,0.0,170)})()"); await steps(30); await ef('__ef.settle()')
+print('tunnels',await ef("__ef.Deform.tunnels.length"))
+for k in range(20): await ef("__ef.Destroy.Weapons.laser("+D+"(38,-100),1/60,__ef.camera,'mega')"); await steps(1)
+await ef("__ef.Destroy.Weapons.laser("+D+"(38,-100),1/60,__ef.camera,'mega')"); await shot('b7')
+for k in range(200):
+    if k%4==0: pass
+await ef("__ef.Destroy.Weapons.laser(null)"); await ef("__ef.Destroy.rebuild()"); await steps(3)
+for a in range(3): await ef("__ef.Destroy.impactAt("+D+"(20,-95),900,0.0,2200)")
+await steps(40); await ef('__ef.settle()')
+for k in range(25): await ef("__ef.Destroy.Weapons.laser("+D+"(20,-95),1/60,__ef.camera,'cryo')"); await steps(1)
+await ef("__ef.Destroy.Weapons.laser("+D+"(20,-95),1/60,__ef.camera,'cryo')"); await shot('b8'); await ef("__ef.Destroy.Weapons.laser(null)")
+await ef("__ef.fire('cracker',"+D+"(20,-95))"); await steps(112); await shot('b9'); await steps(28); await shot('b10')
+await ef("__ef.fire('heal',"+D+"(20,-95))"); await steps(190); await shot('b11')

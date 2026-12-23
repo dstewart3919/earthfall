@@ -25,7 +25,7 @@ let next = 0, live = 0; const up = new V3(), d = new V3();
 function puff(dir, height, size, white, glow, opacity = 0.42) {
   if (white > 0.3) { const la = Math.asin(dir.z), lo = Math.atan2(dir.y, dir.x), f = Fire.f[Math.min(127, ((la / Math.PI + 0.5) * 128) | 0) * 256 + Math.min(255, ((lo / Math.PI * 0.5 + 0.5) * 256) | 0)]; // steam: thinner the wider it is, and over fire it burns off to a faint, orange-lit wisp
     opacity *= Math.min(1, 150 / size) * (1 - 0.75 * Math.min(1, f * 1.5)); glow = Math.max(glow, Math.min(1, f) * 0.6); white *= 1 - 0.5 * Math.min(1, f); }
-  const i = next; next = (i + 1) % N; const o = i * 3; w[o] = dir.x * (R + height); w[o + 1] = dir.y * (R + height); w[o + 2] = dir.z * (R + height);
+  const i = next; next = (i + 1) % N; const o = i * 3; height += Math.min(0, at.ground.groundAt(dir)) * 0.7; /* out of the hole, not off the old surface */ w[o] = dir.x * (R + height); w[o + 1] = dir.y * (R + height); w[o + 2] = dir.z * (R + height);
   const climb = size * rand(0.10, 0.22) + 3, l = Math.hypot(dir.x, dir.y) || 1, wind = size * rand(0.05, 0.12) + 2; // eastwards, faster aloft
   v[o] = dir.x * climb - dir.y / l * wind + rand(-1, 1) * size * 0.03; v[o + 1] = dir.y * climb + dir.x / l * wind + rand(-1, 1) * size * 0.03; v[o + 2] = dir.z * climb + rand(-1, 1) * size * 0.03;
   age[i] = 0; life[i] = rand(8, 15); sz[i] = size; op[i] = opacity; A[i * 4 + 2] = Math.random(); B[o] = white; B[o + 1] = glow; B[o + 2] = Math.random() * 6; }

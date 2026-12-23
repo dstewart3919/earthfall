@@ -5,7 +5,7 @@ import { EARTH } from './worlds.js';
 import * as Shadow from './shadow.js';
 import { WARP_GLSL, PULSE_GLSL } from './waves.js';
 import { noiseTex } from './billow.js';
-import { R, ATMO_TOP, MOBILE, V3, eye, sunDir, sunPos, state, clamp } from './world.js';
+import { R, ATMO_TOP, MOBILE, V3, eye, sunDir, sunPos, state, clamp, LATE } from './world.js';
 
 const tri = new THREE.BufferGeometry();
 tri.setAttribute('position', new THREE.BufferAttribute(new Float32Array([-1, -1, 0, 3, -1, 0, -1, 3, 0]), 3));
@@ -220,7 +220,9 @@ export const Post = {
     A.tColor.value = this.scene.texture; A.tDepth.value = this.scene.depthTexture; A.uEye.value.copy(eye); A.uLogFar.value = camera.far; A.uTime.value = state.t; A.uAtmoK.value = state.atmoK;
     pass(this.atmo, this.lit);
     // the ship and its effects, on top
-    r.autoClear = false; r.setRenderTarget(this.lit); r.clearDepth(); r.render(front, camera); r.autoClear = true;
+    r.autoClear = false; r.setRenderTarget(this.lit); r.clearDepth();
+    { const L = LATE.U, mask = camera.layers.mask; L.tSceneD.value = this.scene.depthTexture; L.uSceneP.value.set(1 / this.w, 1 / this.h, 1); camera.layers.set(LATE.LAYER); r.render(world, camera); camera.layers.mask = mask; L.uSceneP.value.z = 0; L.tSceneD.value = null; r.clearDepth(); } // beams
+    r.render(front, camera); r.autoClear = true;
     // bright pass + bloom chain
     const C = this.chain, n = C.length / 2;
     for (let i = 0; i < n; i++) { const src = i ? C[(i - 1) * 2] : this.lit; this.down.uniforms.t.value = src.texture; this.down.uniforms.px.value.set(0.5 / src.width, 0.5 / src.height); this.down.uniforms.thr.value = i ? 0 : 1.15; pass(this.down, C[i * 2]); }
