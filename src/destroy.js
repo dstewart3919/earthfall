@@ -86,7 +86,7 @@ export function impactAt(dir, radiusKm, damage, depthKm = radiusKm * 0.2, gouge 
   if (state.phase === 'gone') return;
   hitDir.copy(dir); let at = dir;
   if (gouge) { const floor = Deform.sample(dir.x, dir.y, dir.z, _hs).cut; // ground already torn open: this one rips out a bite beside the last, wider rather than deeper
-    if (floor > 250) { at = side(dir, radiusKm * rand(0.45, 0.8) / R); radiusKm *= rand(0.7, 1.05); depthKm *= clamp(1 - floor / 2600, 0.12, 1); } }
+    if (floor > 250) { at = side(dir, radiusKm * rand(0.45, 0.8) / R); radiusKm *= rand(0.7, 1.05); depthKm *= clamp(1 - floor / 5200, 0.05, 1); } }
   const c = Deform.add(at, radiusKm, depthKm, state.t, false, gouge); if (!gouge && !c.through && Deform.sample(dir.x, dir.y, dir.z, _hs).cut > R * 0.95) Deform.dig(c, R * 2, state.t); c.sea = Earth.isSea(dir); // the last of the way: it comes out the other side
   if (c.through && !c.tube) { c.tube = true; Earth.addTunnel(c); }
   if (radiusKm > 30) Deform.mold(at, radiusKm * 2.2, depthKm * 0.35, state.t).sea = c.sea; // the ground round the hole sags into it, and these dents add up
@@ -131,7 +131,7 @@ const _hs = { cut: 0, rim: 0, burn: 0, r: 0 };
    fork as they go, and are cut into the ground as they grow. Shots that overlap widen the wound; they never bore a shaft. */
 function crackCrust(dir) {
   if (shielded(dir)) { shieldHit(dir); return; } if (state.phase !== 'alive') return;
-  impactAt(dir, 1400, 1.25, 900, true); if (state.phase === 'gone') return;
+  impactAt(dir, 1400, 1.25, 2700, true); if (state.phase === 'gone') return;
   const turn0 = Math.random() * 6.28, across = new V3(dir.y, -dir.x, 0.05).cross(dir).normalize(), tips = [], n = 5;
   for (let i = 0; i < n; i++) tips.push({ p: dir.clone(), h: across.clone().applyAxisAngle(dir, turn0 + (i + rand(-0.25, 0.25)) * 6.283 / n), left: rand(0.55, 1.0), w: 1, bend: 0 });
   const STEP = 0.0105; let acc = 0;
@@ -142,7 +142,7 @@ function crackCrust(dir) {
         ax.copy(T.p).cross(T.h).normalize(); T.p.applyAxisAngle(ax, STEP).normalize(); T.h.applyAxisAngle(ax, STEP); T.left -= STEP; const thin = T.w * Math.min(1, T.left * 4 + 0.25), r = 30 + 32 * thin;
         const off = ax.clone().multiplyScalar(r * 1.3 / R), wet = Earth.isSea(T.p) || Earth.isSea(_b.copy(T.p).add(off).normalize()) || Earth.isSea(_b.copy(T.p).sub(off).normalize());
         if (wet) Earth.scarAt(T.p, r * 1.45, 0, 0, 1); // water holds no trench: the split sea bed glows up through it and fades
-        else { Deform.mold(T.p, r, 40 + 150 * thin, state.t); Earth.invalidate(T.p, r * 2.4 / R); Earth.scarAt(T.p, r * 1.5, 0.25, 0.3, 1); } if (!wet && Math.random() < 0.05) Fire.ignite(T.p, 0.02, 0.6, state.t);
+        else { Deform.mold(T.p, r, (120 + 450 * thin) * clamp(1 - Deform.sample(T.p.x, T.p.y, T.p.z, _hs).cut / 4200, 0.05, 1), state.t); Earth.invalidate(T.p, r * 2.4 / R); Earth.scarAt(T.p, r * 1.5, 0.25, 0.3, 1); } if (!wet && Math.random() < 0.05) Fire.ignite(T.p, 0.02, 0.6, state.t);
         if (T.w > 0.5 && Math.random() < 0.05) tips.push({ p: T.p.clone(), h: T.h.clone().applyAxisAngle(T.p, (Math.random() < 0.5 ? -1 : 1) * rand(0.6, 1.1)), left: T.left * rand(0.35, 0.6), w: T.w * 0.6, bend: 0 });
         if (T.left <= 0) tips.splice(i, 1); } }
     state.shake = Math.max(state.shake, 0.35); return tips.length > 0; } });
