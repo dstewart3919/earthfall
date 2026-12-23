@@ -40,7 +40,8 @@ Rk rkMat(vec3 p, vec3 n, vec3 V, vec3 L, float layer, float tile, float depth){
   vec3 Vt=vec3(dot(V,T),dot(V,B),max(dot(V,Nx),0.0)); vec2 c=uv;
   if(D>1e-4){
     float n_=max(2.0,mix(${MOBILE ? '9.0' : '16.0'},4.0,Vt.z)*mix(0.3,1.0,fade)), ld=1.0/n_; vec2 dUV=Vt.xy/max(Vt.z,0.25)*D/n_;
-    float cur=0.0, d=1.0-RKH(c);
+    float jit=fract(52.9829189*fract(dot(gl_FragCoord.xy,vec2(0.06711056,0.00583715)))), cur=ld*jit*0.9; c-=dUV*jit*0.9; float d=1.0-RKH(c);                  // each pixel starts a little further in, so the steps never line up into grooves
+    if(cur>=d){ c+=dUV*jit*0.9; cur=0.0; d=1.0-RKH(c); }
     for(int i=0;i<16;i++){ if(cur>=d || float(i)>=n_) break; c-=dUV; d=1.0-RKH(c); cur+=ld; }
     vec2 A=c+dUV, Bq=c; float ca=cur-ld, cb=cur;
     for(int k=0;k<3;k++){ vec2 m=(A+Bq)*0.5; float cm=(ca+cb)*0.5; if(1.0-RKH(m)>cm){ A=m; ca=cm; } else { Bq=m; cb=cm; } }
@@ -68,3 +69,7 @@ vec3 rockLit(Rk r, vec3 V, vec3 L, float layer, float heat, float amb){
   emit(col,mix(vec3(1.5,0.3,0.03),vec3(5.0,2.6,0.6),r.hot*r.hot*heat)*r.hot*heat*(0.35+0.9*heat));                 // molten: bright enough to bloom
   return col; }
 `;
+
+// the same parallax march on the ground atlas (moss, cliff, snow, dunes, scoria, lava), for healthy ground close up
+const from = ROCK_GLSL.indexOf('#define RKH'), to = ROCK_GLSL.indexOf('// light it. heat');
+export const GROUND_POM_GLSL = ROCK_GLSL.slice(from, to).replaceAll('RKH', 'GKH').replaceAll('tRock', 'tGround').replaceAll('rkMat(', 'gndMat(').replace('step(layer,1.5)', '0.0');

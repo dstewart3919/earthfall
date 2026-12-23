@@ -14,6 +14,7 @@
 import * as THREE from 'three';
 import { R, MOBILE, eye, sunDir, LOG_PARS_V, LOG_V, LOG_PARS_F, LOG_F, GLOW } from './world.js';
 import { ROCK_GLSL, tRock } from './pom.js';
+import { S as SHADE, SHADE_V, SHADE_F, LAYER } from './shadow.js';
 
 export const CORE_R = R * 0.5;
 const COOL_START = 3, COOL_TIME = 55; // seconds after the break-up
@@ -24,14 +25,14 @@ float lump(vec3 d){ return sin(dot(d,vec3(2.1,-1.4,1.9))+0.6)*0.5+sin(dot(d,vec3
 vec3 shape(vec3 d){ return d*(1.0+uAmp*slosh(d)+uLump*lump(d)); }`;
 
 const mat = new THREE.ShaderMaterial({
-  uniforms: { tRock, uSun: { value: sunDir }, uCool: { value: 0 }, uPh: { value: 0 }, uAmp: { value: 0 }, uLump: { value: 0.018 } },
-  vertexShader: LOG_PARS_V + WOBBLE + `uniform vec3 uSun; varying vec3 vP, vN, vV, vL;
+  uniforms: { tRock, ...SHADE, uSun: { value: sunDir }, uCool: { value: 0 }, uPh: { value: 0 }, uAmp: { value: 0 }, uLump: { value: 0.018 } },
+  vertexShader: LOG_PARS_V + SHADE_V + WOBBLE + `uniform vec3 uSun; varying vec3 vP, vN, vV, vL;
 void main(){ vec3 d=normalize(position), p=shape(d);
   vec3 t1=normalize(cross(d,abs(d.z)<0.9?vec3(0.0,0.0,1.0):vec3(1.0,0.0,0.0))), t2=cross(d,t1);
   vec3 n=normalize(cross(shape(normalize(d+t1*0.03))-p,shape(normalize(d+t2*0.03))-p));
-  mat3 M=mat3(modelMatrix); vec4 w=modelMatrix*vec4(p,1.0); vP=d; vN=n; vV=(cameraPosition-w.xyz)*M; vL=uSun*M; // all in the core's own space, so the relief turns with it
+  mat3 M=mat3(modelMatrix); vec4 w=modelMatrix*vec4(p,1.0); vSh=(uShM*w).xyz; vP=d; vN=n; vV=(cameraPosition-w.xyz)*M; vL=uSun*M; // all in the core's own space, so the relief turns with it
   gl_Position=projectionMatrix*viewMatrix*w; ` + LOG_V + `}`,
-  fragmentShader: LOG_PARS_F + ROCK_GLSL + `uniform float uCool, uPh; varying vec3 vP, vN, vV, vL;
+  fragmentShader: LOG_PARS_F + ROCK_GLSL + SHADE_F + `uniform float uCool, uPh; varying vec3 vP, vN, vV, vL;
 float h31(vec3 p){ return fract(sin(dot(p,vec3(127.1,311.7,74.7)))*43758.5453); }
 float vn(vec3 p){ vec3 i=floor(p), f=fract(p); f=f*f*(3.0-2.0*f); return mix(mix(mix(h31(i),h31(i+vec3(1,0,0)),f.x),mix(h31(i+vec3(0,1,0)),h31(i+vec3(1,1,0)),f.x),f.y),mix(mix(h31(i+vec3(0,0,1)),h31(i+vec3(1,0,1)),f.x),mix(h31(i+vec3(0,1,1)),h31(i+vec3(1,1,1)),f.x),f.y),f.z); }
 float fbm(vec3 p){ return vn(p)*0.5+vn(p*2.03+7.1)*0.3+vn(p*4.1+3.7)*0.2; }
@@ -68,6 +69,7 @@ void main(){ ` + LOG_F + `
   float H=plateH(v1.x,gap); vec3 off=(x-q-jag)/3.4, ph=p+off; // where on the ball the ray really landed
   // and a short walk towards the sun: the plates throw shadows into the cracks
   float nl=dot(n,L); if(D>0.004 && nl>0.0 && H<0.9){ vec3 dl=(L-n*nl)/max(nl,0.25)*D*(1.0-H), et; float s=0.0; for(int i=1;i<=2;i++){ float k=float(i)*0.4; s=max(s,(plateH(vor(x+dl*k,et).x,gap)-mix(H,1.0,k))*(1.4-k)); } hs=1.0-clamp(s*2.2,0.0,0.9); }
+  hs*=sunShade();
   float hue=fbm((ad+off)*3.0+vec3(0.0,-uPh*0.5,uPh*0.2)), boil=smoothstep(0.28,0.70,hue);
   float crust=smoothstep(0.12,0.5,H), molten=1.0-crust;
   float skin=smoothstep(0.5,0.15,hue)*molten*smoothstep(0.05,0.5,c); // a dull skin on liquid that is cooling
@@ -94,7 +96,7 @@ const haloMat = new THREE.ShaderMaterial({ uniforms: { uK: { value: 0 } }, trans
 let mesh = null, halo = null, ph = 0;
 export function start(group) {
   stop(group); ph = Math.random() * 20;
-  mesh = new THREE.Mesh(new THREE.SphereGeometry(1, 128, 80), mat); mesh.frustumCulled = false; mesh.scale.set(CORE_R, CORE_R, CORE_R * 0.97);
+  mesh = new THREE.Mesh(new THREE.SphereGeometry(1, 128, 80), mat); mesh.frustumCulled = false; mesh.layers.enable(LAYER); mesh.scale.set(CORE_R, CORE_R, CORE_R * 0.97);
   halo = new THREE.Mesh(new THREE.SphereGeometry(1, 48, 32), haloMat); halo.frustumCulled = false; halo.renderOrder = 4;
   group.add(mesh, halo); update(0, 0);
 }

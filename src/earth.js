@@ -2,7 +2,7 @@
 // Heights come from a NASA elevation map plus fractal detail; colour from NASA Blue Marble imagery,
 // with close-up ground materials made in the parallax texture tool.
 import * as THREE from 'three';
-import { ROCK_GLSL, tRock } from './pom.js';
+import { ROCK_GLSL, GROUND_POM_GLSL, tRock } from './pom.js';
 import { W, WEATHER_GLSL } from './weather.js';
 import { Deform } from './deform.js';
 import { Fire, tex as fireTex } from './fire.js';
@@ -22,7 +22,9 @@ let EW = 0, EH = 0, E = null; // elevation map, 0..255
 function elevTexel(x, y) { y = clamp(y, 0, EH - 1); x = ((x % EW) + EW) % EW; return E[y * EW + x]; }
 function cubic(a, b, c, d, t) { return b + 0.5 * t * (c - a + t * (2 * a - 5 * b + 4 * c - d + t * (3 * (b - c) + d - a))); }
 /** smooth (bicubic) elevation 0..1 along a unit direction */
-function elevAt(x, y, z) {
+// The height map stores sea level as 24 of 255, not 0: take that off, so the sea is at 0 and land starts there
+const SEA = 24.5 / 255, elevAt = (x, y, z) => Math.max(0, (rawElev(x, y, z) - SEA) / (1 - SEA));
+function rawElev(x, y, z) {
   const u = (Math.atan2(y, x) / (2 * Math.PI) + 0.5) * EW - 0.5, v = (0.5 - Math.asin(clamp(z, -1, 1)) / Math.PI) * EH - 0.5;
   const ix = Math.floor(u), iy = Math.floor(v), tx = u - ix, ty = v - iy;
   const row = j => cubic(elevTexel(ix - 1, iy + j), elevTexel(ix, iy + j), elevTexel(ix + 1, iy + j), elevTexel(ix + 2, iy + j), tx);
@@ -44,6 +46,7 @@ export function sampleGround(x, y, z, cell, out) {
   if (!Deform.list.length && !Deform.melted) { out.h = h; out.cut = out.burn = 0; return out; }
   Deform.sample(x, y, z, _s);
   if (_s.cut <= 0 && _s.rim <= 0) { out.h = h; out.cut = 0; out.burn = _s.burn; return out; }
+  if (_s.burn > 1.5) { out.h = -_s.cut; out.cut = _s.cut; out.burn = 2; return out; } // flooded: flat water
   // broken rock on the cut faces: lumps sized to the crater, left out where the mesh is too coarse to show them
   let rough = 0;
   for (let wl = Math.max(_s.r * 0.22, 0.05), amp = 1, i = 0; i < 4 && wl > cell * 2.5; i++, wl *= 0.4, amp *= 0.45) { const f = R / wl; rough += (vnoise(x * f + 3.1, y * f + 8.2, z * f - 5.5) - 0.5) * amp; }
@@ -51,6 +54,7 @@ export function sampleGround(x, y, z, cell, out) {
   out.cut = _s.cut; out.burn = _s.burn; return out;
 }
 const _g0 = { h: 0, cut: 0, burn: 0 };
+export const isSea = d => elevAt(d.x, d.y, d.z) <= 0.003;
 export function heightAt(x, y, z, cell = 0) { return sampleGround(x, y, z, cell, _g0).h; }
 /** terrain height in km above the sphere along unit direction (x,y,z). `cell` = spacing of the mesh asking,
     so detail finer than the mesh can show is left out. */
@@ -100,6 +104,7 @@ void main(){ vUv=uv; vN=normal; vP=position; vH=aH; vCut=aCut; vBurn=aBurn; vec4
 export const GROUND_GLSL = `
 uniform sampler2D tDay, tNight, tWater, tScar, tCity, tFire; uniform vec4 uCity; uniform vec4 uCr[${NCR}], uCrH[${NCR}]; uniform highp sampler2DArray tGround;
 ${ROCK_GLSL}
+${GROUND_POM_GLSL}
 ${WEATHER_GLSL}
 uniform vec3 uSun, uOff; uniform float uTime, uCrack;
 float hash21(vec2 p){ p=fract(p*vec2(123.34,456.21)); p+=dot(p,p+45.32); return fract(p.x*p.y); }
@@ -120,12 +125,14 @@ vec2 crackPlan(vec3 p){ float d1=9.0, d2=9.0; int best=0; vec3 a=vec3(0.0), b=ve
   for(int j=0;j<100;j++){ if(j>=uN2) break; if(int(uS2[j].w+0.5)!=best) continue; float d=distance(p,uS2[j].xyz); if(d<e1){ e2=e1; g=f; e1=d; f=uS2[j].xyz; } else if(d<e2){ e2=d; g=uS2[j].xyz; } }
   // true distance to the plane between the two nearest sites, so cracks are as thin where the sites crowd together as anywhere else
   return vec2((d2*d2-d1*d1)/max(distance(a,b),0.02), e2>8.0 ? 9.0 : (e2*e2-e1*e1)/max(distance(f,g),0.02)); }
+float gShade=1.0;                    // shadow of other pieces of the planet, set by the pieces' own shader
 float flameI(vec3 fp){ vec3 warp=vec3(vno(fp*0.5+uTime*0.35),vno(fp*0.5+5.0-uTime*0.3),vno(fp*0.5+9.0+uTime*0.25))-0.5;
   float roll=vno(fp+warp*2.2+vec3(0.0,0.0,uTime*0.9)), lick=vno(fp*2.6-warp*1.5+vec3(uTime*1.3,0.0,0.0));
   return (0.25+1.5*roll*roll)*(0.55+0.9*lick)*mix(0.35,1.0,smoothstep(0.25,0.55,vno(fp*0.23+11.0))); }   // dark blotches of smoke and spent ground
 vec3 shadeGround(vec2 uv, vec3 N, vec3 up, vec3 localP, float h, float dist, vec3 V, float cut, float burn){
   vec3 sat=texture(tDay,uv).rgb; sat=pow(sat,vec3(2.2)); float water=texture(tWater,uv).r;
-  water*=step(h,0.004)*step(cut,0.02);
+  float seaMask=water, wet=step(1.5,burn); burn=min(burn,1.0)*(1.0-wet); if(wet>0.5) cut=0.0;    // wet: a hole in the sea bed that the sea has run back into (deform.js)
+  water*=step(h,0.004)*max(step(cut,0.02),wet);
   // a sharper satellite picture where one is bundled
   float city=0.0; vec2 cu=vec2((atan(up.y,up.x)-uCity.x)/uCity.y,(log(tan(0.78539816+0.5*asin(clamp(up.z,-1.0,1.0))))-uCity.z)/uCity.w)*0.5+0.5;
   if(cu.x>0.0 && cu.x<1.0 && cu.y>0.0 && cu.y<1.0){ city=smoothstep(0.0,0.05,min(min(cu.x,1.0-cu.x),min(cu.y,1.0-cu.y)));
@@ -154,6 +161,10 @@ vec3 shadeGround(vec2 uv, vec3 N, vec3 up, vec3 localP, float h, float dist, vec
     float hd=mix(mix(g.a,rk.a,rock),sn.a,clamp(snow,0.0,1.0));
     vec3 dpx=dFdx(localP), dpy=dFdy(localP), r1=cross(dpy,N), r2=cross(N,dpx); float dj=dot(dpx,r1);
     n=normalize(abs(dj)*N-0.006*near*sign(dj)*(dFdx(hd)*r1+dFdy(hd)*r2));
+    // and within a few kilometres, real relief: the leading material is marched for parallax, with its own shadows
+    float pk=(1.0-smoothstep(1.2,5.0,dist))*(1.0-city);
+    if(pk>0.01){ float gLay=snow>0.5 ? 2.0 : rock>0.45 ? 1.0 : sand>0.5 ? 3.0 : 0.0; Rk gp=gndMat(wp,N,V,uSun,gLay,gLay>0.5 && gLay<1.5 ? 4.0 : 7.0,0.075);
+      float gk=pk*(gLay<0.5 ? 0.4 : 1.0); n=normalize(mix(n,gp.n,gk*0.85)); alb*=mix(1.0,(0.45+0.55*gp.sh)*(0.55+0.85*gp.h),gk); }   // strong on rock and sand, gentle on grass
   }
   // deformed ground: broken rock in layers, scoria and lava textures up close, a molten band and the stone core far down
   float rag=smoothstep(60.0,900.0,dist), molten=0.0, cutK=mix(smoothstep(0.004,0.06,cut),smoothstep(1.0,5.0,cut-9.0*vno(up*55.0)-5.0*vno(up*190.0)),rag), // seen from high up, the edge of open ground is broken by noise
@@ -174,20 +185,30 @@ vec3 shadeGround(vec2 uv, vec3 N, vec3 up, vec3 localP, float h, float dist, vec
     float coreK=smoothstep(0.455,0.475,depth); molten=smoothstep(0.40,0.44,depth)*(1.0-coreK);
     rock=mix(rock,vec3(0.30,0.29,0.28)*(0.6+0.5*vno(up*90.0)),coreK);
     alb=mix(alb,alb*0.16,clamp(burn,0.0,1.0)*0.88*(0.55+0.45*vno(up*1500.0)));   // scorched ground around the hole
-    alb=mix(alb,rock,cutK); }
+    alb=mix(alb,rock,cutK);
+    if(seaMask>0.5 && cut>0.05){ float fall=(1.0-smoothstep(6.0,60.0,cut))*smoothstep(0.30,0.75,vno(up*170.0+vec3(0.0,uTime*0.25,cut*0.05-uTime*0.7))+(1.0-rag)*0.3*(vno(up*2400.0)-0.5)); alb=mix(alb,vec3(0.62,0.72,0.78),fall*0.85); } }   // the sea pours over the rim
   float farHotK=smoothstep(0.0,0.3,farHot);                         // open rock does not go black with char
   float ndl=dot(n,uSun), day=smoothstep(-0.12,0.22,ndl);
   // cloud shadow
-  vec3 sp=normalize(up+uSun*0.0012); Wx wx=wxAt(sp); float cs=1.0-0.55*smoothstep(0.32,0.75,cloudCover(sp,wind(sp),wx));
+  vec3 sp=normalize(up+uSun*0.0012); Wx wx=wxAt(sp); float cs=1.0-0.55*smoothstep(0.32,0.75,cloudCover(sp,wind(sp),wx)); cs*=gShade;
   vec3 sunCol=mix(vec3(1.0,0.42,0.18),vec3(1.0,0.96,0.9),smoothstep(0.0,0.35,dot(up,uSun)));
   vec3 col=alb*(sunCol*max(ndl,0.0)*1.9*cs*smoothstep(-0.02,0.1,dot(up,uSun))+vec3(0.10,0.14,0.22)*day);
-  if(water>0.5){
-    vec3 wn=normalize(up+0.02*(vec3(vno(localP*40.0+uOff*40.0+uTime*0.6),vno(localP*40.0+uOff*40.0+7.0-uTime*0.5),0.5)-0.5)*(1.0-smoothstep(0.0,30.0,dist)));
-    vec3 hv=normalize(uSun+V); float sp2=pow(max(dot(wn,hv),0.0),mix(60.0,900.0,1.0-smoothstep(0.0,2000.0,dist)));
-    float fr=pow(1.0-max(dot(wn,V),0.0),4.0);
-    col=mix(sat*0.5,vec3(0.015,0.05,0.11),0.4)*(sunCol*max(dot(up,uSun),0.0)*1.5*cs+vec3(0.08,0.12,0.2)*day);
-    col+=vec3(0.2,0.32,0.5)*fr*0.35*day + sunCol*sp2*3.0*cs;
-  }
+  if(water>0.5){ // the sea: deep blue, lighter over shelves, with waves at three sizes and the sun broken up by them
+    vec3 sp=localP+uOff; float w1=1.0-smoothstep(1.0,14.0,dist), w2=smoothstep(0.5,6.0,dist)*(1.0-smoothstep(40.0,220.0,dist)), w3=smoothstep(30.0,300.0,dist);
+    vec3 wv=vec3(0.0); if(w1>0.0){ float ph=vno(sp*4.0)*5.0+vno(sp*13.0+uTime*0.1)*2.5;                                                       // trains of waves from five directions, 17 to 120 m long, their crests bent by noise
+      const vec3 D1=vec3(0.71,0.55,0.44), D2=vec3(-0.42,0.80,-0.43), D3=vec3(0.35,-0.52,0.78), D4=vec3(0.86,-0.32,-0.40), D5=vec3(-0.61,-0.33,0.72); vec4 k4=vec4(52.0,90.0,141.0,224.0), f4=1.0-smoothstep(vec4(350.0),vec4(900.0),k4*dist);
+      wv+=D1*cos(dot(sp,D1)*k4.x+uTime*0.7+ph)*0.055*f4.x+D2*cos(dot(sp,D2)*k4.y+uTime*0.95+ph*1.3)*0.05*f4.y+D3*cos(dot(sp,D3)*k4.z+uTime*1.2-ph)*0.045*f4.z+D4*cos(dot(sp,D4)*k4.w+uTime*1.5+ph*1.7)*0.04*f4.w
+        +D5*cos(dot(sp,D5)*370.0+uTime*2.0+ph*2.1)*0.035*(1.0-smoothstep(350.0,900.0,370.0*dist)); }
+    if(w2>0.0) wv+=w2*0.09*(vec3(vno(sp*5.0+vec3(uTime*0.12,0.0,0.0)),vno(sp*5.0+vec3(7.0,uTime*0.1,0.0)),vno(sp*5.0+13.0))-0.5);
+    wv+=w3*0.05*(vec3(vno(up*900.0+uTime*0.03),vno(up*900.0+7.0),vno(up*900.0+13.0-uTime*0.03))-0.5);
+    vec3 wn=normalize(up+wv), hv=normalize(uSun+V); float fr=0.02+0.98*pow(1.0-max(dot(wn,V),0.0),5.0), sunUp=max(dot(up,uSun),0.0);
+    float coast=0.0; for(int i=0;i<4;i++){ float a=float(i)*1.5708+0.4; vec2 q=vec2(cos(a)/max(0.25,length(up.xy)),sin(a)*2.0); coast+=1.0-texture(tWater,uv+q*0.0018).r; } float shelf=clamp(coast/2.4,0.0,1.0)*(0.75+0.5*vno(up*160.0)); /* the map has no depths, so shallows are where land is near */  vec3 body=mix(vec3(0.004,0.020,0.055)*(0.75+0.6*vno(up*7.0)),vec3(0.03,0.16,0.19),shelf*(1.0-wet));
+    float churn=wet*0.4*smoothstep(0.4,0.8,vno(up*90.0+uTime*0.12)*0.7+vno(up*230.0-uTime*0.1)*0.4); body=mix(body,vec3(0.5,0.6,0.62),churn);            // where the sea has just closed over a hole it stays white for a while
+    float cap=w1*smoothstep(0.80,0.95,vno(sp*9.0+vec3(uTime*0.25,0.0,0.0))*0.6+vno(sp*60.0+uTime*0.8)*0.5)*0.5; body=mix(body,vec3(0.7,0.75,0.78),cap); // whitecaps
+    col=body*(sunCol*sunUp*1.9*cs+vec3(0.10,0.15,0.24)*day);
+    vec3 skyC=mix(vec3(0.30,0.48,0.75),vec3(0.75,0.45,0.30),1.0-smoothstep(0.0,0.35,dot(up,uSun)))*day; col=mix(col,skyC*0.7,fr*mix(0.9,0.5,w3));
+    float gl=pow(max(dot(wn,hv),0.0),mix(900.0,70.0,w3)); col+=sunCol*gl*mix(7.0,0.22,w3)*cs*step(0.0,dot(up,uSun));
+    float spk=w1*step(0.985,vno(sp*240.0+uTime*3.0))*pow(max(dot(up,hv),0.0),24.0); col+=sunCol*spk*14.0*cs; }
   // city lights on the night side
   float night=1.0-smoothstep(-0.15,0.05,dot(up,uSun));
   col+=vec3(1.0,0.72,0.38)*pow(texture(tNight,uv).r,1.6)*night*1.6;
@@ -201,7 +222,7 @@ vec3 shadeGround(vec2 uv, vec3 N, vec3 up, vec3 localP, float h, float dist, vec
     float vein=smoothstep(0.10,0.26,flow);                                  // lava runs in channels across dark crust
     hot+=heat*(floorK*(0.10+1.1*vein)+wallK*0.35*vein)*(0.2+0.8*cutK);
     fireLight+=heat*exp(-t*t*0.6)*(0.75+0.25*sin(uTime*6.0+t*5.0)); }
-  hot=min(hot,1.4); float crK=max(clamp(hot,0.0,1.0),farHot); hot*=1.0-0.65*rag*cutK; // from orbit the glow comes from the cracks between the plates, not a flat fill
+  hot=min(hot,1.4)*(1.0-0.93*wet); fireLight*=1.0-0.6*wet; float crK=max(clamp(hot,0.0,1.0),farHot); hot*=1.0-0.65*rag*cutK; // from orbit the glow comes from the cracks between the plates, not a flat fill
   emit(col,mix(vec3(1.5,0.3,0.03),vec3(5.0,2.6,0.6),rkHot*crK)*rkHot*(0.12+1.1*crK)); col+=rkSpec*max(dot(n,uSun),0.0); // molten cracks between the plates, and glints
   emit(col,mix(vec3(1.3,0.22,0.03),vec3(2.2,1.0,0.25),clamp(hot,0.0,1.0))*hot*0.4);
   col+=alb*vec3(1.0,0.38,0.1)*min(fireLight,1.5)*0.3;                       // firelight on the ground around
@@ -214,14 +235,14 @@ vec3 shadeGround(vec2 uv, vec3 N, vec3 up, vec3 localP, float h, float dist, vec
       float fl=smoothstep(30.0,1200.0,dist)*2.0, k0=min(floor(fl),2.0), kf=smoothstep(0.2,0.8,fl-k0), fq=3000.0*pow(0.216,k0);
       float en=vno(up*300.0+3.0), cutF=0.1+0.06*en;
       float fire=clamp((fs.r-cutF)*1.25*(0.6+0.9*en),0.0,1.0), chr=clamp((fs.g-cutF*0.7)*1.15,0.0,1.0);
-      col=mix(col,col*0.07,chr*0.92*(1.0-0.75*farHotK)*(0.7+0.3*vno(up*300.0)));
+      col=mix(col,col*0.07,chr*0.92*(1.0-0.75*farHotK)*(1.0-0.85*water*(1.0-uCrack))*(0.7+0.3*vno(up*300.0)));
       if(fire>0.0){ vec3 fq3=up*(1.0-cut/${R}.0)*fq; float I=fire*flameI(fq3); if(kf>0.001) I=mix(I,fire*flameI(fq3*0.216),kf); // by position, so flames do not stretch down the walls of a hole
         vec3 fc=mix(vec3(0.9,0.09,0.01),vec3(1.0,0.42,0.05),smoothstep(0.12,0.5,I)); fc=mix(fc,vec3(1.0,0.82,0.3),smoothstep(0.6,1.1,I));
         col=mix(col,col*0.25,fire*0.6); col+=fc*I*(1.0-water*0.8*(1.0-uCrack)); col+=alb*vec3(1.0,0.4,0.1)*fire*0.25; } } }
   // damage: scorched, glowing scars, and the cracks that open before the end
   vec4 sc=texture(tScar,uv);
-  col=mix(col,col*0.12,clamp(sc.g*1.2,0.0,1.0)*(1.0-0.75*farHotK));
-  float lava=sc.r*(0.6+0.8*vno(up*220.0+uTime*0.2))*smoothstep(150.0,900.0,dist); // the orbit-scale glow; up close the craters light themselves
+  col=mix(col,col*0.12,clamp(sc.g*1.2,0.0,1.0)*(1.0-0.75*farHotK)*(1.0-water*(1.0-uCrack)));
+  float lava=(1.0-water)*sc.r*(0.6+0.8*vno(up*220.0+uTime*0.2))*smoothstep(150.0,900.0,dist); // the orbit-scale glow; up close the craters light themselves
   emit(col,vec3(3.2,0.8,0.12)*lava*lava*(0.03+0.3*smoothstep(0.5,0.78,vno(up*70.0+uTime*0.03)))); // from orbit: veins of lava in a dark hole, not a white disc
   if(uCrack>0.001){
     // the cracks are the real break lines (see planFracture): main ones open first, the finer ones follow
@@ -408,7 +429,7 @@ export async function init(onProgress) {
   const gp = imagePixels(groundIm), layers = groundIm.naturalHeight / groundIm.naturalWidth, gs = groundIm.naturalWidth;
   const ga = new THREE.DataArrayTexture(new Uint8Array(gp.buffer), gs, gs, layers); ga.format = THREE.RGBAFormat; ga.wrapS = ga.wrapT = THREE.RepeatWrapping;
   ga.minFilter = THREE.LinearMipmapLinearFilter; ga.magFilter = THREE.LinearFilter; ga.generateMipmaps = true; ga.anisotropy = 4; ga.needsUpdate = true; U.tGround.value = ga;
-  resetScars(); Fire.init((x, y, z) => elevAt(x, y, z) > 0.102);
+  resetScars(); Fire.init((x, y, z) => elevAt(x, y, z) > 0.003);
   roots = FACES.map((_, f) => new Node(f, 0, -1, -1, null)); roots.forEach(r => r.build());
   return { cloud };
 }

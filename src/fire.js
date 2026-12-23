@@ -5,7 +5,7 @@
 // grid looked up through noise, so fronts are ragged at any distance instead of following the cells.
 import * as THREE from 'three';
 import { clamp } from './world.js';
-import { vn } from './deform.js';
+import { vn, meltAt } from './deform.js';
 
 const W = 256, H = 128, N = W * H, STEP = 1 / 15, SPREAD = 0.13, CALM = 8, DIE_AFTER = 10;
 const MELT_MAX = 110, MELT_RATE = 7, FLUSH = 12; // fire eats up to this many km of crust, at this many km a second at full burn; the ground is redrawn every FLUSH km
@@ -18,7 +18,7 @@ export const Fire = {
   /** landAt(x, y, z) -> true where there is land to burn (z is north) */
   init(landAt) {
     for (let j = 0; j < H; j++) { const la = ((j + 0.5) / H - 0.5) * Math.PI, cl = Math.cos(la), sl = Math.sin(la); this.cw[j] = cl; this.jump[j] = Math.min(W >> 1, Math.max(1, Math.round(1 / cl)));
-      for (let i = 0; i < W; i++) { const lo = ((i + 0.5) / W - 0.5) * 2 * Math.PI; this.fuel0[j * W + i] = landAt(cl * Math.cos(lo), cl * Math.sin(lo), sl) ? 1 : 0.12; } } // the sea barely burns
+      for (let i = 0; i < W; i++) { const lo = ((i + 0.5) / W - 0.5) * 2 * Math.PI; this.fuel0[j * W + i] = landAt(cl * Math.cos(lo), cl * Math.sin(lo), sl) ? 1 : 0.04; } } // the sea does not burn (until the end, when everything does)
     // how readily each spot catches: big lumps and small ones, so a fire front runs out in tongues instead of a neat block
     this.grow = new Float32Array(N); for (let j = 0; j < H; j++) for (let i = 0; i < W; i++) { const la = ((j + 0.5) / H - 0.5) * Math.PI, lo = ((i + 0.5) / W - 0.5) * 2 * Math.PI, x = Math.cos(la) * Math.cos(lo), y = Math.cos(la) * Math.sin(lo), z = Math.sin(la), n = 0.6 * vn(x * 7 + 20, y * 7 + 20, z * 7 + 20) + 0.4 * vn(x * 23 + 50, y * 23 + 50, z * 23 + 50); this.grow[j * W + i] = Math.max(0.02, (n - 0.3) * 3.2); }
     this.reset();
@@ -56,11 +56,7 @@ export const Fire = {
       if (cnt) { const l = Math.hypot(sx, sy, sz) || 1; sx /= l; sy /= l; sz /= l; let far = 1; for (let q = 0; q < ch.length; q += 3) far = Math.min(far, ch[q] * sx + ch[q + 1] * sy + ch[q + 2] * sz); this.onMelt({ x: sx, y: sy, z: sz }, Math.acos(clamp(far, -1, 1)) + 0.04); } }
   },
   /** km of ground burnt away along a unit direction: the coarse grid, smoothed, then made lumpy so it reads as eroded rock */
-  meltAt(x, y, z) {
-    const u = (Math.atan2(y, x) / (2 * Math.PI) + 0.5) * W - 0.5, v = clamp((Math.asin(clamp(z, -1, 1)) / Math.PI + 0.5) * H - 0.5, 0, H - 1.001), i0 = Math.floor(u), j0 = Math.floor(v), fu = u - i0, fv = v - j0, a = ((i0 % W) + W) % W, b = (a + 1) % W, m = this.shown;
-    const s = (m[j0 * W + a] * (1 - fu) + m[j0 * W + b] * fu) * (1 - fv) + (m[(j0 + 1) * W + a] * (1 - fu) + m[(j0 + 1) * W + b] * fu) * fv;
-    return s <= 0.01 ? 0 : s * (0.35 + 1.1 * vn(x * 34, y * 34, z * 34)) * (0.8 + 0.4 * vn(x * 140, y * 140, z * 140));
-  },
+  meltAt(x, y, z) { return meltAt(this.shown, x, y, z); },
   /** put the fire out inside an angle, and give back the share k of the ground it ate */
   quench(dir, ang, k) {
     const cr = Math.cos(ang);

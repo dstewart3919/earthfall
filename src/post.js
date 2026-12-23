@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { W, WEATHER_GLSL } from './weather.js';
 import { tex as fireTex, Fire } from './fire.js';
 import { Deform } from './deform.js';
+import * as Shadow from './shadow.js';
 import { R, ATMO_TOP, MOBILE, V3, eye, sunDir, sunPos, state, clamp } from './world.js';
 
 const tri = new THREE.BufferGeometry();
@@ -16,6 +17,14 @@ let renderer;
 function pass(m, target) { quad.material = m; renderer.setRenderTarget(target); renderer.render(qScene, qCam); }
 const rt = (w, h, depth) => { const t = new THREE.WebGLRenderTarget(w, h, { type: THREE.HalfFloatType, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, depthBuffer: !!depth }); if (depth === 'tex') { t.depthTexture = new THREE.DepthTexture(w, h); t.depthTexture.type = THREE.UnsignedIntType; } return t; };
 
+/* Edge smoothing (after Timothy Lottes' FXAA): the finished picture carries its brightness in alpha; where brightness steps,
+   the pixel is blended along the edge. */
+const FXAA_FS = `uniform sampler2D t; uniform vec2 px; varying vec2 vUv;
+void main(){ vec4 m=texture2D(t,vUv); float nw=texture2D(t,vUv+px*vec2(-1,-1)).a, ne=texture2D(t,vUv+px*vec2(1,-1)).a, sw=texture2D(t,vUv+px*vec2(-1,1)).a, se=texture2D(t,vUv+px*vec2(1,1)).a;
+  float lo=min(m.a,min(min(nw,ne),min(sw,se))), hi=max(m.a,max(max(nw,ne),max(sw,se))); if(hi-lo<max(0.035,hi*0.10)){ gl_FragColor=vec4(m.rgb,1.0); return; }
+  vec2 d=vec2(-((nw+ne)-(sw+se)),(nw+sw)-(ne+se)); float r=max((nw+ne+sw+se)*0.03125,0.0078); d=clamp(d/(min(abs(d.x),abs(d.y))+r),vec2(-8.0),vec2(8.0))*px;
+  vec3 a=0.5*(texture2D(t,vUv-d/6.0).rgb+texture2D(t,vUv+d/6.0).rgb); vec4 b1=texture2D(t,vUv-d*0.5), b2=texture2D(t,vUv+d*0.5); vec3 b=a*0.5+0.25*(b1.rgb+b2.rgb); float l=dot(b,vec3(0.299,0.587,0.114));
+  gl_FragColor=vec4(l<lo || l>hi ? a : b,1.0); }`;
 const NS = MOBILE ? 8 : 12, NL = MOBILE ? 3 : 4, NC = MOBILE ? 14 : 22;
 const ATMO_FS = `
 precision highp float; precision highp sampler3D;
@@ -79,7 +88,7 @@ void main(){
     float mu=dot(rd,uSun), g=0.76;
     float pR=0.0596831*(1.0+mu*mu), pM=0.1193662*((1.0-g*g)*(1.0+mu*mu))/((2.0+g*g)*pow(1.0+g*g-2.0*g*mu,1.5));
     vec3 trans=exp(-(bR*oR+bM*1.1*oM));
-    float Isun=15.0*(gr.x>0.0 ? mix(1.0,0.5,smoothstep(40.0,600.0,length(uEye)-R))*(tScene>gr.x+25.0 ? 0.3 : 1.0) : 1.0);     // looking down from orbit: less haze over the ground, so burnt land reads dark; the limb keeps its glow
+    float Isun=15.0*(gr.x>0.0 ? mix(1.0,0.10,smoothstep(40.0,600.0,length(uEye)-R))*(1.0-0.85*ash)*(tScene>gr.x+25.0 ? 0.3 : 1.0) : 1.0);     // looking down from orbit: less haze over the ground, so burnt land reads dark; the limb keeps its glow
     col=mix(col,col*trans+Isun*(sR*bR*pR+sM*bM*pM),uAtmoK);
   }
   gl_FragColor=vec4(col,1.0+em);
@@ -138,7 +147,7 @@ void main(){
   c+=vec3(1.0,0.35,0.1)*uHeat*pow(length((vUv-0.5)*vec2(1.0,1.2))*1.25,4.0)*0.5; // re-entry glow at the screen edge
   c=aces(c*uExposure); c=pow(c,vec3(1.0/2.2));
   float vg=length(vUv-0.5); c*=1.0-0.28*vg*vg; c+=(fract(sin(dot(vUv+fract(uTime),vec2(12.9898,78.233)))*43758.5453)-0.5)/255.0;
-  gl_FragColor=vec4(c,1.0); }`;
+  gl_FragColor=vec4(c,dot(c,vec3(0.299,0.587,0.114))); }`;
 
 export const Post = {
   init(r, cloudTex) {
@@ -152,7 +161,7 @@ export const Post = {
     this.emit = mat(EMIT_FS, { t: { value: null }, px: { value: new THREE.Vector2() } });
     this.shaft = mat(SHAFT_FS, { t: { value: null }, uLight: { value: new THREE.Vector2() }, uDensity: { value: 1 }, uDecay: { value: 1 }, uK: { value: 1 }, uN: { value: 16 }, uBal: { value: 0 }, uAspect: { value: 1 } }); this.shaftK = 0;
     this.uF = { tShafts: { value: null }, tColor: { value: null }, tBloom: { value: null }, tRays: { value: null }, tBright: { value: null }, uPx: { value: new THREE.Vector2() }, uSunUv: { value: new THREE.Vector2() }, uAspect: { value: 1 }, uSunVis: { value: 0 }, uTime: { value: 0 }, uHeat: { value: 0 }, uExposure: { value: 1 } };
-    this.final = mat(FINAL_FS, this.uF);
+    this.final = mat(FINAL_FS, this.uF); this.fxaa = mat(FXAA_FS, { t: { value: null }, px: { value: new THREE.Vector2() } });
     this.vis = 0; this.probe = new Float32Array(4 * 16); this.probeRT = new THREE.WebGLRenderTarget(4, 4, { type: THREE.FloatType, depthBuffer: false });
     this.probeMat = mat('uniform sampler2D t; uniform vec2 c; uniform vec2 s; varying vec2 vUv; void main(){ gl_FragColor=vec4(texture2D(t,c+(vUv-0.5)*s).rgb,1.0); }', { t: { value: null }, c: { value: new THREE.Vector2() }, s: { value: new THREE.Vector2() } });
   },
@@ -162,6 +171,7 @@ export const Post = {
     this.scene = rt(w, h, 'tex'); this.lit = rt(w, h, true);
     this.chain = []; let cw = w >> 1, ch = h >> 1;
     for (let i = 0; i < 6 && cw > 8 && ch > 8; i++, cw >>= 1, ch >>= 1) this.chain.push(rt(cw, ch), rt(cw, ch));
+    if (this.ldr) this.ldr.dispose(); this.ldr = new THREE.WebGLRenderTarget(w, h, { depthBuffer: false });
     this.raysRT = rt(w >> 2, h >> 2); (this.sh || []).forEach(t => t.dispose()); this.sh = [0, 1, 2].map(() => rt(Math.max(8, w >> 2), Math.max(8, h >> 2)));
   },
   /** where the light comes from: from orbit (and once the planet is gone) its middle, so shafts stream outwards; from low down, the hottest hole in view */
@@ -181,7 +191,7 @@ export const Post = {
   },
   /** draw one frame. world: scene with the sky, sun and Earth; front: scene with the ship (drawn over the atmosphere) */
   render(world, front, camera, fx) {
-    const r = renderer, A = this.uA;
+    const r = renderer, A = this.uA; Shadow.draw(r, world);
     r.setRenderTarget(this.scene); r.clear(); r.render(world, camera);
     // atmosphere and clouds
     const t = Math.tan((camera.fov * Math.PI) / 360), e = camera.matrixWorld.elements;
@@ -213,7 +223,7 @@ export const Post = {
     pass(this.rays, this.raysRT);
     this.shafts(camera, fx);
     const F = this.uF; F.tShafts.value = this.sh[this.shaftOn ? 1 : 2].texture; F.tColor.value = this.lit.texture; F.tBloom.value = C[1].texture; F.tBright.value = C[0].texture; F.uPx.value.set(1 / C[0].width, 1 / C[0].height); F.tRays.value = this.raysRT.texture; F.uAspect.value = camera.aspect; F.uSunVis.value = this.vis * fx.flare; F.uTime.value = state.t; F.uHeat.value = fx.heat; F.uExposure.value = fx.exposure;
-    pass(this.final, null);
+    pass(this.final, this.ldr); this.fxaa.uniforms.t.value = this.ldr.texture; this.fxaa.uniforms.px.value.set(1 / this.w, 1 / this.h); pass(this.fxaa, null);
   }
 };
 const _v = new V3(), _w = new V3(), _p = new V3(), SHAFTS = 1.05; // SHAFTS: how strong the shafts are

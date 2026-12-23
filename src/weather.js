@@ -25,9 +25,9 @@ Wx wxAt(vec3 n){ Wx w; w.off=vec3(0.0); w.clear=0.0; w.pile=0.0; w.lift=0.0; if(
     float near=exp(-pow(d/(rc*1.9),2.0)); vec3 out_=dv/max(d,1e-5);
     w.off+=out_*rc*0.75*near*y.w*z.w+cross(x.xyz,out_)*rc*z.z*near;                // shoved outwards (or dragged in), and curling
     w.clear=max(w.clear,(1.0-smoothstep(rc*0.62,rc*1.05,e))*y.w*step(0.0,z.w));
-    w.pile+=ring*0.9+exp(-pow((e-rc*1.22)/(rc*0.24),2.0))*y.w*(z.w>0.0 ? 0.75 : 0.0)+(z.w<0.0 ? (0.5+0.5*sin(atan(dot(dv,normalize(cross(x.xyz,vec3(0.13,0.31,0.94)))),dot(dv,cross(x.xyz,normalize(cross(x.xyz,vec3(0.13,0.31,0.94))))))*3.0+log(d/rc+0.05)*5.0+uWt*1.1))*near*y.w*0.8*smoothstep(0.12,0.4,d/rc) : 0.0); // a black hole winds the cloud into spiral arms
+    w.pile+=ring*0.5+exp(-pow((e-rc*1.22)/(rc*0.24),2.0))*y.w*(z.w>0.0 ? 0.55 : 0.0)+(z.w<0.0 ? (0.5+0.5*sin(atan(dot(dv,normalize(cross(x.xyz,vec3(0.13,0.31,0.94)))),dot(dv,cross(x.xyz,normalize(cross(x.xyz,vec3(0.13,0.31,0.94))))))*3.0+log(d/rc+0.05)*5.0+uWt*1.1))*near*y.w*0.8*smoothstep(0.12,0.4,d/rc) : 0.0); // a black hole winds the cloud into spiral arms
     w.lift+=z.x*exp(-pow(d/(a*1.5),2.0))+z.y*ring; }
-  w.pile=min(w.pile,1.2); return w; }
+  w.pile=min(w.pile,0.95); return w; }
 vec3 wind(vec3 n){ vec3 g=vec3(texture(tNoise,n*0.085+vec3(0.1,0.0,uWt*0.0004)).r,texture(tNoise,n*0.085+vec3(0.37,0.2,0.6)).r,texture(tNoise,n*0.085+vec3(0.7,0.55,0.15)).r)-0.5;
   return cross(n,g)*2.4+cross(vec3(0.0,0.0,1.0),n)*0.35*cos(n.z*7.0); }
 uniform sampler2D tCloudMap;

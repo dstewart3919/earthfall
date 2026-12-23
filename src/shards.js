@@ -9,58 +9,10 @@
       of them when they hit each other or the core. */
 import * as THREE from 'three';
 import { R, MOBILE, V3, eye, LOG_PARS_V, LOG_V, LOG_PARS_F, LOG_F } from './world.js';
-import { STRIDE, makeShape, generateRock } from './vendor/rock-smasher/js/rock.js';
+import { generateRock } from './vendor/rock-smasher/js/rock.js';
 import { ROCK_GLSL, tRock } from './pom.js';
-import { Deform } from './deform.js';
+import { S as SHADE, SHADE_V, SHADE_F } from './shadow.js';
 
-const EDGE = MOBILE ? 0.12 : 0.085, FINE = MOBILE ? 0.045 : 0.03; // longest edge left on a face, in planet radii: whole ground, and ground whose depth changes along the edge
-const AMP = 0.085, FREQ = 2.2;
-const rough = [3, 57, 211].map(seed => makeShape({ form: 'boulder', seed, facets: 0, cut: 0, sharp: 1, lumps: 1, rough: 1, elong: 0, flat: 0 }).radius);
-const OFF = [[0, 0, 0], [7.3, 1.9, 4.4], [2.6, 8.1, 5.7]];
-const _s = { cut: 0, rim: 0, burn: 0, r: 0 };
-/* One point of the planet, as it is at the end. A point is known by where it sat in the whole planet (x,y,z, in
-   planet radii); everything else follows from that alone, so faces that share a point share its position:
-   - ground that was dug away is gone: the point is lowered to the floor of the hole (the same record the terrain uses)
-   - inside the planet, and on dug ground, the rock generator's surface field pushes it about. */
-function makePoint(x, y, z) {
-  let l = Math.hypot(x, y, z) || 1e-6; const ux = x / l, uy = y / l, uz = z / l; if (l > 0.99) l = 1; // on the surface: round, not the flat facets of the ball it was cut from
-  Deform.sample(ux, uy, uz, _s); const cut = _s.cut / R, floor = Math.max(0.03, 1 - cut + _s.rim / R), top = l >= floor, r = l === 1 ? floor : Math.min(l, floor);
-  const qx = ux * r, qy = uy * r, qz = uz * r, d = 1 - l; let w = Math.min(1, Math.max(0, d / 0.07)); w = w * w * (3 - 2 * w); let g = Math.min(1, cut / 0.06); w = Math.max(w * (1 - g), top ? g * 0.35 : w);
-  const p = { x: ux * l, y: uy * l, z: uz * l, l, cut, burn: _s.burn, top, q: [qx, qy, qz], v: [qx, qy, qz] };
-  if (w > 0) for (let i = 0; i < 3; i++) p.v[i] += AMP * w * (rough[i](qx * FREQ + OFF[i][0], qy * FREQ + OFF[i][1], qz * FREQ + OFF[i][2]) - 1);
-  return p;
-}
-/** rock-smasher soup -> render arrays, positions in km about the piece's middle. Null if nothing is left of it. */
-export function jagged(part) {
-  const S = part.soup, seen = new Map(), key = v => Math.round(v * 8192);
-  const point = (x, y, z) => { const k = key(x) + ',' + key(y) + ',' + key(z); let p = seen.get(k); if (!p) { p = makePoint(x, y, z); p.id = seen.size; seen.set(k, p); } return p; };
-  const mids = new Map(), split = (a, b) => { // the middle of an edge if it needs one, else null. Decided by the edge alone, so both faces on it agree
-    const k = a.id < b.id ? a.id * 1048576 + b.id : b.id * 1048576 + a.id; let m = mids.get(k); if (m !== undefined) return m;
-    const L = Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z); m = null;
-    if (L > FINE) { const c = point((a.x + b.x) / 2, (a.y + b.y) / 2, (a.z + b.z) / 2); if (L > EDGE) m = c;
-      else if (a.l > 0.9 || b.l > 0.9) { const hi = Math.max(a.cut, b.cut, c.cut), lo = Math.min(a.cut, b.cut, c.cut); if (hi - lo > 0.012) m = c; } }
-    if (m && (m === a || m === b)) m = null; mids.set(k, m); return m; };
-  const out = [], len = (a, b) => (a.x - b.x) ** 2 + (a.y - b.y) ** 2 + (a.z - b.z) ** 2;
-  const divide = (a, b, c, skin, depth) => {
-    const ab = depth > 14 ? null : split(a, b), bc = depth > 14 ? null : split(b, c), ca = depth > 14 ? null : split(c, a), l1 = ab ? len(a, b) : -1, l2 = bc ? len(b, c) : -1, l3 = ca ? len(c, a) : -1, m = Math.max(l1, l2, l3);
-    if (m < 0) { out.push(a, b, c, skin); return; }
-    if (m === l1) { divide(a, ab, c, skin, depth + 1); divide(ab, b, c, skin, depth + 1); }
-    else if (m === l2) { divide(a, b, bc, skin, depth + 1); divide(a, bc, c, skin, depth + 1); }
-    else { divide(a, b, ca, skin, depth + 1); divide(ca, b, c, skin, depth + 1); } };
-  for (let t = 0; t < part.nTri; t++) { const o = t * 3 * STRIDE, v = k => { const p = o + k * STRIDE; return point(S[p + 9], S[p + 10], S[p + 11]); }, skin = !(S[o + 8] >= 0.5 && S[o + STRIDE + 8] >= 0.5 && S[o + 2 * STRIDE + 8] >= 0.5); divide(v(0), v(1), v(2), skin, 0); }
-  const n0 = out.length / 4 * 3; let pos = new Float32Array(n0 * 3), nrm = new Float32Array(n0 * 3), q = new Float32Array(n0 * 3), skin = new Float32Array(n0), burn = new Float32Array(n0), n = 0, vol = 0;
-  for (let i = 0; i < out.length; i += 4) { const T = [out[i], out[i + 1], out[i + 2]], isSkin = out[i + 3], [a, b, d] = [T[0].v, T[1].v, T[2].v];
-    const ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2], vx = d[0] - a[0], vy = d[1] - a[1], vz = d[2] - a[2]; let nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx; const l = Math.hypot(nx, ny, nz); if (l < 1e-8) continue; // flattened away when the ground above it went
-    vol += (a[0] * nx + a[1] * ny + a[2] * nz) / 6; nx /= l; ny /= l; nz /= l;
-    for (const p of T) { pos.set(p.v, n * 3); q.set(p.q, n * 3); const smooth = isSkin && p.cut < 0.0008; if (smooth) nrm.set([p.x / p.l, p.y / p.l, p.z / p.l], n * 3); else nrm.set([nx, ny, nz], n * 3);
-      skin[n] = isSkin ? 1 + p.cut : 0; burn[n] = p.burn; n++; } }
-  if (n < 12 || Math.abs(vol) < 2e-5) return null;
-  pos = pos.slice(0, n * 3); nrm = nrm.slice(0, n * 3); q = q.slice(0, n * 3); skin = skin.slice(0, n); burn = burn.slice(0, n);
-  const c = new V3(), rest = new V3(); for (let v = 0; v < n; v++) { c.x += pos[v * 3]; c.y += pos[v * 3 + 1]; c.z += pos[v * 3 + 2]; rest.x += q[v * 3]; rest.y += q[v * 3 + 1]; rest.z += q[v * 3 + 2]; }
-  c.divideScalar(n); rest.divideScalar(n);
-  let rad = 0; for (let v = 0; v < n; v++) { const x = (pos[v * 3] - c.x) * R, y = (pos[v * 3 + 1] - c.y) * R, z = (pos[v * 3 + 2] - c.z) * R; pos[v * 3] = x; pos[v * 3 + 1] = y; pos[v * 3 + 2] = z; rad = Math.max(rad, x * x + y * y + z * z); }
-  return { nv: n, pos, nrm, q, skin, burn, c, rest, rad: Math.sqrt(rad) };
-}
 /** Bite a small piece out of a chunk: points near `at` (km, chunk space) move inwards by up to `depth`, each by a
     different amount, so it is left ragged. The amount follows from the position, so faces stay joined. */
 export function dent(P, at, rr, depth) {
@@ -102,11 +54,11 @@ void main(){ ` + LOG_F + ` vec2 c=gl_PointCoord*2.0-1.0; float n=vn(c*2.6+vK.y*4
 /* ---------- debris ---------- */
 const KIND = [5, 5, 5, 5, 7, 7, 7, 6, 6, 4, 4, 1, 1, 0, 0, 2, 3]; // mostly basalt and gabbro, some breccia, obsidian and lava, now and then iron or gold
 const CAP0 = MOBILE ? 320 : 640, KINDS = 4;
-const mat = new THREE.ShaderMaterial({ uniforms: { tRock, uSun: { value: new V3(1, 0, 0) } },
-  vertexShader: LOG_PARS_V + `attribute float aHeat, aKind; uniform vec3 uSun; varying vec3 vO, vNo, vVo, vLo; varying float vHeat, vKind;
-void main(){ vO=position+aKind*3.7; vNo=normal; vHeat=aHeat; vKind=aKind; mat4 M=modelMatrix*instanceMatrix; mat3 M3=mat3(M); vVo=(cameraPosition-(M*vec4(position,1.0)).xyz)*M3; vLo=uSun*M3; gl_Position=projectionMatrix*viewMatrix*M*vec4(position,1.0); ` + LOG_V + `}`,
-  fragmentShader: LOG_PARS_F + ROCK_GLSL + `varying vec3 vO, vNo, vVo, vLo; varying float vHeat, vKind;
-void main(){ ` + LOG_F + ` vec3 Vo=normalize(vVo), Lo=normalize(vLo); float layer=floor(vKind+0.5); Rk rk=rkMat(vO,normalize(vNo),Vo,Lo,layer,0.7,0.075);
+const mat = new THREE.ShaderMaterial({ uniforms: { tRock, ...SHADE, uSun: { value: new V3(1, 0, 0) } },
+  vertexShader: LOG_PARS_V + SHADE_V + `attribute float aHeat, aKind; uniform vec3 uSun; varying vec3 vO, vNo, vVo, vLo; varying float vHeat, vKind;
+void main(){ vO=position+aKind*3.7; vNo=normal; vHeat=aHeat; vKind=aKind; mat4 M=modelMatrix*instanceMatrix; mat3 M3=mat3(M); vec4 wp4=M*vec4(position,1.0); vSh=(uShM*wp4).xyz; vVo=(cameraPosition-wp4.xyz)*M3; vLo=uSun*M3; gl_Position=projectionMatrix*viewMatrix*M*vec4(position,1.0); ` + LOG_V + `}`,
+  fragmentShader: LOG_PARS_F + ROCK_GLSL + SHADE_F + `varying vec3 vO, vNo, vVo, vLo; varying float vHeat, vKind;
+void main(){ ` + LOG_F + ` vec3 Vo=normalize(vVo), Lo=normalize(vLo); float layer=floor(vKind+0.5); Rk rk=rkMat(vO,normalize(vNo),Vo,Lo,layer,0.7,0.075); rk.sh*=sunShade();
   gl_FragColor=vec4(rockLit(rk,Vo,Lo,layer,clamp(0.3+vHeat,0.0,1.0),0.1)+vec3(1.6,0.4,0.05)*vHeat*(1.0-rk.h)*step(1.5,layer),1.0); }` });
 const _m = new THREE.Matrix4(), _q = new THREE.Quaternion(), _p = new V3(), _sc = new V3();
 export class Debris {

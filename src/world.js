@@ -1,8 +1,9 @@
 // Shared constants and state. Units are kilometres. World space is Earth-centred (z = north pole).
 // Everything is drawn relative to the camera (`eye`), so the planet stays precise at ground level.
 import * as THREE from 'three';
+import { R, clamp } from './num.js';
+export { R, clamp };
 
-export const R = 6371; // Earth radius
 export const ATMO_TOP = 100; // height of the atmosphere shell
 export const SUN_DIST = 1.5e6; // closer and bigger than the real sun so it can be flown to
 export const SUN_R = 6.2e4;
@@ -29,7 +30,6 @@ export function llToDir(latDeg, lonDeg, out = new V3()) {
   const la = (latDeg * Math.PI) / 180, lo = (lonDeg * Math.PI) / 180;
   return out.set(Math.cos(la) * Math.cos(lo), Math.cos(la) * Math.sin(lo), Math.sin(la));
 }
-export const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
 export const lerp = (a, b, t) => a + (b - a) * t;
 export const sstep = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
 export const rand = (a = 0, b = 1) => a + Math.random() * (b - a);
