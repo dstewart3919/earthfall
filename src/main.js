@@ -1,5 +1,6 @@
 // Earthfall: take off, fly to space, come back, and (in destroy mode) blow the planet up.
 import { noiseInfo } from './noise.js';
+import { squashInfo, _test as squashTest } from './squash.js';
 import * as THREE from 'three';
 import { R, SUN_R, MOBILE, V3, eye, sunDir, sunPos, state, clamp, sstep, LOG_PARS_V, LOG_V, LOG_PARS_F, LOG_F } from './world.js';
 import { EARTH, WORLDS } from './worlds.js';
@@ -169,7 +170,7 @@ async function warmUp() {
 async function start() {
   let done = 0; const total = 10, tick = () => { $('bar').firstElementChild.style.width = (++done / total) * 100 + '%'; };
   try {
-    const { cloud } = await EARTH.ground.init(tick); for (const w of WORLDS) if (w !== EARTH) await w.ground.init(tick);
+    const { cloud } = await EARTH.ground.init(tick, renderer); for (const w of WORLDS) if (w !== EARTH) await w.ground.init(tick, renderer);
     Post.init(renderer, cloud); resize();
     await Promise.all([Sun.init(tick), Ship.init(tick)]);
   } catch (err) { $('loadMsg').textContent = 'Could not start: ' + err.message; console.error(err); return; }
@@ -197,7 +198,7 @@ async function start() {
   setMode('flight'); eye.copy(Ship.camPos); WORLDS.forEach(w => { w.track(); w.ground.settle(); });
   $('hud').hidden = false; $('load').style.opacity = 0; setTimeout(() => ($('load').hidden = true), 900);
   const Destroy = EARTH.end, Earth = EARTH.ground, Deform = EARTH.Deform;
-  window.__ef = { noiseInfo, Post, renderer, V3, THREE, eye, camera, WORLDS, look, here, face(target) { Ship.q.setFromRotationMatrix(new THREE.Matrix4().lookAt(Ship.pos, target, Ship.pos.clone().sub(Ship.at.C).normalize())); Ship.snapCamera(); },
+  window.__ef = { noiseInfo, squashInfo, squashTest, Post, renderer, V3, THREE, eye, camera, WORLDS, look, here, face(target) { Ship.q.setFromRotationMatrix(new THREE.Matrix4().lookAt(Ship.pos, target, Ship.pos.clone().sub(Ship.at.C).normalize())); Ship.snapCamera(); },
     place(lat, lon, alt, w = EARTH) { const d = new V3(Math.cos(lat * Math.PI / 180) * Math.cos(lon * Math.PI / 180), Math.cos(lat * Math.PI / 180) * Math.sin(lon * Math.PI / 180), Math.sin(lat * Math.PI / 180)); Ship.pos.copy(d).multiplyScalar(w.R + w.groundAt(d) + alt).add(w.C); Ship.at = w; Ship.landed = false; Ship.speed = 0; Ship.snapCamera(); },
     step(n = 1, dt = 1 / 60) { for (let i = 0; i < n; i++) step(dt); }, render, settle: () => WORLDS.forEach(w => { w.track(); w.ground.settle(); }), Ship, state, Destroy, Earth, Post, fx, setMode, auto, sunPos, fire: (w, d) => here().end.Weapons[w](d || here().eye.clone().normalize()), fireFromShip, Deform,
     info: () => ({ alt: Ship.alt, spd: Ship.speed, regime: Ship.regime(), auto: Ship.auto, landed: Ship.landed, patches: here().ground.stats.patches, building: here().ground.stats.building, phase: here().state.phase, integ: here().state.integ, vis: Post.vis }) };

@@ -36,7 +36,7 @@ export function rayHitsMesh(P, ray) { const { pos, nv } = P; let best = Infinity
 const _ta = new V3(), _tb = new V3(), _tc = new V3(), _tp = new V3(), _tri = new THREE.Triangle();
 
 /* ---------- dust: soft puffs that swell, thin out and vanish ---------- */
-const DN = MOBILE ? 260 : 500;
+const DN = MOBILE ? 380 : 700;
 export class Dust {
   constructor(group, sun, eye, scale = 1) { this.eye = eye; this.group = group; this.i = 0; this.p = new Float32Array(DN * 3); this.w = new Float32Array(DN * 3); this.v = new Float32Array(DN * 3); this.a = new Float32Array(DN * 3); this.age = new Float32Array(DN).fill(9); this.sz = new Float32Array(DN);
     const g = this.g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(this.p, 3).setUsage(THREE.DynamicDrawUsage)); g.setAttribute('aA', new THREE.BufferAttribute(this.a, 3).setUsage(THREE.DynamicDrawUsage)); // size, opacity, seed
@@ -83,7 +83,7 @@ export class Debris {
     for (let i = 0; i < this.cap; i++) { if (!(size[i] > 0)) continue; const o = i * 3, k = i % KINDS;
       { const x = p[o], y = p[o + 1], z = p[o + 2], r2 = x * x + y * y + z * z, r = Math.sqrt(r2);
         if (life[i] < 1e8 && (life[i] -= dt) <= 0) { if (this.onEnd) this.onEnd(i); size[i] = 0; }
-        else if (ground ? r < R * 1.01 && r < coreR(x / r, y / r, z / r) : r < coreR) size[i] = 0; // back on the ground, or swallowed by the core
+        else if (ground ? r < R * 1.01 && r < coreR(x / r, y / r, z / r) : r < coreR) { if (this.onSwallow && !ground) this.onSwallow(i); size[i] = 0; } // back on the ground, or swallowed by the core
         else { const g = -GM / (r2 * r) * dt; v[o] += x * g; v[o + 1] += y * g; v[o + 2] += z * g; p[o] += v[o] * dt; p[o + 1] += v[o + 1] * dt; p[o + 2] += v[o + 2] * dt; ang[i] += w[i] * dt; heat[i] = Math.max(0, heat[i] - dt * 0.12); } }
       const now = size[i] * (life[i] < 0.5 ? life[i] * 2 : 1); if (!(now > 0)) continue; _q.setFromAxisAngle(_p.set(ax[o], ax[o + 1], ax[o + 2]), ang[i]); _p.set(p[o] - eye.x, p[o + 1] - eye.y, p[o + 2] - eye.z);
       const m = (now > _p.length() * 0.02 ? this.meshes : this.small)[k], j = m.count++; _m.compose(_p, _q, _sc.setScalar(now)); m.setMatrixAt(j, _m); m.geometry.attributes.aHeat.array[j] = heat[i]; m.geometry.attributes.aKind.array[j] = this.kind[i]; }

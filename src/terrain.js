@@ -10,6 +10,7 @@ import { JAG_GLSL } from './jag.js';
 import { WAVE_GLSL, WAVE_V } from './waves.js';
 import { makeHeight, patchIndex, FACES } from './height.js';
 import { makeJobs } from './groundjobs.js';
+import { squash } from './squash.js';
 import { NOISE_GLSL, tNz } from './noise.js';
 import { R, HEIGHT_EXAG, MOBILE, V3, sunDir, clamp, loadImage, imagePixels, LOG_PARS_V, LOG_V, LOG_PARS_F, LOG_F } from './world.js';
 
@@ -41,7 +42,7 @@ const U = { tNz, uFireOn: { value: 0 },
   // the hottest craters, for glow and firelight: xyz = centre direction, w = angular radius | x = heat
   tFire: { value: fireTex },
   // the planned break-up: first-level fracture sites, and the sites each of those pieces will break along (w = which piece)
-  uS1: { value: Array.from({ length: 20 }, () => new V3()) }, uS2: { value: Array.from({ length: 100 }, () => new THREE.Vector4()) }, uN1: { value: 0 }, uN2: { value: 0 },
+  uS1: { value: Array.from({ length: 20 }, () => new V3()) }, uS2: { value: Array.from({ length: 100 }, () => new THREE.Vector4()) }, uKid: { value: new Int32Array(40) }, uN1: { value: 0 },
   uTun: { value: Array.from({ length: NT }, () => new THREE.Vector4()) }, // through-holes and drilled shafts: axis, radius (km)
   uTunO: { value: Array.from({ length: NT }, () => new THREE.Vector4(0, 0, 0, 1e9)) }, // a point on the axis, how far along it the hole reaches
   uCr: { value: Array.from({ length: NCR }, () => new THREE.Vector4()) }, uCrH: { value: Array.from({ length: NCR }, () => new THREE.Vector4()) },
@@ -81,13 +82,13 @@ float crackLine(vec3 d){ vec3 p=d*9.0; vec3 i=floor(p), f=fract(p); float d1=9.0
   for(int x=-1;x<=1;x++) for(int y=-1;y<=1;y++) for(int z=-1;z<=1;z++){ vec3 g=vec3(float(x),float(y),float(z)); vec3 o=fract(sin(vec3(dot(i+g,vec3(127.1,311.7,74.7)),dot(i+g,vec3(269.5,183.3,246.1)),dot(i+g,vec3(113.5,271.9,124.6))))*43758.5453);
     float dd=length(g+o-f); if(dd<d1){ d2=d1; d1=dd; } else if(dd<d2) d2=dd; }
   return d2-d1; }
-uniform vec3 uS1[20]; uniform vec4 uS2[100]; uniform int uN1, uN2;
+uniform vec3 uS1[20]; uniform vec4 uS2[100]; uniform ivec2 uKid[20]; uniform int uN1; // uKid: where each first piece's own sites start and end in uS2
 // distance-like measure to the nearest planned break line: x for the first break-up, y for the pieces' own breaks
 ${JAG_GLSL}
 vec2 crackPlan(vec3 p){ float d1=9.0, d2=9.0; int best=0; vec3 a=vec3(0.0), b=vec3(9.0);
   for(int i=0;i<20;i++){ if(i>=uN1) break; float d=distance(p,uS1[i]); if(d<d1){ d2=d1; b=a; d1=d; a=uS1[i]; best=i; } else if(d<d2){ d2=d; b=uS1[i]; } }
   float e1=9.0, e2=9.0; vec3 f=vec3(0.0), g=vec3(9.0);
-  for(int j=0;j<100;j++){ if(j>=uN2) break; if(int(uS2[j].w+0.5)!=best) continue; float d=distance(p,uS2[j].xyz); if(d<e1){ e2=e1; g=f; e1=d; f=uS2[j].xyz; } else if(d<e2){ e2=d; g=uS2[j].xyz; } }
+  for(int j=uKid[best].x;j<uKid[best].y;j++){ float d=distance(p,uS2[j].xyz); if(d<e1){ e2=e1; g=f; e1=d; f=uS2[j].xyz; } else if(d<e2){ e2=d; g=uS2[j].xyz; } }
   // true distance to the plane between the two nearest sites, so cracks are as thin where the sites crowd together as anywhere else
   return vec2((d2*d2-d1*d1)/max(distance(a,b),0.02), e2>8.0 ? 9.0 : (e2*e2-e1*e1)/max(distance(f,g),0.02)); }
 ${WAVE_GLSL}
@@ -441,27 +442,27 @@ function coolScars(dt) { // heat (red) fades, scorch (green) stays
 function resetScars() { scarCtx.globalCompositeOperation = 'source-over'; scarCtx.fillStyle = '#000'; scarCtx.fillRect(0, 0, scar.width, scar.height); U.tScar.value.needsUpdate = true; }
 
 /** the Moon's own maps; the ground and rock atlases are the Earth's (cfg.share) */
-async function initMoon(onProgress) {
+async function initMoon(onProgress, renderer) {
   const L = new THREE.TextureLoader(), [day, im] = await Promise.all([L.loadAsync('assets/moon_color.webp'), loadImage('assets/moon_elev.png')]); day.wrapS = THREE.RepeatWrapping; day.anisotropy = 8;
-  const black = new THREE.DataTexture(new Uint8Array(4), 1, 1); black.needsUpdate = true; U.tDay.value = day; U.tNight.value = U.tWater.value = U.tCity.value = U.tCloudMap.value = black; U.tGround.value = cfg.share.U.tGround.value;
+  const black = new THREE.DataTexture(new Uint8Array(4), 1, 1); black.needsUpdate = true; U.tDay.value = squash(renderer, day, 'moon'); U.tNight.value = U.tWater.value = U.tCity.value = U.tCloudMap.value = black; U.tGround.value = cfg.share.U.tGround.value;
   { const px = imagePixels(im), e = new Uint16Array(im.naturalWidth * im.naturalHeight); for (let i = 0; i < e.length; i++) e[i] = px[i * 4] * 256 + px[i * 4 + 1]; setMap(e, im.naturalWidth, im.naturalHeight); }
   resetScars(); Fire.init(() => true); roots = FACES.map((_, f) => new Node(f, 0, -1, -1, null)); roots.forEach(r => r.build()); onProgress();
 }
-async function init(onProgress) {
-  if (cfg.airless) return initMoon(onProgress);
+async function init(onProgress, renderer) {
+  if (cfg.airless) return initMoon(onProgress, renderer);
   const L = new THREE.TextureLoader(), tex = async (url, srgb) => { const t = await L.loadAsync(url); t.wrapS = THREE.RepeatWrapping; t.anisotropy = 8; onProgress(); return t; };
-  tex('assets/nyc.jpg').then(t => { t.wrapS = THREE.ClampToEdgeWrapping; U.tCity.value = t; });
+  tex('assets/nyc.jpg').then(t => { t.wrapS = THREE.ClampToEdgeWrapping; U.tCity.value = squash(renderer, t, 'city'); });
   const [day, night, water, cloud, elevIm, groundIm] = await Promise.all([tex('assets/earth_day.jpg'), tex('assets/earth_night.webp'), tex('assets/earth_water.webp'), tex('assets/earth_clouds.webp'),
     loadImage('assets/earth_elev.png').then(i => (onProgress(), i)), loadImage('assets/ground.webp').then(i => (onProgress(), i))]);
   cloud.generateMipmaps = false; cloud.minFilter = THREE.LinearFilter;
-  U.tDay.value = day; U.tNight.value = night; U.tWater.value = water; U.tCloudMap.value = cloud;
+  const sky = squash(renderer, cloud, 'clouds'); U.tDay.value = squash(renderer, day, 'day'); U.tNight.value = squash(renderer, night, 'night'); U.tWater.value = squash(renderer, water, 'water'); U.tCloudMap.value = sky;
   { const px = imagePixels(elevIm), e = new Uint8Array(elevIm.naturalWidth * elevIm.naturalHeight); for (let i = 0; i < e.length; i++) e[i] = px[i * 4]; setMap(e, elevIm.naturalWidth, elevIm.naturalHeight); }
   const gp = imagePixels(groundIm), layers = groundIm.naturalHeight / groundIm.naturalWidth, gs = groundIm.naturalWidth;
   const ga = new THREE.DataArrayTexture(new Uint8Array(gp.buffer), gs, gs, layers); ga.format = THREE.RGBAFormat; ga.wrapS = ga.wrapT = THREE.RepeatWrapping;
   ga.minFilter = THREE.LinearMipmapLinearFilter; ga.magFilter = THREE.LinearFilter; ga.generateMipmaps = true; ga.anisotropy = 4; ga.needsUpdate = true; U.tGround.value = ga;
   resetScars(); Fire.init((x, y, z) => elevAt(x, y, z) > 0.003);
   roots = FACES.map((_, f) => new Node(f, 0, -1, -1, null)); roots.forEach(r => r.build());
-  return { cloud };
+  return { cloud: sky };
 }
 return { init, Jobs, bed: H.bed, sampleGround, isSea, heightAt, setSurface, groundAt, altitude, U, GROUND_GLSL, group, stats, update, settle, invalidate, addTunnel, capTunnel, reachTunnel, setHeat, restore, scarAt, coolScars, resetScars };
 }

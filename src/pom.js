@@ -36,19 +36,18 @@ Rk rkMat(vec3 p, vec3 n, vec3 V, vec3 L, float layer, float tile, float depth){
   else if(a.y>=a.z){ Nx=vec3(0.0,sign(n.y),0.0); T=vec3(0.0,0.0,1.0); B=vec3(1.0,0.0,0.0); uv=p.zx; }
   else { Nx=vec3(0.0,0.0,sign(n.z)); T=vec3(1.0,0.0,0.0); B=vec3(0.0,1.0,0.0); uv=p.xy; }
   uv*=tile; vec2 gx=dFdx(uv), gy=dFdy(uv);
-  float lod=log2(max(max(length(gx),length(gy)),1e-8)*512.0), fade=1.0-smoothstep(2.0,4.0,lod), D=depth*fade;
+  float lod=log2(max(max(length(gx),length(gy)),1e-8)*512.0), fade=1.0-smoothstep(2.0,4.0,lod), D=depth*fade, rpx=D*512.0*exp2(-lod); // rpx: the relief's depth in pixels. Marching finer than that shows nothing
   vec3 Vt=vec3(dot(V,T),dot(V,B),max(dot(V,Nx),0.0)); vec2 c=uv;
   if(D>1e-4){
-    float n_=max(2.0,mix(${MOBILE ? '9.0' : '16.0'},4.0,Vt.z)*mix(0.3,1.0,fade)), ld=1.0/n_; vec2 dUV=Vt.xy/max(Vt.z,0.25)*D/n_;
+    float n_=max(2.0,mix(${MOBILE ? '9.0' : '16.0'},4.0,Vt.z)*mix(0.3,1.0,fade)); n_=min(n_,max(2.0,ceil(rpx*1.2/max(Vt.z,0.3)))); float ld=1.0/n_; vec2 dUV=Vt.xy/max(Vt.z,0.25)*D/n_;
     float jit=fract(52.9829189*fract(dot(gl_FragCoord.xy,vec2(0.06711056,0.00583715)))), cur=ld*jit*0.9; c-=dUV*jit*0.9; float d=1.0-RKH(c);                  // each pixel starts a little further in, so the steps never line up into grooves
     if(cur>=d){ c+=dUV*jit*0.9; cur=0.0; d=1.0-RKH(c); }
     for(int i=0;i<16;i++){ if(cur>=d || float(i)>=n_) break; c-=dUV; d=1.0-RKH(c); cur+=ld; }
     vec2 A=c+dUV, Bq=c; float ca=cur-ld, cb=cur;
-    for(int k=0;k<3;k++){ vec2 m=(A+Bq)*0.5; float cm=(ca+cb)*0.5; if(1.0-RKH(m)>cm){ A=m; ca=cm; } else { Bq=m; cb=cm; } }
+    for(int k=0;k<3;k++){ if(rpx<n_*exp2(float(k))*0.5) break; vec2 m=(A+Bq)*0.5; float cm=(ca+cb)*0.5; if(1.0-RKH(m)>cm){ A=m; ca=cm; } else { Bq=m; cb=cm; } }
     c=(A+Bq)*0.5; }
   vec4 t=textureGrad(tRock,vec3(c,layer),gx,gy); Rk r; r.alb=pow(t.rgb,vec3(2.2)); r.h=t.a;
-  float e=1.5/512.0, hx=RKH(c+vec2(e,0.0))-RKH(c-vec2(e,0.0)), hy=RKH(c+vec2(0.0,e))-RKH(c-vec2(0.0,e)), k=depth/(2.0*e)*1.4*fade;
-  r.n=normalize(n-(T*hx+B*hy)*k);
+  r.n=n; if(fade>0.004){ float e=1.5/512.0, hx=RKH(c+vec2(e,0.0))-RKH(c-vec2(e,0.0)), hy=RKH(c+vec2(0.0,e))-RKH(c-vec2(0.0,e)), k=depth/(2.0*e)*1.4*fade; r.n=normalize(n-(T*hx+B*hy)*k); }
   r.sh=1.0; vec3 Lt=vec3(dot(L,T),dot(L,B),dot(L,Nx));
   if(D>1e-4 && Lt.z>0.0){ float dh=(1.0-t.a)/5.0, hh=t.a+dh, s=0.0; vec2 duv=Lt.xy/max(Lt.z,0.25)*D*dh, q=c+duv;
     for(int i=0;i<5;i++){ float df=RKH(q)-hh; if(df>0.0) s=max(s,df*7.0*(1.0-float(i)/5.0)); q+=duv; hh+=dh; } r.sh=1.0-clamp(s,0.0,1.0); }
