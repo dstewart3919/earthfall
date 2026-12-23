@@ -36,12 +36,13 @@ const Fire = {
     for (let j = 0; j < H; j++) { const la = ((j + 0.5) / H - 0.5) * Math.PI, cl = Math.cos(la), sl = Math.sin(la); for (let i = 0; i < W; i++) { const lo = ((i + 0.5) / W - 0.5) * 2 * Math.PI, c = cl * Math.cos(lo) * dir.x + cl * Math.sin(lo) * dir.y + sl * dir.z; if (c < cr) continue; const k = j * W + i; if (!sea && this.fuel0[k] < 0.2) continue;
       const a = Math.acos(clamp(c, -1, 1)), g = clamp(this.grow[k] / 1.3, 0, 1.6), e = r0 + (a - r0) * (1.42 - 0.52 * g); if (e < r1) cells.push([a < r0 ? 0 : e, k]); } }
     cells.sort((p, q) => p[0] - q[0]); if (this.fronts.length >= 8) this.fronts.shift();
-    this.fronts.push({ x: dir.x, y: dir.y, z: dir.z, r0, r1, t: 0, tau, fuel, cells, n: 0 }); this.active = true; this.lastHit = now;
+    this.any = true; this.fronts.push({ x: dir.x, y: dir.y, z: dir.z, r0, r1, t: 0, tau, fuel, cells, n: 0 }); this.active = true; this.lastHit = now;
   },
   advance(dt, now) { for (let q = this.fronts.length - 1; q >= 0; q--) { const F = this.fronts[q]; F.t += dt; const r = F.r0 + (F.r1 - F.r0) * Math.min(1, (1 - Math.exp(-F.t / F.tau)) * 1.04); this.fed = now;
       while (F.n < F.cells.length && F.cells[F.n][0] <= r) { const [e, k] = F.cells[F.n++], far = clamp((e - F.r0) / (F.r1 - F.r0), 0, 1); this.fuel[k] = Math.max(this.fuel[k], F.fuel * (1 - 0.35 * far)); if (this.f[k] < 0.45) this.f[k] = 0.45; if (e > F.r0 * 1.5) this.thin[k] = Math.min(this.thin[k], 0.22); } // far out it burns the skin, it does not eat the ground away
       if (F.n >= F.cells.length || F.t > F.tau * 5) this.fronts.splice(q, 1); } },
-  reset() { this.fronts.length = 0; this.order = null; if (this.thin) this.thin.fill(1); this.fed = -1e9; this.melt.fill(0); this.shown.fill(0); this.eat = true; this.f.fill(0); this.ch.fill(0); this.fuel.set(this.fuel0); this.active = false; this.burning = 0; this.upload(); },
+  any: false, // has anything burned since the last reset? Until then the ground's shader can skip the fire altogether
+  reset() { this.any = false; this.meltRev++; this.fronts.length = 0; this.order = null; if (this.thin) this.thin.fill(1); this.fed = -1e9; this.melt.fill(0); this.shown.fill(0); this.eat = true; this.f.fill(0); this.ch.fill(0); this.fuel.set(this.fuel0); this.active = false; this.burning = 0; this.upload(); },
   ignite(dir, ang, amt, now) {
     const la = Math.asin(clamp(dir.z, -1, 1)), lo = Math.atan2(dir.y, dir.x), cr = Math.cos(ang);
     const j0 = Math.max(0, Math.floor(((la - ang) / Math.PI + 0.5) * H)), j1 = Math.min(H - 1, Math.floor(((la + ang) / Math.PI + 0.5) * H));
@@ -49,20 +50,20 @@ const Fire = {
       const i0 = Math.floor(((lo - span) / (2 * Math.PI) + 0.5) * W), i1 = Math.floor(((lo + span) / (2 * Math.PI) + 0.5) * W);
       for (let ii = i0; ii <= i1 && ii < i0 + W; ii++) { const i = ((ii % W) + W) % W, lon = ((i + 0.5) / W - 0.5) * 2 * Math.PI, c = cl * Math.cos(lon) * dir.x + cl * Math.sin(lon) * dir.y + sl * dir.z;
         if (c >= cr && this.fuel[j * W + i] > 0.05) this.f[j * W + i] = Math.min(1, this.f[j * W + i] + amt * (0.4 + 0.6 * (1 - (1 - c) / (1 - cr + 1e-6)))); } }
-    this.active = true; this.lastHit = now;
+    this.any = this.active = true; this.lastHit = now;
   },
   /** the end: fire takes the whole planet, sea and all. k runs 0..1 while the cracks open */
   /** after the break-up nothing spreads any more: what burns on the pieces dies down to embers */
   fade(dt) { this.fadeT = (this.fadeT || 0) + dt; if (this.fadeT < 0.25) return; const d = this.fadeT; this.fadeT = 0; for (let n = 0; n < N; n++) { this.f[n] *= Math.exp(-d / (7 + 20 * (this.rnd ? this.rnd[n] : 0.5))); this.ch[n] = Math.min(1, this.ch[n] + d * 0.05); } this.upload(); }, // patch by patch, until only charred ground is left
   /** the end begins: fire runs from dir (the last hit) round the whole world, sea and all. k: 0 nothing yet, 1 every cell alight */
   engulf(k, now, all = false, dir = null) {
-    if (all) { this.f.fill(1); for (let n = 0; n < N; n++) if (this.ch[n] < 0.85) this.ch[n] = 0.85; } // by the burst the whole surface is alight and charred, however fast the end came
+    if (all) { this.any = true; this.f.fill(1); for (let n = 0; n < N; n++) if (this.ch[n] < 0.85) this.ch[n] = 0.85; } // by the burst the whole surface is alight and charred, however fast the end came
     if (!this.rnd) { const gw = 24, gh = 12, g = Float32Array.from({ length: (gw + 1) * (gh + 1) }, () => Math.random()); this.rnd = new Float32Array(N); // patchy, so it sweeps across in tongues
       for (let j = 0; j < H; j++) for (let i = 0; i < W; i++) { const u = i / W * gw, v = j / H * gh, i0 = Math.floor(u), j0 = Math.floor(v), fu = u - i0, fv = v - j0, a = g[j0 * (gw + 1) + i0 % gw], b = g[j0 * (gw + 1) + (i0 + 1) % gw], c = g[(j0 + 1) * (gw + 1) + i0 % gw], d = g[(j0 + 1) * (gw + 1) + (i0 + 1) % gw];
         this.rnd[j * W + i] = 0.65 * ((a + (b - a) * fu) * (1 - fv) + (c + (d - c) * fu) * fv) + 0.35 * Math.random(); } }
     if (!this.order) { this.order = new Float32Array(N); const d = dir || { x: 1, y: 0, z: 0 }; // when each cell catches: by its distance from the hit, in ragged tongues
       for (let j = 0; j < H; j++) { const la = ((j + 0.5) / H - 0.5) * Math.PI, cl = Math.cos(la), sl = Math.sin(la); for (let i = 0; i < W; i++) { const lo = ((i + 0.5) / W - 0.5) * 2 * Math.PI, n = j * W + i; this.order[n] = Math.acos(clamp(cl * Math.cos(lo) * d.x + cl * Math.sin(lo) * d.y + sl * d.z, -1, 1)) / Math.PI * 0.74 + this.rnd[n] * 0.24; } } }
-    const lim = k; for (let n = 0; n < N; n++) if (this.order[n] < lim) { this.fuel[n] = 1; if (this.f[n] < 1) this.f[n] = Math.min(1, this.f[n] + 0.12); }
+    this.any = true; const lim = k; for (let n = 0; n < N; n++) if (this.order[n] < lim) { this.fuel[n] = 1; if (this.f[n] < 1) this.f[n] = Math.min(1, this.f[n] + 0.12); }
     this.active = true; this.lastHit = now;
   },
   update(dt, now) {
@@ -74,12 +75,12 @@ const Fire = {
     this.flushT += dt;
     if (this.eat && this.onMelt && this.flushT > 1.2) { this.flushT = 0; let sx = 0, sy = 0, sz = 0, cnt = 0; const ch = [];
       for (let k = 0; k < N; k++) if (this.melt[k] - this.shown[k] >= FLUSH || (this.melt[k] > this.shown[k] && this.f[k] < 0.05)) { this.shown[k] = this.melt[k]; const j = (k / W) | 0, i = k - j * W, la = ((j + 0.5) / H - 0.5) * Math.PI, lo = ((i + 0.5) / W - 0.5) * 2 * Math.PI, cl = Math.cos(la), x = cl * Math.cos(lo), y = cl * Math.sin(lo), z = Math.sin(la); sx += x; sy += y; sz += z; cnt++; ch.push(x, y, z); }
-      if (cnt) { const l = Math.hypot(sx, sy, sz) || 1; sx /= l; sy /= l; sz /= l; let far = 1; for (let q = 0; q < ch.length; q += 3) far = Math.min(far, ch[q] * sx + ch[q + 1] * sy + ch[q + 2] * sz); this.onMelt({ x: sx, y: sy, z: sz }, Math.acos(clamp(far, -1, 1)) + 0.04); } }
+      if (cnt) { this.meltRev++; const l = Math.hypot(sx, sy, sz) || 1; sx /= l; sy /= l; sz /= l; let far = 1; for (let q = 0; q < ch.length; q += 3) far = Math.min(far, ch[q] * sx + ch[q + 1] * sy + ch[q + 2] * sz); this.onMelt({ x: sx, y: sy, z: sz }, Math.acos(clamp(far, -1, 1)) + 0.04); } }
   },
   /** km of ground burnt away along a unit direction: the coarse grid, smoothed, then made lumpy so it reads as eroded rock */
-  meltAt(x, y, z) { return meltAt(this.shown, x, y, z); },
+  meltAt(x, y, z, lo, la) { return meltAt(this.shown, x, y, z, lo, la); }, meltRev: 0, // goes up whenever `shown` changes
   /** put the fire out inside an angle, and give back the share k of the ground it ate */
-  quench(dir, ang, k) {
+  quench(dir, ang, k) { this.meltRev++;
     const cr = Math.cos(ang);
     for (let j = 0; j < H; j++) { const la = ((j + 0.5) / H - 0.5) * Math.PI, cl = Math.cos(la), sl = Math.sin(la);
       for (let i = 0; i < W; i++) { const lo = ((i + 0.5) / W - 0.5) * 2 * Math.PI; if (cl * Math.cos(lo) * dir.x + cl * Math.sin(lo) * dir.y + sl * dir.z < cr) continue; const n = j * W + i; this.f[n] = 0; this.ch[n] *= 1 - k; this.melt[n] *= 1 - k; this.shown[n] = this.melt[n]; this.fuel[n] = Math.min(this.fuel0[n], this.fuel[n] + k * 0.5); } }

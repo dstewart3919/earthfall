@@ -66,26 +66,28 @@ export class Debris {
     const PER = CAP / KINDS; this.cap = CAP; this.life = new Float32Array(CAP).fill(1e9); this.onEnd = null; // onEnd(i): a crumb has worn away
     mat.uniforms.uSun = sun; this.group = group; this.next = 0; this.live = 0;
     this.p = new Float32Array(CAP * 3); this.v = new Float32Array(CAP * 3); this.ax = new Float32Array(CAP * 3); this.ang = new Float32Array(CAP); this.w = new Float32Array(CAP); this.size = new Float32Array(CAP); this.heat = new Float32Array(CAP);
-    this.meshes = [];
-    for (let k = 0; k < KINDS; k++) { const g = generateRock({ form: 'boulder', curve: 1, seed: 301 + k * 53, size: 2, detail: MOBILE ? 7 : 9, facets: 9 + k * 2, cut: 0.6, sharp: 0.8, lumps: 0.5, rough: 0.5, elong: 0.1 + 0.15 * k, flat: 0.1 * k });
+    this.kind = Float32Array.from({ length: CAP }, () => KIND[(Math.random() * KIND.length) | 0]); // which rock-smasher material each one is
+    // every shape twice: in full, and in a fifth of the triangles for rocks that are small on screen, where the material's parallax carries the look
+    this.meshes = []; this.small = [];
+    for (let k = 0; k < KINDS; k++) for (const fine of [true, false]) { const g = generateRock({ form: 'boulder', curve: 1, seed: 301 + k * 53, size: 2, detail: fine ? (MOBILE ? 7 : 9) : (MOBILE ? 3 : 4), facets: 9 + k * 2, cut: 0.6, sharp: 0.8, lumps: 0.5, rough: 0.5, elong: 0.1 + 0.15 * k, flat: 0.1 * k });
       const b = new THREE.BufferGeometry(); b.setAttribute('position', new THREE.BufferAttribute(g.position, 3)); b.setAttribute('normal', new THREE.BufferAttribute(g.normal, 3)); b.setIndex(new THREE.BufferAttribute(g.index, 1));
-      const heat = new THREE.InstancedBufferAttribute(new Float32Array(PER), 1); heat.setUsage(THREE.DynamicDrawUsage); b.setAttribute('aHeat', heat);
-      const kind = new THREE.InstancedBufferAttribute(Float32Array.from({ length: PER }, () => KIND[(Math.random() * KIND.length) | 0]), 1); b.setAttribute('aKind', kind); // which rock-smasher material each one is
-      const m = new THREE.InstancedMesh(b, mat, PER); m.frustumCulled = false; m.instanceMatrix.setUsage(THREE.DynamicDrawUsage); m.count = PER; group.add(m); this.meshes.push(m); }
+      for (const a of ['aHeat', 'aKind']) { const t = new THREE.InstancedBufferAttribute(new Float32Array(PER), 1); t.setUsage(THREE.DynamicDrawUsage); b.setAttribute(a, t); }
+      const m = new THREE.InstancedMesh(b, mat, PER); m.frustumCulled = false; m.instanceMatrix.setUsage(THREE.DynamicDrawUsage); m.instanceMatrix.array.fill(0); m.count = 1; group.add(m); (fine ? this.meshes : this.small).push(m); }
   }
   /** pos and vel in world km and km/s */
   spawn(pos, vel, size, heat = 0, life = 1e9) { const CAP = this.cap, i = this.next; this.next = (i + 1) % CAP; this.live = Math.min(CAP, this.live + 1); this.life[i] = life;
     this.p.set([pos.x, pos.y, pos.z], i * 3); this.v.set([vel.x, vel.y, vel.z], i * 3); _p.randomDirection(); this.ax.set([_p.x, _p.y, _p.z], i * 3); this.ang[i] = Math.random() * 6; this.w[i] = 0.2 + Math.random() * 1.6; this.size[i] = size; this.heat[i] = heat; }
   update(dt, GM, coreR) {
     const { p, v, ax, ang, w, size, heat, life, eye } = this, ground = typeof coreR === 'function'; // coreR: a radius, or a function giving the ground's radius along a direction
-    for (let i = 0; i < this.cap; i++) { const o = i * 3, k = i % KINDS, j = (i / KINDS) | 0, m = this.meshes[k];
-      if (size[i] > 0) { const x = p[o], y = p[o + 1], z = p[o + 2], r2 = x * x + y * y + z * z, r = Math.sqrt(r2);
+    const all = [...this.meshes, ...this.small]; for (const m of all) m.count = 0; // only rocks that are there get drawn
+    for (let i = 0; i < this.cap; i++) { if (!(size[i] > 0)) continue; const o = i * 3, k = i % KINDS;
+      { const x = p[o], y = p[o + 1], z = p[o + 2], r2 = x * x + y * y + z * z, r = Math.sqrt(r2);
         if (life[i] < 1e8 && (life[i] -= dt) <= 0) { if (this.onEnd) this.onEnd(i); size[i] = 0; }
         else if (ground ? r < R * 1.01 && r < coreR(x / r, y / r, z / r) : r < coreR) size[i] = 0; // back on the ground, or swallowed by the core
         else { const g = -GM / (r2 * r) * dt; v[o] += x * g; v[o + 1] += y * g; v[o + 2] += z * g; p[o] += v[o] * dt; p[o + 1] += v[o + 1] * dt; p[o + 2] += v[o + 2] * dt; ang[i] += w[i] * dt; heat[i] = Math.max(0, heat[i] - dt * 0.12); } }
-      _q.setFromAxisAngle(_p.set(ax[o], ax[o + 1], ax[o + 2]), ang[i]); _m.compose(_p.set(p[o] - eye.x, p[o + 1] - eye.y, p[o + 2] - eye.z), _q, _sc.setScalar(size[i] * (life[i] < 0.5 ? life[i] * 2 : 1)));
-      m.setMatrixAt(j, _m); m.geometry.attributes.aHeat.array[j] = heat[i]; }
-    for (const m of this.meshes) { m.instanceMatrix.needsUpdate = true; m.geometry.attributes.aHeat.needsUpdate = true; }
+      const now = size[i] * (life[i] < 0.5 ? life[i] * 2 : 1); if (!(now > 0)) continue; _q.setFromAxisAngle(_p.set(ax[o], ax[o + 1], ax[o + 2]), ang[i]); _p.set(p[o] - eye.x, p[o + 1] - eye.y, p[o + 2] - eye.z);
+      const m = (now > _p.length() * 0.02 ? this.meshes : this.small)[k], j = m.count++; _m.compose(_p, _q, _sc.setScalar(now)); m.setMatrixAt(j, _m); m.geometry.attributes.aHeat.array[j] = heat[i]; m.geometry.attributes.aKind.array[j] = this.kind[i]; }
+    for (const m of all) { m.visible = m.count > 0; if (!m.count) continue; for (const [a, n] of [[m.instanceMatrix, 16], [m.geometry.attributes.aHeat, 1], [m.geometry.attributes.aKind, 1]]) { a.clearUpdateRanges(); a.addUpdateRange(0, m.count * n); a.needsUpdate = true; } }
   }
-  dispose() { for (const m of this.meshes) { this.group.remove(m); m.geometry.dispose(); } this.meshes = []; }
+  dispose() { for (const m of [...this.meshes, ...this.small]) { this.group.remove(m); m.geometry.dispose(); m.dispose(); } this.meshes = []; this.small = []; }
 }

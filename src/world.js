@@ -7,7 +7,7 @@ export { R, clamp };
 export const ATMO_TOP = 100; // height of the atmosphere shell
 export const SUN_DIST = 1.5e6; // closer and bigger than the real sun so it can be flown to
 export const SUN_R = 6.2e4;
-export const HEIGHT_EXAG = 1.5; // vertical exaggeration of terrain
+export { HEIGHT_EXAG } from './num.js'; // vertical exaggeration of terrain
 export const HOME = { lat: 40.7812, lon: -73.9665 }; // Central Park, New York
 export const MOBILE = matchMedia('(pointer:coarse)').matches || innerWidth < 720;
 

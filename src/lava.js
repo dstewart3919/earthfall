@@ -9,9 +9,10 @@
    ground alike. Sizes: whatever a window covers, the model sees it as 640 m across, so big and small craters flow alike. */
 import * as THREE from 'three';
 import { R, MOBILE, V3, rand, clamp } from './world.js';
+import { makeReader } from './gpuread.js';
 
 const NW = MOBILE ? 2 : 3, N = MOBILE ? 160 : 224, SPAN = 640, DX = SPAN / N, SRC = 4, STEP = 0.05, LIFE = 170;
-const HEAD = `precision highp float; precision highp sampler2D; uniform sampler2D uB,uS,uV,uF; const float uDt=${STEP}, uDx=${DX.toFixed(5)}; const int N=${N};
+const HEAD = `precision highp float; precision highp sampler2D; uniform sampler2D uB,uS,uV,uF; uniform float uDt; const float uDx=${DX.toFixed(5)}; const int N=${N};
 vec4 T4(sampler2D t,ivec2 p){ return texelFetch(t,p,0); }`;
 // how much runs to each neighbour: slope speeds it up, heat and thickness decide the drag (solved implicitly, so deep fast lava stays stable)
 const FLUX = HEAD + `layout(location=0) out vec4 o0;
@@ -47,6 +48,9 @@ vec2 H(ivec2 p){ p=clamp(p,ivec2(0),ivec2(N-1)); vec4 s=T4(uS,p); float o=s.x+s.
 void main(){ ivec2 p=ivec2(gl_FragCoord.xy)-ivec2(int(uX),0); vec4 s=T4(uS,p), v=T4(uV,p); vec2 c=H(p), l=H(p+ivec2(-1,0)), r=H(p+ivec2(1,0)), d=H(p+ivec2(0,-1)), u=H(p+ivec2(0,1)), a=H(p+ivec2(-1,-1)), b=H(p+ivec2(1,-1)), e=H(p+ivec2(-1,1)), g=H(p+ivec2(1,1));
   float off=c.x*0.25+(l.x+r.x+d.x+u.x)*0.125+(a.x+b.x+e.x+g.x)*0.0625; vec2 gr=vec2((r.y-l.y)*2.0+b.y+g.y-a.y-e.y,(u.y-d.y)*2.0+e.y+g.y-a.y-b.y)/(8.0*uDx); o0=vec4(off,v.z,s.x>0.01?s.y:s.y*0.9,s.w); o1=vec4(gr,v.xy); }`;
 
+// is anything still moving in this window? Each of 8 x 8 pixels looks through its own part: red is the most lava on the move
+const STIR = HEAD + `layout(location=0) out vec4 o0; void main(){ const int K=N/8; ivec2 a=ivec2(gl_FragCoord.xy)*K; float m=0.0; for(int y=0;y<K;y+=2) for(int x=0;x<K;x+=2){ ivec2 p=a+ivec2(x,y); m=max(m,length(T4(uV,p).xy)*step(0.02,T4(uS,p).x)); } o0=vec4(m*4.0,0.0,0.0,1.0); }`;
+
 /** for the ground's shader: lava over whatever is there. Needs tRock, emit(), gEm */
 export const LAVA_GLSL = `
 uniform sampler2D tLv0, tLv1; uniform vec4 uLvC[${NW}], uLvT[${NW}]; uniform int uLvN;
@@ -63,53 +67,63 @@ void lavaOver(inout vec3 col, vec3 up, vec3 N, vec3 V, float dist, float time, f
     float skinT=a.y, core=a.z, open=clamp((core-0.45)*2.2,0.0,1.0)*(1.0-0.75*a.w), T=skinT+(P.r-0.35)*0.30*smoothstep(0.05,0.5,skinT)*(1.25-skinT), crack=smoothstep(0.62+0.10*open,0.30,hgt)*open; T=max(T,core*crack*0.97); T-=0.12*smoothstep(0.4,0.9,hgt)*(1.0-smoothstep(0.75,0.95,skinT));
     float rock=1.0-smoothstep(0.5,0.85,T); vec3 n=normalize(up-Tn.xyz*b.x-Bt*b.y); float hx=dFdx(hgt), hy=dFdy(hgt), dt_=dx.x*dy.y-dx.y*dy.x; vec2 bp=abs(dt_)>1e-14 ? vec2(hx*dy.y-hy*dx.y,hy*dx.x-hx*dy.x)/dt_/f0*0.10 : vec2(0.0); float nearK=1.0-smoothstep(500.0,3500.0,dist); bp*=min(1.0,1.2/max(length(bp),1e-3))*(0.35+0.65*rock)*mix(0.12,1.0,nearK); /* from orbit the plates are smaller than a pixel: no bumps or glints there, only specks */ n=normalize(n-Tn.xyz*bp.x-Bt*bp.y);   // the plates' own slopes, from how their height changes across the screen
     float g=dot(P.rgb,vec3(0.3,0.5,0.2)); vec3 alb=mix(vec3(0.030,0.027,0.027),vec3(0.066,0.059,0.055),a.w)*(0.6+1.1*g); float nl=max(dot(n,uSun),0.0)*smoothstep(-0.02,0.08,dot(up,uSun))*shade, sh=pow(max(dot(n,normalize(uSun+V)),0.0),mix(24.0,90.0,1.0-a.w));
+    cov*=1.0-0.80*rock*(1.0-nearK); /* cold lava seen from orbit: its plates are too small to see, so the ground's own rock shows instead of a flat grey pool */
     vec3 c=alb*(nl*2.0+0.10)*(0.45+0.55*hgt)+vec3(1.0,0.95,0.9)*sh*nl*rock*nearK*(0.10+0.35*(1.0-a.w)), em=lavaCol(T)*0.42;
     gEm*=1.0-cov; col=mix(col,c,cov); emit(col,em*cov); if(cov>0.9) return; } }
 `;
 
 const quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2)), scene = new THREE.Scene(), cam = new THREE.Camera(); quad.frustumCulled = false; scene.add(quad);
 const pass = (fs, uniforms) => new THREE.RawShaderMaterial({ glslVersion: THREE.GLSL3, uniforms, depthTest: false, depthWrite: false, vertexShader: 'in vec3 position; void main(){ gl_Position=vec4(position.xy,0.0,1.0); }', fragmentShader: fs });
+const small = () => new THREE.WebGLRenderTarget(8, 8, { depthBuffer: false });
 const target = (count, type, filter, w = N) => new THREE.WebGLRenderTarget(w, N, { count, type, minFilter: filter, magFilter: filter, depthBuffer: false, generateMipmaps: false });
 
 export function makeLava(B) {
   const { state, Deform } = B, wins = [], slots = Array.from({ length: SRC }, () => new THREE.Vector4());
   const zero = new THREE.DataTexture(new Uint8Array(4), 1, 1); zero.needsUpdate = true;
   const U = { tLv0: { value: zero }, tLv1: { value: zero }, uLvC: { value: Array.from({ length: NW }, () => new THREE.Vector4()) }, uLvT: { value: Array.from({ length: NW }, () => new THREE.Vector4()) }, uLvN: { value: 0 } };
-  let atlas = null, M = null, broken = false; const _d = new V3(), _g = { h: 0, cut: 0, burn: 0 };
+  let atlas = null, M = null, broken = false; 
   function make() { // on first use: most sessions start without any lava
     const S = () => ({ value: null }); atlas = target(2, THREE.HalfFloatType, THREE.LinearFilter, N * NW); U.tLv0.value = atlas.textures[0]; U.tLv1.value = atlas.textures[1];
-    M = { flux: pass(FLUX, { uB: S(), uS: S(), uF: S() }), upd: pass(UPD, { uB: S(), uS: S(), uV: S(), uF: S(), tScar: B.ground.U.tScar, uC: { value: new V3() }, uT: { value: new V3() }, uBt: { value: new V3() }, uHalf: { value: 1 }, uSeep: { value: 0 }, uSrc: { value: slots }, uSeed: { value: new THREE.Vector2() } }), disp: pass(DISP, { uB: S(), uS: S(), uV: S(), uX: { value: 0 } }) }; }
+    const uDt = { value: STEP }; M = { uDt, stir: pass(STIR, { uS: S(), uV: S(), uDt }), flux: pass(FLUX, { uDt, uB: S(), uS: S(), uF: S() }), upd: pass(UPD, { uDt, uB: S(), uS: S(), uV: S(), uF: S(), tScar: B.ground.U.tScar, uC: { value: new V3() }, uT: { value: new V3() }, uBt: { value: new V3() }, uHalf: { value: 1 }, uSeep: { value: 0 }, uSrc: { value: slots }, uSeed: { value: new THREE.Vector2() } }), disp: pass(DISP, { uDt, uB: S(), uS: S(), uV: S(), uX: { value: 0 } }) }; }
   function open(dir, half) { // a new window, or the coldest one moved here
     let w = wins.length < NW ? null : wins.reduce((p, q) => (q.last < p.last ? q : p)); if (!w) { w = { i: wins.length, bed: new Float32Array(N * N * 4), S: [0, 1].map(() => target(2, THREE.FloatType, THREE.NearestFilter)), F: [0, 1].map(() => target(1, THREE.FloatType, THREE.NearestFilter)) }; w.tex = new THREE.DataTexture(w.bed, N, N, THREE.RGBAFormat, THREE.FloatType); w.next = new Float32Array(N * N * 4); wins.push(w); }
-    Object.assign(w, { c: dir.clone(), half, row: 0, ver: -1, ready: false, fresh: true, cur: 0, fcur: 0, src: [], fade: 0, last: state.t, acc: 0, seed: [rand(0, 50), rand(0, 50)] }); w.t = new V3(0, 0, 1).cross(dir); if (w.t.lengthSq() < 1e-4) w.t.set(1, 0, 0); w.t.normalize(); w.b = new V3().crossVectors(w.c, w.t); return w; }
-  /** the bed, a few rows a frame, from the world's own ground as it is now */
+    w.epoch = (w.epoch || 0) + 1; w.out = 0; Object.assign(w, { c: dir.clone(), half, row: 0, ver: -1, ready: false, fresh: true, cur: 0, fcur: 0, src: [], fade: 0, calm: false, still: 0, askT: 0, last: state.t, acc: 0, seed: [rand(0, 50), rand(0, 50)] }); w.t = new V3(0, 0, 1).cross(dir); if (w.t.lengthSq() < 1e-4) w.t.set(1, 0, 0); w.t.normalize(); w.b = new V3().crossVectors(w.c, w.t); return w; }
+  /** the bed: the world's own ground as it is now. The worker makes it in strips; without one, a few rows a frame here */
+  const spec = w => ({ N, half: w.half, k: SPAN / (2 * w.half * R), cell: (2 * w.half * R) / N, c: w.c.toArray(), t: w.t.toArray(), b: w.b.toArray() });
+  const laid = w => { w.row = 0; w.laidT = state.t; w.ver = w.want; w.calm = false; w.bed.set(w.next); w.tex.needsUpdate = true; w.ready = true; };
   function sound(w, ms) {
-    if (w.row === 0) { if (w.ver === Deform.version) return; w.want = Deform.version; } const t0 = performance.now(), k = SPAN / (2 * w.half * R), cell = (2 * w.half * R) / N;
-    while (w.row < N) { for (let i = 0, o = w.row * N * 4; i < N; i++, o += 4) { _d.copy(w.c).addScaledVector(w.t, ((i + 0.5) / N * 2 - 1) * w.half).addScaledVector(w.b, ((w.row + 0.5) / N * 2 - 1) * w.half).normalize(); B.ground.sampleGround(_d.x, _d.y, _d.z, cell, _g); w.next[o] = clamp(_g.h, -R * 0.97, 80) * k; w.next[o + 1] = _g.cut > cell * 0.02 && _g.burn < 1.5 ? 1 : 0; w.next[o + 2] = _g.burn > 1.5 || (_g.cut < 0.01 && B.ground.isSea(_d)) ? 1 : 0; }
-      w.row++; if (performance.now() - t0 > ms) break; }
-    if (w.row >= N) { w.row = 0; w.ver = w.want; w.bed.set(w.next); w.tex.needsUpdate = true; w.ready = true; } }
+    const J = B.ground.Jobs; if (w.out) return; if (w.row === 0 && w.ver === Deform.version) return; if (J.on && w.ready && state.t - w.laidT < 0.4 && state.t >= w.laidT) return; // while a beam is held the ground moves every frame: a new bed a few times a second is plenty
+   
+    if (J.on) { const at = w.epoch, S = 16, sp = spec(w); w.want = Deform.version; w.row = 0; w.out = Math.ceil(N / S);
+      for (let j = 0; j < N; j += S) J.run('bed', { ...sp, j0: j, j1: Math.min(N, j + S) }, a => { if (w.epoch !== at) return; w.next.set(a, j * N * 4); if (!--w.out) laid(w); }, () => { if (w.epoch === at) { w.out = 0; w.ver = -1; } }); return; }
+    if (w.row === 0) w.want = Deform.version; const t0 = performance.now(), sp = spec(w);
+    while (w.row < N) { w.next.set(B.ground.bed(sp, w.row, w.row + 1, strip), w.row * N * 4); w.row++; if (performance.now() - t0 > ms) break; }
+    if (w.row >= N) laid(w); }
+  const strip = new Float32Array(N * 4);
   const draw = (r, m, t) => { quad.material = m; r.setRenderTarget(t); r.render(scene, cam); };
   return { U, wins,
     /** build the shaders ahead of the first lava */
-    warm(r) { if (M || broken) return; if (!r.extensions.has('EXT_color_buffer_float')) { broken = true; return; } make(); const was = r.getRenderTarget(), one = target(1, THREE.FloatType, THREE.NearestFilter, 4), two = target(2, THREE.FloatType, THREE.NearestFilter, 4); draw(r, M.flux, one); draw(r, M.upd, two); draw(r, M.disp, atlas); r.setRenderTarget(atlas); r.setClearColor(0, 0); r.clear(true, false, false); r.setRenderTarget(was); one.dispose(); two.dispose(); },
+    warm(r) { if (M || broken) return; if (!r.extensions.has('EXT_color_buffer_float')) { broken = true; return; } make(); const was = r.getRenderTarget(), one = target(1, THREE.FloatType, THREE.NearestFilter, 4), two = target(2, THREE.FloatType, THREE.NearestFilter, 4); draw(r, M.flux, one); draw(r, M.upd, two); draw(r, M.disp, atlas); const eight = small(); draw(r, M.stir, eight); eight.dispose(); r.setRenderTarget(atlas); r.setClearColor(0, 0); r.clear(true, false, false); r.setRenderTarget(was); one.dispose(); two.dispose(); },
     /** something melted a hole here. rKm: its radius. flow: how much melt runs out of its walls */
     hit(dir, rKm, flow = 1) {
       if (broken) return; const a = rKm / R; let w = null, x = 0, y = 0;
       for (const q of wins) { const z = dir.dot(q.c); if (z < 0.2) continue; const u = dir.dot(q.t) / (z * q.half), v = dir.dot(q.b) / (z * q.half); if (Math.max(Math.abs(u), Math.abs(v)) < 0.7 && a > q.half * 0.05 && a < q.half * 0.6) { w = q; x = u; y = v; } }
-      if (!w) { w = open(dir, Math.tan(clamp(a * 3.1, 0.0006, 0.85))); x = y = 0; } w.last = state.t;
+      if (!w) { w = open(dir, Math.tan(clamp(a * 3.1, 0.0006, 0.85))); x = y = 0; } w.last = state.t; w.calm = false; w.still = 0;
       const near = w.src.find(s => Math.hypot(s.x - x, s.y - y) < s.r * 0.3); if (near) { near.r = Math.max(near.r, a / w.half); near.t = Math.min(near.t, 1.5); return; } if (w.src.length >= SRC) w.src.shift(); w.src.push({ x, y, r: a / w.half * 1.15, t: 0, flow }); },
-    clear() { wins.forEach(w => { w.tex.dispose(); [...w.S, ...w.F].forEach(t => t.dispose()); }); wins.length = 0; U.uLvN.value = 0; },
+    clear() { wins.forEach(w => { w.epoch++; w.tex.dispose(); [...w.S, ...w.F].forEach(t => t.dispose()); if (w.eight) w.eight.dispose(); }); wins.length = 0; U.uLvN.value = 0; },
     /** once a frame. r: the renderer */
     update(dt, r) {
       if (!wins.length || broken) return; if (!M) { if (!r.extensions.has('EXT_color_buffer_float')) { broken = true; return; } make(); }
       const was = r.getRenderTarget(), auto = r.autoClear; r.autoClear = false; let sounded = false;
       for (const w of wins) { const live = state.t - w.last < LIFE; if (live && !sounded && (w.row || w.ver !== Deform.version)) { sounded = true; sound(w, w.ready ? 2 : 5); }
         if (!w.ready) continue; if (w.fresh) { w.fresh = false; r.setClearColor(0, 0); for (const t of [...w.S, ...w.F]) { r.setRenderTarget(t); r.clear(true, false, false); } }
-        w.fade = Math.min(1, w.fade + dt * 1.5); if (!live) continue; w.acc = Math.min(w.acc + dt * 6, STEP * (MOBILE ? 4 : 6)); // it runs six times faster than life
+        w.fade = Math.min(1, w.fade + dt * 1.5); if (!live) continue; const CALM = 4, step = w.calm ? STEP * CALM : STEP; w.acc = Math.min(w.acc + dt * 6, w.calm ? step : STEP * (MOBILE ? 4 : 6)); // it runs six times faster than life. Once nothing moves it only cools, and that needs a quarter of the steps, each four times as long
         for (const s of w.src) s.t += dt; w.src = w.src.filter(s => s.t < 45); slots.forEach((v, i) => { const s = w.src[i]; if (s) v.set(s.x, s.y, s.r, 0.75 * s.flow * Math.min(1, s.t * 2) * Math.exp(-s.t / 11)); else v.w = 0; });
         const X = M.upd.uniforms; X.uC.value.copy(w.c); X.uT.value.copy(w.t); X.uBt.value.copy(w.b); X.uHalf.value = w.half; X.uSeep.value = 0.45; X.uSeed.value.fromArray(w.seed);
-        while (w.acc >= STEP) { w.acc -= STEP; const s = w.S[w.cur], o = w.S[1 - w.cur], f = w.F[w.fcur], g = w.F[1 - w.fcur], P = M.flux.uniforms; P.uB.value = X.uB.value = w.tex; P.uS.value = X.uS.value = s.textures[0]; X.uV.value = s.textures[1]; P.uF.value = f.texture; draw(r, M.flux, g); X.uF.value = g.texture; draw(r, M.upd, o); w.cur = 1 - w.cur; w.fcur = 1 - w.fcur; }
-        const D = M.disp.uniforms, s = w.S[w.cur]; D.uB.value = w.tex; D.uS.value = s.textures[0]; D.uV.value = s.textures[1]; D.uX.value = w.i * N; atlas.viewport.set(w.i * N, 0, N, N); draw(r, M.disp, atlas); }
+        const got = w.read && w.read.take(r); if (got) { let m = 0; for (let i = 0; i < 256; i += 4) m = Math.max(m, got[i]); w.still = m < 14 && !w.src.length ? w.still + 1 : 0; w.calm = w.still >= 3; /* 14 is 0.014 m/s, below the speed at which the shader moves the crust at all */ }
+        if (w.acc < step) continue; M.uDt.value = step; while (w.acc >= step) { w.acc -= step; const s = w.S[w.cur], o = w.S[1 - w.cur], f = w.F[w.fcur], g = w.F[1 - w.fcur], P = M.flux.uniforms; P.uB.value = X.uB.value = w.tex; P.uS.value = X.uS.value = s.textures[0]; X.uV.value = s.textures[1]; P.uF.value = f.texture; draw(r, M.flux, g); X.uF.value = g.texture; draw(r, M.upd, o); w.cur = 1 - w.cur; w.fcur = 1 - w.fcur; }
+        const D = M.disp.uniforms, s = w.S[w.cur]; D.uB.value = w.tex; D.uS.value = s.textures[0]; D.uV.value = s.textures[1]; D.uX.value = w.i * N; atlas.viewport.set(w.i * N, 0, N, N); draw(r, M.disp, atlas);
+        if (state.t - w.askT > 1.5 || state.t < w.askT) { w.askT = state.t; if (!w.read) { w.read = makeReader(8, 8); w.eight = small(); } if (!w.read.busy) { const Q = M.stir.uniforms; Q.uS.value = s.textures[0]; Q.uV.value = s.textures[1]; draw(r, M.stir, w.eight); w.read.ask(r, w.eight); } } }
       wins.forEach((w, i) => { U.uLvC.value[i].set(w.c.x, w.c.y, w.c.z, w.half); U.uLvT.value[i].set(w.t.x, w.t.y, w.t.z, w.ready ? w.fade : 0); }); U.uLvN.value = wins.length; r.setRenderTarget(was); r.autoClear = auto; }
   };
 }

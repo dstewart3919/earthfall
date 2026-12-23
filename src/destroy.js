@@ -90,7 +90,7 @@ let lift = 1; // how far below the eye a held beam starts: closer in when the ri
 
 const HEALTH = 5; // how much punishment the planet takes (1 = the old amount)
 // fire eats the ground (fire.js) and the one deformation record hands that to the terrain and the ship
-Deform.extra = (x, y, z) => Fire.meltAt(x, y, z);
+Deform.extra = (x, y, z, lo, la) => Fire.meltAt(x, y, z, lo, la);
 Fire.onMelt = (dir, ang) => { Deform.melted = true; Deform.maxCut = Math.max(Deform.maxCut, 120); Earth.invalidate(_a.set(dir.x, dir.y, dir.z), ang); };
 function hurt(amount) { if (state.phase !== 'alive') return; state.integ = Math.max(0, state.integ - amount / HEALTH); if (state.integ < 1e-6) { state.integ = 0; state.phase = 'cracking'; crackT = -(ignite = 5.2 * (1 - 0.5 * Math.min(1, Fire.burning))); Fire.eat = false; if (!plan) planFracture(); } }
 /** a shockwave over the ground (waves.js): size is how far it runs, km. from: where it starts. k: how strong */

@@ -8,89 +8,21 @@ import { LAVA_GLSL } from './lava.js';
 import { SEA_GLSL } from './sea.js';
 import { JAG_GLSL } from './jag.js';
 import { WAVE_GLSL, WAVE_V } from './waves.js';
-import { R, HEIGHT_EXAG, MOBILE, V3, sunDir, clamp, lerp, loadImage, imagePixels, LOG_PARS_V, LOG_V, LOG_PARS_F, LOG_F } from './world.js';
+import { makeHeight, patchIndex, FACES } from './height.js';
+import { makeJobs } from './groundjobs.js';
+import { NOISE_GLSL, tNz } from './noise.js';
+import { R, HEIGHT_EXAG, MOBILE, V3, sunDir, clamp, loadImage, imagePixels, LOG_PARS_V, LOG_V, LOG_PARS_F, LOG_F } from './world.js';
 
 export function makeTerrain(B, cfg) {
 const NT = 12; // holes through the planet at once
 const { eye, state, Deform, Fire } = B, fireTex = Fire.tex;
 
-const SEG = 32; // cells per patch side
 const MAX_LEVEL = 15; // finest patches are about 300 m wide (10 m cells)
 const SPLIT = MOBILE ? 1.6 : 2.0; // split a patch when closer than this many patch widths
-const FACES = [ // [normal, u axis, v axis]; u x v = normal
-  [[1, 0, 0], [0, 1, 0], [0, 0, 1]], [[-1, 0, 0], [0, -1, 0], [0, 0, 1]],
-  [[0, 1, 0], [-1, 0, 0], [0, 0, 1]], [[0, -1, 0], [1, 0, 0], [0, 0, 1]],
-  [[0, 0, 1], [0, 1, 0], [-1, 0, 0]], [[0, 0, -1], [0, 1, 0], [1, 0, 0]]
-];
-
-/* ---------- height field ---------- */
-let EW = 0, EH = 0, E = null; // elevation map, 0..255
-function elevTexel(x, y) { y = clamp(y, 0, EH - 1); x = ((x % EW) + EW) % EW; return E[y * EW + x]; }
-function cubic(a, b, c, d, t) { return b + 0.5 * t * (c - a + t * (2 * a - 5 * b + 4 * c - d + t * (3 * (b - c) + d - a))); }
-/** smooth (bicubic) elevation 0..1 along a unit direction */
-// The height map stores sea level as 24 of 255, not 0: take that off, so the sea is at 0 and land starts there
-const SEA = 24.5 / 255, elevAt = (x, y, z) => cfg.airless ? 1 : Math.max(0, (rawElev(x, y, z) - SEA) / (1 - SEA));
-function rawElev(x, y, z) {
-  const u = (Math.atan2(y, x) / (2 * Math.PI) + 0.5) * EW - 0.5, v = (0.5 - Math.asin(clamp(z, -1, 1)) / Math.PI) * EH - 0.5;
-  const ix = Math.floor(u), iy = Math.floor(v), tx = u - ix, ty = v - iy;
-  const row = j => cubic(elevTexel(ix - 1, iy + j), elevTexel(ix, iy + j), elevTexel(ix + 1, iy + j), elevTexel(ix + 2, iy + j), tx);
-  return Math.max(0, cubic(row(-1), row(0), row(1), row(2), ty)) / 255;
-}
-function hash3(x, y, z) { let h = Math.imul(x, 374761393) ^ Math.imul(y, 668265263) ^ Math.imul(z, 2147483647); h = Math.imul(h ^ (h >>> 13), 1274126177); return ((h ^ (h >>> 16)) >>> 0) / 4294967295; }
-function vnoise(x, y, z) {
-  const ix = Math.floor(x), iy = Math.floor(y), iz = Math.floor(z);
-  let tx = x - ix, ty = y - iy, tz = z - iz; tx = tx * tx * (3 - 2 * tx); ty = ty * ty * (3 - 2 * ty); tz = tz * tz * (3 - 2 * tz);
-  const c = (a, b, d) => hash3(ix + a, iy + b, iz + d);
-  return lerp(lerp(lerp(c(0, 0, 0), c(1, 0, 0), tx), lerp(c(0, 1, 0), c(1, 1, 0), tx), ty), lerp(lerp(c(0, 0, 1), c(1, 0, 1), tx), lerp(c(0, 1, 1), c(1, 1, 1), tx), ty), tz);
-}
-/* ---------- deformed ground ----------
-   Natural height, changed by whatever the deformation record (deform.js) says happened here. */
-const _s = { cut: 0, rim: 0, burn: 0, r: 0 };
-/** fills out.h (km above the sphere), out.cut (km removed) and out.burn (0..1 scorched) */
-function sampleGround(x, y, z, cell, out) {
-  const h = naturalHeight(x, y, z, cell);
-  if (!Deform.list.length && !Deform.melted) { out.h = h; out.cut = out.burn = 0; return out; }
-  Deform.sample(x, y, z, _s);
-  if (_s.cut <= 0 && _s.rim <= 0) { out.h = h; out.cut = 0; out.burn = _s.burn; return out; }
-  if (_s.burn > 1.5) { out.h = -_s.cut; out.cut = _s.cut; out.burn = 2; return out; } // flooded: flat water
-  // broken rock on the cut faces: lumps sized to the crater, left out where the mesh is too coarse to show them
-  let rough = 0;
-  for (let wl = Math.max(_s.r * 0.22, 0.05), amp = 1, i = 0; i < 4 && wl > cell * 2.5; i++, wl *= 0.4, amp *= 0.45) { const f = R / wl; rough += (vnoise(x * f + 3.1, y * f + 8.2, z * f - 5.5) - 0.5) * amp; }
-  out.h = h * Math.max(0, 1 - _s.cut / (cfg.airless ? 90 : 1.2)) - _s.cut + _s.rim * (0.7 + 0.6 * vnoise(x * R / 3, y * R / 3, z * R / 3)) + rough * Math.min(_s.cut * 0.22 + _s.rim * 0.5, _s.r * 0.05);
-  out.cut = _s.cut; out.burn = _s.burn; return out;
-}
-const _g0 = { h: 0, cut: 0, burn: 0 };
-const isSea = d => !cfg.airless && elevAt(d.x, d.y, d.z) <= 0.003;
-function heightAt(x, y, z, cell = 0) { return sampleGround(x, y, z, cell, _g0).h; }
-/** terrain height in km above the sphere along unit direction (x,y,z). `cell` = spacing of the mesh asking,
-    so detail finer than the mesh can show is left out. */
-function naturalHeight(x, y, z, cell = 0) {
-  if (cfg.airless) return moonHeight(x, y, z, cell);
-  const e = elevAt(x, y, z);
-  if (e < 0.0015) return 0; // ocean
-  const land = clamp((e - 0.0015) / 0.012, 0, 1), rough = clamp(e * 6 - 0.05, 0, 1) * land; // lowlands stay flat
-  let h = e * 8.85 * HEIGHT_EXAG, wl = 40, amp = 1.9, prev = 1;
-  for (let i = 0; i < 12 && wl > cell * 2.5; i++, wl *= 0.5, amp *= 0.55) {
-    const f = R / wl, n = vnoise(x * f + 17.3, y * f - 4.1, z * f + 9.7);
-    let r = 1 - Math.abs(n * 2 - 1); r *= r; // sharp ridges; valleys stay smooth because each octave is scaled by the one before
-    h += (r - 0.35) * amp * rough * (i ? 0.35 + 0.65 * prev : 1); prev = r;
-  }
-  // the bundled city picture sits on flat ground: generated hills under real streets would look wrong
-  const c = x * CITY[0] + y * CITY[1] + z * CITY[2], flat = c > 0.99996 ? 1 : c < 0.99992 ? 0 : (c - 0.99992) / 0.00004;
-  return Math.max(0.002, h * (1 - flat) + 0.012 * flat) * land;
-}
-/* the Moon: measured heights (NASA LOLA), then craters of every smaller size. Each octave cuts space into cells with at most one bowl
-   in each, so a crater costs one lookup; rolling regolith fills in between */
-function moonHeight(x, y, z, cell) {
-  let h = (rawElev(x, y, z) * 255 / 65535 * 21 - 9.5) * HEIGHT_EXAG / B.s;
-  for (let wl = 170, i = 0; i < 9 && wl > cell * 3; i++, wl *= 0.45) { const f = R / wl, ox = i * 17.3 + 5, px = x * f + ox, py = y * f - ox, pz = z * f + ox * 2, ix = Math.floor(px), iy = Math.floor(py), iz = Math.floor(pz), q = hash3(ix, iy, iz); if (q < 0.35) continue;
-    const rr = 0.16 + 0.22 * hash3(iy, iz, ix), m = 1 - 2 * rr * 1.25, cx = ix + 0.5 + (hash3(iz, ix, iy) - 0.5) * m, cy = iy + 0.5 + (hash3(ix + 9, iy, iz) - 0.5) * m, cz = iz + 0.5 + (hash3(ix, iy + 9, iz) - 0.5) * m;
-    const t = Math.hypot(px - cx, py - cy, pz - cz) / rr; if (t > 1.25) continue; const age = 0.35 + 0.65 * (q - 0.35) / 0.65, dep = wl * rr * 0.20 * age;
-    h += t < 1 ? dep * (t * t * 1.28 - 1) : dep * 0.28 * Math.pow(1 - (t - 1) / 0.25, 2); }
-  for (let wl = 26, amp = 0.55, i = 0; i < 8 && wl > cell * 2.5; i++, wl *= 0.45, amp *= 0.5) { const f = R / wl; h += (vnoise(x * f + 3.7, y * f + 9.1, z * f - 6.3) - 0.5) * amp; }
-  return h;
-}
-const CITY = [Math.cos(0.7106) * Math.cos(-1.2908), Math.cos(0.7106) * Math.sin(-1.2908), Math.sin(0.7106)]; // centre of the New York inset
+/* ---------- height field: height.js, shared with the worker ---------- */
+const H = makeHeight({ airless: cfg.airless, s: B.s }, Deform), { elevAt, sampleGround, isSea, heightAt, vnoise } = H, Jobs = makeJobs(B);
+let E = null; // the height map, once it is loaded
+function setMap(e, w, h) { E = e; H.setMap(e, w, h); Jobs.map({ airless: cfg.airless, s: B.s }, H.map); }
 const _g = new V3();
 let surface = null; // set while live map tiles are showing: the ground comes from them instead
 function setSurface(fn) { surface = fn; }
@@ -102,7 +34,7 @@ function altitude(p) { const r = p.length(), wall = r < R + 60 ? Deform.inTunnel
 const NCR = 12;
 const scar = document.createElement('canvas'); scar.width = 1024; scar.height = 512;
 const scarCtx = scar.getContext('2d');
-const U = {
+const U = { tNz, uFireOn: { value: 0 },
   tDay: { value: null }, ...B.Waves.U, ...B.Lava.U, ...B.Sea.U, tNight: { value: null }, tWater: { value: null }, tCloudMap: { value: null }, ...W, tGround: { value: null }, tRock,
   tScar: { value: new THREE.CanvasTexture(scar) }, tCity: { value: null },
   // New York inset (NASA HLS, 30 m): centre longitude, half width (radians), centre and half height in Mercator y
@@ -130,11 +62,11 @@ ${ROCK_GLSL}
 ${GROUND_POM_GLSL}
 ${WEATHER_GLSL}
 ${SEA_GLSL}
-uniform vec3 uSun, uOff; uniform float uTime, uCrack;
+uniform vec3 uSun, uOff; uniform float uTime, uCrack; uniform float uFireOn; // uFireOn: something has burned here since the world was whole
 float hash21(vec2 p){ p=fract(p*vec2(123.34,456.21)); p+=dot(p,p+45.32); return fract(p.x*p.y); }
-// smooth noise. The hash uses no sine, so it is the same on every graphics chip and never lines up into stripes
+// random numbers for the Moon's pits. No sine in the hash, so it is the same on every graphics chip and never lines up into stripes. The smooth noise is noise.js
 vec4 h4(vec3 i){ vec3 p=fract(i*vec3(0.1031,0.1030,0.0973)), q=fract((i+1.0)*vec3(0.1031,0.1030,0.0973)); vec4 x=vec4(p.x,q.x,p.x,q.x), y=vec4(p.y,p.y,q.y,q.y), z=vec4(p.z); vec4 d=x*(y+33.33)+y*(z+33.33)+z*(x+33.33); x+=d; y+=d; z+=d; return fract((x+y)*z); }
-float vno(vec3 p){ vec3 i=floor(p), f=fract(p); f=f*f*(3.0-2.0*f); vec4 m=mix(h4(i),h4(i+vec3(0.0,0.0,1.0)),f.z); vec2 q=mix(m.xy,m.zw,f.y); return mix(q.x,q.y,f.x); }
+${NOISE_GLSL}
 #ifdef AIRLESS
 // craters too small for the mesh, as a tilt of the ground: each octave has at most one bowl in a cell
 vec3 pits(vec3 p){ vec3 i=floor(p), f=p-i; vec4 r=h4(i); if(r.x<0.35) return vec3(0.0); float rr=0.14+0.2*r.y; vec3 c=vec3(0.5)+(vec3(r.z,r.w,fract(r.y*7.3))-0.5)*(1.0-2.5*rr), d=f-c; float t=length(d)/rr; if(t>1.25) return vec3(0.0);
@@ -163,7 +95,7 @@ ${LAVA_GLSL}
 float gShade=1.0;                    // shadow of other pieces of the planet, set by the pieces' own shader
 // Each layer of the fire is turned its own way, so the square grid the noise is made on never shows
 const mat3 FA=mat3(0.36,0.48,-0.80, -0.80,0.60,0.00, 0.48,0.64,0.60), FB=mat3(0.60,0.00,0.80, 0.64,0.60,-0.48, -0.48,0.80,0.36);
-float flameI(vec3 fp){ vec3 a=FA*fp, b=FB*fp, warp=vec3(vno(a*0.5+uTime*0.12),vno(b*0.5+5.0-uTime*0.10),vno(FA*b*0.5+9.0+uTime*0.09))-0.5;
+float flameI(vec3 fp){ vec3 a=FA*fp, b=FB*fp, warp=vno4(a*0.5+vec3(uTime*0.12,-uTime*0.10,uTime*0.09)).xyz-0.5;
   float roll=vno(a+warp*2.4+vec3(0.0,0.0,uTime*0.35)), lick=vno(b*2.6-warp*2.0+vec3(uTime*0.5,0.0,0.0)), vein=1.0-abs(vno(FA*b*3.1+warp*3.0+vec3(0.0,uTime*0.4,0.0))*2.0-1.0), grain=vno(FB*a*8.5+vec3(uTime*0.9,0.0,0.0));
   float dark=vno(b*0.27+warp*0.9+11.0)*0.62+vno(a*0.71-warp*1.1+4.0)*0.38;
   return (0.25+1.5*roll*roll)*(0.45+0.65*lick+0.45*vein*vein*vein)*(0.78+0.44*grain)*mix(0.32,1.0,smoothstep(0.30,0.56,dark)); }   // dark blotches of smoke and spent ground
@@ -275,8 +207,8 @@ vec3 shadeGround(vec2 uv, vec3 N, vec3 up, vec3 localP, float h, float dist, vec
       const vec3 D1=vec3(0.71,0.55,0.44), D2=vec3(-0.42,0.80,-0.43), D3=vec3(0.35,-0.52,0.78), D4=vec3(0.86,-0.32,-0.40), D5=vec3(-0.61,-0.33,0.72); vec4 k4=vec4(52.0,90.0,141.0,224.0), f4=1.0-smoothstep(vec4(350.0),vec4(900.0),k4*dist);
       wv+=D1*cos(dot(sp,D1)*k4.x+uTime*0.7+ph)*0.055*f4.x+D2*cos(dot(sp,D2)*k4.y+uTime*0.95+ph*1.3)*0.05*f4.y+D3*cos(dot(sp,D3)*k4.z+uTime*1.2-ph)*0.045*f4.z+D4*cos(dot(sp,D4)*k4.w+uTime*1.5+ph*1.7)*0.04*f4.w
         +D5*cos(dot(sp,D5)*370.0+uTime*2.0+ph*2.1)*0.035*(1.0-smoothstep(350.0,900.0,370.0*dist)); }
-    if(w2>0.0) wv+=w2*0.09*(vec3(vno(sp*5.0+vec3(uTime*0.12,0.0,0.0)),vno(sp*5.0+vec3(7.0,uTime*0.1,0.0)),vno(sp*5.0+13.0))-0.5);
-    wv+=w3*0.05*(vec3(vno(up*900.0+uTime*0.03),vno(up*900.0+7.0),vno(up*900.0+13.0-uTime*0.03))-0.5);
+    if(w2>0.0) wv+=w2*0.09*(vno4(sp*5.0+vec3(uTime*0.12,uTime*0.1,0.0)).xyz-0.5);
+    wv+=w3*0.05*(vno4(up*900.0+vec3(uTime*0.03,0.0,-uTime*0.03)).xyz-0.5);
     float tsF=0.0, tsH=0.0; if(uSeaOn>0.5){ const vec2 tx=vec2(1.0/512.0,1.0/256.0); vec4 S0=texture(tSea,uv); float cl=max(length(up.xy),0.05), gx=(texture(tSea,uv+vec2(tx.x,0.0)).r-texture(tSea,uv-vec2(tx.x,0.0)).r)/cl, gy=texture(tSea,uv+vec2(0.0,tx.y)).r-texture(tSea,uv-vec2(0.0,tx.y)).r; vec3 E=vec3(-up.y,up.x,0.0)/cl, Nn=cross(up,E); wv-=(E*gx+Nn*gy)*1.6; tsH=S0.r; float web=vno(up*150.0+uTime*0.12)*0.55+vno(up*560.0-uTime*0.2)*0.45, w5=1.0-smoothstep(20.0,160.0,dist); if(w5>0.0) web=mix(web,abs(vno(sp*vec3(1.1)+uTime*0.15)*2.0-1.0)*0.6+abs(vno(sp*4.7-uTime*0.3)*2.0-1.0)*0.4,w5*0.8); tsF=clamp(S0.b*1.2,0.0,1.0)*smoothstep(0.75-0.6*S0.b,1.05-0.6*S0.b,web+0.25); /* foam in a web, thinning as it dies */ }   // tsunamis (sea.js)
     vec3 wn=normalize(up+wv), hv=normalize(uSun+V); float fr=0.02+0.98*pow(1.0-max(dot(wn,V),0.0),5.0), sunUp=max(dot(up,uSun),0.0);
     float coast=0.0; for(int i=0;i<4;i++){ float a=float(i)*1.5708+0.4; vec2 q=vec2(cos(a)/max(0.25,length(up.xy)),sin(a)*2.0); coast+=1.0-texture(tWater,uv+q*0.0018).r; } float shelf=clamp(coast/2.4,0.0,1.0)*(0.75+0.5*vno(up*160.0)); /* the map has no depths, so shallows are where land is near */  vec3 body=mix(vec3(0.004,0.020,0.055)*(0.75+0.6*vno(up*7.0)),vec3(0.03,0.16,0.19),shelf*(1.0-wet));
@@ -309,8 +241,8 @@ vec3 shadeGround(vec2 uv, vec3 N, vec3 up, vec3 localP, float h, float dist, vec
   emit(col,mix(vec3(1.3,0.22,0.03),vec3(2.2,1.0,0.25),clamp(hot,0.0,1.0))*hot*0.4);
   col+=alb*vec3(1.0,0.38,0.1)*min(fireLight,1.5)*0.3;                       // firelight on the ground around
   if(uWvN>0) wavesOver(col,up,water,cs);
-  { // spreading fire and the char it leaves (the simulation is a coarse grid; noise bends the lookup so fronts are ragged, never square)
-    vec3 wd=normalize(up+(vec3(vno(up*40.0),vno(up*40.0+7.0),vno(up*40.0+13.0))-0.5)*0.035+(vec3(vno(up*600.0),vno(up*600.0+3.0),vno(up*600.0+9.0))-0.5)*0.0035+(vec3(vno(up*9000.0),vno(up*9000.0+3.0),vno(up*9000.0+9.0))-0.5)*0.0003);
+  if(uFireOn>0.5){ // spreading fire and the char it leaves (the simulation is a coarse grid; noise bends the lookup so fronts are ragged, never square)
+    vec3 wd=normalize(up+(vno4(up*40.0).xyz-0.5)*0.035+(vno4(up*600.0).xyz-0.5)*0.0035+(dist<4000.0 ? (vno4(up*9000.0).xyz-0.5)*0.0003 : vec3(0.0))); // the last is 2 km of wander: less than a pixel from further out
     vec2 fuv=vec2(atan(wd.y,wd.x)/6.2831853+0.5,asin(clamp(wd.z,-1.0,1.0))/3.14159265+0.5); const vec2 fh=vec2(0.5/256.0,0.5/128.0);
     vec2 fs=0.25*(texture(tFire,fuv+fh).rg+texture(tFire,fuv-fh).rg+texture(tFire,fuv+vec2(fh.x,-fh.y)).rg+texture(tFire,fuv+vec2(-fh.x,fh.y)).rg);
     if(fs.r+fs.g>0.004){
@@ -350,64 +282,37 @@ const material = new THREE.ShaderMaterial({ uniforms: U, vertexShader: VERT, fra
 
 /* ---------- patches ---------- */
 const group = new THREE.Group(); group.scale.setScalar(B.s);
-const _a = new V3(), _b = new V3(), _c = new V3(), _gs = { h: 0, cut: 0, burn: 0 };
+const _a = new V3(), index = new THREE.BufferAttribute(patchIndex(), 1); // every patch has the same triangles, so they share one list
 const P = 64; // detail textures repeat every 64 km / integer scales
 class Node {
   constructor(face, level, a, b, parent) {
     this.face = face; this.level = level; this.a = a; this.b = b; this.size = 2 / (1 << level); this.parent = parent;
-    this.children = null; this.mesh = null; this.queued = false;
+    this.children = null; this.mesh = null; this.queued = false; this.job = 0; // job: the number of the work under way for it in the worker
     this.dir = this.point(a + this.size / 2, b + this.size / 2, new V3());
     this.width = (R * Math.PI / 2) / (1 << level); // approximate edge length in km
     this.center = this.dir.clone().multiplyScalar(R + (E ? groundAt(this.dir) : 0));
   }
   point(a, b, out) { const [n, u, v] = FACES[this.face]; return out.set(n[0] + a * u[0] + b * v[0], n[1] + a * u[1] + b * v[1], n[2] + a * u[2] + b * v[2]).normalize(); }
-  build() {
-    const n1 = SEG + 1, n3 = SEG + 3, cell = this.width / SEG, C = this.center;
-    const grid = new Float32Array(n3 * n3 * 3), hs = new Float32Array(n3 * n3), cuts = new Float32Array(n3 * n3), burns = new Float32Array(n3 * n3), uvs = new Float32Array(n3 * n3 * 2);
-    const uC = Math.atan2(this.dir.y, this.dir.x) / (2 * Math.PI) + 0.5;
-    for (let j = 0, k = 0; j < n3; j++) for (let i = 0; i < n3; i++, k++) { // one extra ring, used for normals
-      const d = this.point(this.a + ((i - 1) / SEG) * this.size, this.b + ((j - 1) / SEG) * this.size, _a);
-      const sg = sampleGround(d.x, d.y, d.z, cell, _gs), h = sg.h, r = R + h; cuts[k] = sg.cut; burns[k] = sg.burn;
-      grid[k * 3] = d.x * r - C.x; grid[k * 3 + 1] = d.y * r - C.y; grid[k * 3 + 2] = d.z * r - C.z; hs[k] = h;
-      let u = Math.atan2(d.y, d.x) / (2 * Math.PI) + 0.5; if (u - uC > 0.5) u -= 1; else if (uC - u > 0.5) u += 1; // keep the seam out of the patch
-      if (Math.abs(d.z) > 0.999999) u = uC;
-      uvs[k * 2] = u; uvs[k * 2 + 1] = Math.asin(clamp(d.z, -1, 1)) / Math.PI + 0.5;
-    }
-    const nv = n1 * n1 + n1 * 4, pos = new Float32Array(nv * 3), nor = new Float32Array(nv * 3), uv = new Float32Array(nv * 2), aH = new Float32Array(nv), aCut = new Float32Array(nv), aBurn = new Float32Array(nv);
-    const G = (i, j, o) => o.set(grid[(j * n3 + i) * 3], grid[(j * n3 + i) * 3 + 1], grid[(j * n3 + i) * 3 + 2]);
-    for (let j = 0, k = 0; j < n1; j++) for (let i = 0; i < n1; i++, k++) {
-      const g = (j + 1) * n3 + i + 1;
-      pos[k * 3] = grid[g * 3]; pos[k * 3 + 1] = grid[g * 3 + 1]; pos[k * 3 + 2] = grid[g * 3 + 2];
-      _a.subVectors(G(i + 2, j + 1, _a), G(i, j + 1, _b)); _b.subVectors(G(i + 1, j + 2, _b), G(i + 1, j, _c)); _a.cross(_b).normalize();
-      nor[k * 3] = _a.x; nor[k * 3 + 1] = _a.y; nor[k * 3 + 2] = _a.z; uv[k * 2] = uvs[g * 2]; uv[k * 2 + 1] = uvs[g * 2 + 1]; aH[k] = hs[g]; aCut[k] = cuts[g]; aBurn[k] = burns[g];
-    }
-    // skirts: a dropped copy of each edge hides the cracks between patches of different detail
-    const idx = [], drop = this.width * 0.12;
-    let k = n1 * n1; const skirtStart = k;
-    const edges = [t => t, t => n1 * (n1 - 1) + t, t => t * n1, t => t * n1 + n1 - 1];
-    for (const e of edges) for (let t = 0; t < n1; t++, k++) {
-      const s = e(t); _a.set(pos[s * 3] + C.x, pos[s * 3 + 1] + C.y, pos[s * 3 + 2] + C.z).normalize();
-      pos[k * 3] = pos[s * 3] - _a.x * drop; pos[k * 3 + 1] = pos[s * 3 + 1] - _a.y * drop; pos[k * 3 + 2] = pos[s * 3 + 2] - _a.z * drop;
-      nor[k * 3] = nor[s * 3]; nor[k * 3 + 1] = nor[s * 3 + 1]; nor[k * 3 + 2] = nor[s * 3 + 2]; uv[k * 2] = uv[s * 2]; uv[k * 2 + 1] = uv[s * 2 + 1]; aH[k] = aH[s]; aCut[k] = aCut[s]; aBurn[k] = aBurn[s];
-    }
-    for (let j = 0; j < SEG; j++) for (let i = 0; i < SEG; i++) { const q = j * n1 + i; idx.push(q, q + 1, q + n1, q + 1, q + n1 + 1, q + n1); }
-    edges.forEach((e, ei) => { for (let t = 0; t < SEG; t++) { const s0 = e(t), s1 = e(t + 1), k0 = skirtStart + ei * n1 + t, k1 = k0 + 1; idx.push(s0, k0, s1, s1, k0, k1, s0, s1, k0, s1, k1, k0); } });
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.BufferAttribute(pos, 3)); geo.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
-    geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2)); geo.setAttribute('aH', new THREE.BufferAttribute(aH, 1)); geo.setAttribute('aCut', new THREE.BufferAttribute(aCut, 1)); geo.setAttribute('aBurn', new THREE.BufferAttribute(aBurn, 1));
-    geo.setIndex(nv > 65535 ? new THREE.BufferAttribute(new Uint32Array(idx), 1) : new THREE.BufferAttribute(new Uint16Array(idx), 1));
-    geo.computeBoundingSphere();
-    this.dirty = false;
-    if (this.mesh) { this.mesh.geometry.dispose(); this.mesh.geometry = geo; return; } // rebuilt after the ground changed
+  get order() { return { face: this.face, a: this.a, b: this.b, size: this.size, width: this.width, C: this.center.toArray(), dir: this.dir.toArray() }; }
+  /** make it here and now */
+  build() { this.job = 0; this.dirty = false; this.take(H.patch(this.order)); }
+  /** have the worker make it. Until it comes the old ground, or the coarser patch above it, stays in view */
+  ask() { const job = this.job = ++asked; this.dirty = false;
+    Jobs.run('patch', this.order, p => { if (this.job === job) done.push([this, p, job]); }, () => { if (this.job === job) { this.job = 0; this.dirty = !!this.mesh; if (this.mesh && !this.queued) { this.queued = true; queue.push(this); } } }); }
+  drop() { const g = this.mesh.geometry; g.setIndex(null); g.dispose(); } // the shared list must outlive it
+  take(p) {
+    const C = this.center, geo = new THREE.BufferGeometry(), put = (k, a, n) => geo.setAttribute(k, new THREE.BufferAttribute(a, n)); put('position', p.pos, 3); put('normal', p.nor, 3); put('uv', p.uv, 2); put('aH', p.aH, 1); put('aCut', p.aCut, 1); put('aBurn', p.aBurn, 1);
+    geo.setIndex(index); geo.boundingSphere = new THREE.Sphere(new V3(), p.far);
+    if (this.mesh) { this.drop(); this.mesh.geometry = geo; return; } // rebuilt after the ground changed
     const m = this.mesh = new THREE.Mesh(geo, material); m.matrixAutoUpdate = false; m.visible = false;
     const off = new V3(((C.x % P) + P) % P, ((C.y % P) + P) % P, ((C.z % P) + P) % P), up = C.clone();
     m.onBeforeRender = () => { U.uOff.value.copy(off); U.uEyeUp.value.copy(up); material.uniformsNeedUpdate = true; };
     group.add(m);
   }
-  dispose() { if (this.children) { this.children.forEach(c => c.dispose()); this.children = null; } if (this.mesh) { group.remove(this.mesh); this.mesh.geometry.dispose(); this.mesh = null; } }
+  dispose() { this.gone = true; this.job = 0; if (this.children) { this.children.forEach(c => c.dispose()); this.children = null; } if (this.mesh) { group.remove(this.mesh); this.drop(); this.mesh = null; } }
   hide() { if (this.mesh) this.mesh.visible = false; if (this.children) this.children.forEach(c => c.hide()); }
 }
-let roots = [], queue = [];
+let roots = [], queue = [], asked = 0, sync = false; const done = [], AHEAD = 30; // done: patches back from the worker. AHEAD: how many it is given at a time
 const stats = { patches: 0, building: 0 };
 
 function visit(n, eyeLen, eyeDirV) {
@@ -419,7 +324,7 @@ function visit(n, eyeLen, eyeDirV) {
   if (want) {
     if (!n.children) { const h = n.size / 2; n.children = [new Node(n.face, n.level + 1, n.a, n.b, n), new Node(n.face, n.level + 1, n.a + h, n.b, n), new Node(n.face, n.level + 1, n.a, n.b + h, n), new Node(n.face, n.level + 1, n.a + h, n.b + h, n)]; }
     let ready = true;
-    for (const c of n.children) if (!c.mesh) { ready = false; if (!c.queued) { c.queued = true; queue.push(c); } c.prio = _a.subVectors(c.center, eye).length() / c.width; }
+    for (const c of n.children) if (!c.mesh) { ready = false; if (!c.queued && (sync || !c.job)) { c.queued = true; queue.push(c); } c.prio = _a.subVectors(c.center, eye).length() / c.width; }
     if (ready) { if (n.mesh) n.mesh.visible = false; for (const c of n.children) visit(c, eyeLen, eyeDirV); return; }
     for (const c of n.children) c.hide();
   } else if (n.children) { n.children.forEach(c => c.dispose()); n.children = null; }
@@ -427,23 +332,27 @@ function visit(n, eyeLen, eyeDirV) {
 }
 const _ed = new V3();
 function update(budgetMs = 5) {
-  U.uTime.value = state.t; U.uCrack.value = state.crack;
+  U.uTime.value = state.t; U.uCrack.value = state.crack; U.uFireOn.value = Fire.any ? 1 : 0;
   if (surface) return; // live tiles are drawing the ground
   group.visible = state.phase !== 'gone';
   if (!group.visible) return;
-  stats.patches = 0;
+  stats.patches = 0; let came = 0;
+  { const t0 = performance.now(); while (done.length && (sync || came < 2 || performance.now() - t0 < 2.5)) { const [n, p, job] = done.shift(); if (n.gone || n.job !== job) continue; n.job = 0; n.take(p); came++; } } // back from the worker: in before the walk, so the next level down is asked for straight away
   const el = eye.length(); _ed.copy(eye).divideScalar(el);
   for (const r of roots) visit(r, el, _ed);
-  // build the most urgent missing patches within the time budget
-  queue = queue.filter(n => (!n.parent || (n.parent.children && n.parent.children.includes(n))) && (!n.mesh || n.dirty));
+  // the most urgent missing patches first: from the worker if there is one, or here, within the time budget
+  queue = queue.filter(n => !n.gone && (!n.parent || (n.parent.children && n.parent.children.includes(n))) && (!n.mesh || n.dirty));
   queue.sort((p, q) => p.prio - q.prio);
   const t0 = performance.now(); let built = 0;
-  while (queue.length && (performance.now() - t0 < budgetMs || built < 1)) { const n = queue.shift(); n.queued = false; n.build(); built++; }
-  stats.building = queue.length;
-  return built;
+  if (Jobs.on && !sync) {
+    for (let i = 0; i < queue.length && flying() < AHEAD;) { const n = queue[i]; if (n.job) { i++; continue; } queue.splice(i, 1); n.queued = false; n.ask(); fly.add(n); } // one already on its way is asked for again once it is back
+  } else { while (queue.length && (performance.now() - t0 < budgetMs || built < 1)) { const n = queue.shift(); n.queued = false; n.build(); built++; } }
+  stats.building = queue.length + flying();
+  return built + came;
 }
+const fly = new Set(), flying = () => { for (const n of fly) if (!n.job) fly.delete(n); return fly.size; };
 /** build everything needed for the current view right now (used at start and by tests) */
-function settle(maxPasses = 300) { for (let i = 0; i < maxPasses; i++) if (!update(1e9)) break; }
+function settle(maxPasses = 300) { sync = true; for (const n of fly) if (n.job && n.mesh && !n.gone && !n.queued) { n.dirty = true; n.queued = true; queue.push(n); } try { for (let i = 0; i < maxPasses; i++) if (!update(1e9)) break; } finally { sync = false; } }
 
 /** the ground changed within `ang` radians of `dir` (a new crater): rebuild the patches that cover it */
 function invalidate(dir, ang) {
@@ -456,10 +365,10 @@ function invalidate(dir, ang) {
 }
 /* a hole clean through the planet: the terrain is opened at both ends (see uTun) and a tube of rock joins them */
 const tubes = new THREE.Group(); group.add(tubes);
-const tubeMat = new THREE.ShaderMaterial({ side: THREE.DoubleSide, uniforms: { uSun: U.uSun, uTime: U.uTime, uHeat: { value: 1 }, uPurple: { value: 0 }, uReach: { value: 1e9 }, uAx: { value: new V3() }, tGround: { value: null } },
+const tubeMat = new THREE.ShaderMaterial({ side: THREE.DoubleSide, uniforms: { uSun: U.uSun, uTime: U.uTime, uHeat: { value: 1 }, uPurple: { value: 0 }, uReach: { value: 1e9 }, uAx: { value: new V3() }, tGround: { value: null }, tNz },
   vertexShader: LOG_PARS_V + `varying vec3 vPl, vN; void main(){ vPl=position; vN=normal; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0); ` + LOG_V + `}`,
   fragmentShader: LOG_PARS_F + `uniform vec3 uSun; uniform vec3 uAx; uniform float uTime, uHeat, uPurple, uReach; uniform highp sampler2DArray tGround; varying vec3 vPl, vN;
-float vno(vec3 p){ vec3 i=floor(p), f=fract(p); f=f*f*(3.0-2.0*f); float n=dot(i,vec3(1.0,57.0,113.0)); vec4 a=fract(sin(vec4(n,n+1.0,n+57.0,n+58.0))*43758.5453), b=fract(sin(vec4(n+113.0,n+114.0,n+170.0,n+171.0))*43758.5453); vec4 m=mix(a,b,f.z); vec2 q=mix(m.xy,m.zw,f.y); return mix(q.x,q.y,f.x); }
+` + NOISE_GLSL + `
 void main(){ float ahead=uReach-dot(vPl,uAx); if(ahead<0.0) discard; ` + LOG_F + ` float depth=1.0-length(vPl)/${R}.0; vec3 n=-normalize(vN)*(gl_FrontFacing?-1.0:1.0);
   vec3 w=pow(abs(normalize(vN)),vec3(4.0)); w/=w.x+w.y+w.z; vec3 q=vPl/900.0; float tx=texture(tGround,vec3(q.yz,4.0)).a*w.x+texture(tGround,vec3(q.zx,4.0)).a*w.y+texture(tGround,vec3(q.xy,4.0)).a*w.z;
   float wob=vno(vPl*0.0016)*9.0+vno(vPl*0.005)*4.0, band=0.5+0.5*sin(depth*${R}.0*0.006+wob+tx*4.0); vec3 rock=mix(vec3(0.20,0.15,0.11),vec3(0.075,0.062,0.058),band)*(0.5+1.1*tx);
@@ -484,7 +393,7 @@ function addTunnel(c) {
   const i = nextTun++ % NT; if (slots[i]) { const old = slots[i]; Deform.tunnels = Deform.tunnels.filter(q => q !== old.userData.c); [old, old.userData.cap].forEach(q => { if (q) { tubes.remove(q); q.geometry.dispose(); } }); } // the oldest hole closes to make room
   const idx = []; for (let a = 0; a < AROUND; a++) for (let b = 0; b < ALONG; b++) { const p = a * (ALONG + 1) + b, q = p + ALONG + 1; idx.push(p, q, p + 1, q, q + 1, p + 1); }
   const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(new Float32Array((AROUND + 1) * (ALONG + 1) * 3), 3)); g.setIndex(idx);
-  const mat = tubeMat.clone(); Object.assign(mat.uniforms, { uSun: U.uSun, uTime: U.uTime, tGround: U.tGround }); mat.uniforms.uAx.value.set(c.x, c.y, c.z);
+  const mat = tubeMat.clone(); Object.assign(mat.uniforms, { uSun: U.uSun, uTime: U.uTime, tGround: U.tGround, tNz }); mat.uniforms.uAx.value.set(c.x, c.y, c.z);
   const m = new THREE.Mesh(g, mat); m.frustumCulled = false; m.userData.c = c; slots[i] = m; tubes.add(m); shape(m);
   U.uTun.value[i].set(c.x, c.y, c.z, c.rho); U.uTunO.value[i].set(c.ox || 0, c.oy || 0, c.oz || 0, c.drill ? c.s1 : 1e9); c.slot = i;
   if (c.drill) return m;
@@ -535,7 +444,7 @@ function resetScars() { scarCtx.globalCompositeOperation = 'source-over'; scarCt
 async function initMoon(onProgress) {
   const L = new THREE.TextureLoader(), [day, im] = await Promise.all([L.loadAsync('assets/moon_color.webp'), loadImage('assets/moon_elev.png')]); day.wrapS = THREE.RepeatWrapping; day.anisotropy = 8;
   const black = new THREE.DataTexture(new Uint8Array(4), 1, 1); black.needsUpdate = true; U.tDay.value = day; U.tNight.value = U.tWater.value = U.tCity.value = U.tCloudMap.value = black; U.tGround.value = cfg.share.U.tGround.value;
-  EW = im.naturalWidth; EH = im.naturalHeight; const px = imagePixels(im); E = new Uint16Array(EW * EH); for (let i = 0; i < E.length; i++) E[i] = px[i * 4] * 256 + px[i * 4 + 1];
+  { const px = imagePixels(im), e = new Uint16Array(im.naturalWidth * im.naturalHeight); for (let i = 0; i < e.length; i++) e[i] = px[i * 4] * 256 + px[i * 4 + 1]; setMap(e, im.naturalWidth, im.naturalHeight); }
   resetScars(); Fire.init(() => true); roots = FACES.map((_, f) => new Node(f, 0, -1, -1, null)); roots.forEach(r => r.build()); onProgress();
 }
 async function init(onProgress) {
@@ -546,7 +455,7 @@ async function init(onProgress) {
     loadImage('assets/earth_elev.png').then(i => (onProgress(), i)), loadImage('assets/ground.webp').then(i => (onProgress(), i))]);
   cloud.generateMipmaps = false; cloud.minFilter = THREE.LinearFilter;
   U.tDay.value = day; U.tNight.value = night; U.tWater.value = water; U.tCloudMap.value = cloud;
-  EW = elevIm.naturalWidth; EH = elevIm.naturalHeight; const px = imagePixels(elevIm); E = new Uint8Array(EW * EH); for (let i = 0; i < E.length; i++) E[i] = px[i * 4];
+  { const px = imagePixels(elevIm), e = new Uint8Array(elevIm.naturalWidth * elevIm.naturalHeight); for (let i = 0; i < e.length; i++) e[i] = px[i * 4]; setMap(e, elevIm.naturalWidth, elevIm.naturalHeight); }
   const gp = imagePixels(groundIm), layers = groundIm.naturalHeight / groundIm.naturalWidth, gs = groundIm.naturalWidth;
   const ga = new THREE.DataArrayTexture(new Uint8Array(gp.buffer), gs, gs, layers); ga.format = THREE.RGBAFormat; ga.wrapS = ga.wrapT = THREE.RepeatWrapping;
   ga.minFilter = THREE.LinearMipmapLinearFilter; ga.magFilter = THREE.LinearFilter; ga.generateMipmaps = true; ga.anisotropy = 4; ga.needsUpdate = true; U.tGround.value = ga;
@@ -554,5 +463,5 @@ async function init(onProgress) {
   roots = FACES.map((_, f) => new Node(f, 0, -1, -1, null)); roots.forEach(r => r.build());
   return { cloud };
 }
-return { init, sampleGround, isSea, heightAt, setSurface, groundAt, altitude, U, GROUND_GLSL, group, stats, update, settle, invalidate, addTunnel, capTunnel, reachTunnel, setHeat, restore, scarAt, coolScars, resetScars };
+return { init, Jobs, bed: H.bed, sampleGround, isSea, heightAt, setSurface, groundAt, altitude, U, GROUND_GLSL, group, stats, update, settle, invalidate, addTunnel, capTunnel, reachTunnel, setHeat, restore, scarAt, coolScars, resetScars };
 }

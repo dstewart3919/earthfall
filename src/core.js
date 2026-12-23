@@ -11,6 +11,7 @@
 // Relief is real parallax at two scales: the view ray is marched down into the cracks between the plates, so their walls
 // hide and reveal the melt as the core turns, and the plates themselves are rock-smasher materials (pom.js), basalt
 // while they are young and iron once they are hard, each with its own parallax.
+import { NOISE_GLSL, tNz } from './noise.js';
 import * as THREE from 'three';
 import { R, MOBILE, sunDir, LOG_PARS_V, LOG_V, LOG_PARS_F, LOG_F, GLOW } from './world.js';
 import { ROCK_GLSL, tRock } from './pom.js';
@@ -25,7 +26,7 @@ float lump(vec3 d){ return sin(dot(d,vec3(2.1,-1.4,1.9))+0.6)*0.5+sin(dot(d,vec3
 vec3 shape(vec3 d){ return d*(1.0+uAmp*slosh(d)+uLump*lump(d)); }`;
 
 const coreMat = new THREE.ShaderMaterial({
-  uniforms: { tRock, ...SHADE, uSun: { value: sunDir }, uCool: { value: 0 }, uPh: { value: 0 }, uAmp: { value: 0 }, uLump: { value: 0.018 } },
+  uniforms: { tRock, tNz, ...SHADE, uSun: { value: sunDir }, uCool: { value: 0 }, uPh: { value: 0 }, uAmp: { value: 0 }, uLump: { value: 0.018 } },
   vertexShader: LOG_PARS_V + SHADE_V + WOBBLE + `uniform vec3 uSun; varying vec3 vP, vN, vV, vL;
 void main(){ vec3 d=normalize(position), p=shape(d);
   vec3 t1=normalize(cross(d,abs(d.z)<0.9?vec3(0.0,0.0,1.0):vec3(1.0,0.0,0.0))), t2=cross(d,t1);
@@ -34,10 +35,11 @@ void main(){ vec3 d=normalize(position), p=shape(d);
   gl_Position=projectionMatrix*viewMatrix*w; ` + LOG_V + `}`,
   fragmentShader: LOG_PARS_F + ROCK_GLSL + SHADE_F + `uniform float uCool, uPh; varying vec3 vP, vN, vV, vL;
 float h31(vec3 p){ return fract(sin(dot(p,vec3(127.1,311.7,74.7)))*43758.5453); }
-float vn(vec3 p){ vec3 i=floor(p), f=fract(p); f=f*f*(3.0-2.0*f); return mix(mix(mix(h31(i),h31(i+vec3(1,0,0)),f.x),mix(h31(i+vec3(0,1,0)),h31(i+vec3(1,1,0)),f.x),f.y),mix(mix(h31(i+vec3(0,0,1)),h31(i+vec3(1,0,1)),f.x),mix(h31(i+vec3(0,1,1)),h31(i+vec3(1,1,1)),f.x),f.y),f.z); }
+` + NOISE_GLSL + `
+#define vn vno
 float fbm(vec3 p){ return vn(p)*0.5+vn(p*2.03+7.1)*0.3+vn(p*4.1+3.7)*0.2; }
 // distance to the edge of the cell, and the cell's id (fx-lab's mpVor)
-vec3 h33(vec3 p){ return fract(sin(vec3(dot(p,vec3(127.1,311.7,74.7)),dot(p,vec3(269.5,183.3,246.1)),dot(p,vec3(113.5,271.9,124.6))))*43758.5453); }
+#define h33 rnd3
 vec2 vor(vec3 x,out vec3 e){ vec3 i=floor(x), f=fract(x), r1=vec3(0.0), r2=vec3(1.0), at=vec3(0.0); float d1=8.0, d2=8.0;
   for(int z=-1;z<=1;z++) for(int y=-1;y<=1;y++) for(int k=-1;k<=1;k++){ vec3 g=vec3(float(k),float(y),float(z)), r=g+h33(i+g)-f; float d=dot(r,r);
     if(d<d1){ d2=d1; r2=r1; d1=d; r1=r; at=g; } else if(d<d2){ d2=d; r2=r; } }
@@ -91,7 +93,7 @@ void main(){ ` + LOG_F + `
   gl_FragColor=vec4(lit*crust+em,1.0+max(em.r,max(em.g,em.b))); }`
 });
 export function makeCore(eye) {
-const mat = coreMat.clone(); mat.uniforms.tRock = tRock; mat.uniforms.uSun.value = sunDir; Object.assign(mat.uniforms, SHADE);
+const mat = coreMat.clone(); mat.uniforms.tRock = tRock; mat.uniforms.tNz = tNz; mat.uniforms.uSun.value = sunDir; Object.assign(mat.uniforms, SHADE);
 let mesh = null, ph = 0;
 function start(group) {
   stop(group); ph = Math.random() * 20;
@@ -110,7 +112,7 @@ function update(t, dt) {
   mesh.scale.set(s, s, s * 0.97); mesh.rotation.z += dt * 0.04; mesh.position.copy(eye).negate();
 }
 /** the liquid core as it looks from the bottom of a shaft, before the planet has broken: same material, still molten */
-let seen = null; const view = () => { if (!seen) { seen = mat.clone(); seen.uniforms.tRock = tRock; Object.assign(seen.uniforms, SHADE); seen.uniforms.uSun.value = sunDir; seen.uniforms.uCool.value = 0; seen.uniforms.uAmp.value = 0; seen.side = THREE.DoubleSide; } return seen; };
+let seen = null; const view = () => { if (!seen) { seen = mat.clone(); seen.uniforms.tRock = tRock; seen.uniforms.tNz = tNz; Object.assign(seen.uniforms, SHADE); seen.uniforms.uSun.value = sunDir; seen.uniforms.uCool.value = 0; seen.uniforms.uAmp.value = 0; seen.side = THREE.DoubleSide; } return seen; };
 const tick = dt => { if (seen) seen.uniforms.uPh.value += dt * 1.2; };
 return { CORE_R, start, stop, coolAt, update, view, tick };
 }

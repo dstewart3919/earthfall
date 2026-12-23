@@ -5,6 +5,7 @@ import { EARTH } from './worlds.js';
 import * as Shadow from './shadow.js';
 import { WARP_GLSL, PULSE_GLSL } from './waves.js';
 import { noiseTex } from './billow.js';
+import { makeReader } from './gpuread.js';
 import { R, ATMO_TOP, MOBILE, V3, eye, sunDir, sunPos, state, clamp, LATE } from './world.js';
 
 const tri = new THREE.BufferGeometry();
@@ -174,7 +175,7 @@ export const Post = {
     this.shaft = mat(SHAFT_FS, { t: { value: null }, uLight: { value: new THREE.Vector2() }, uDensity: { value: 1 }, uDecay: { value: 1 }, uK: { value: 1 }, uN: { value: 16 }, uBal: { value: 0 }, uAspect: { value: 1 } }); this.shaftK = 0;
     this.uF = { tShafts: { value: null }, tColor: { value: null }, tBloom: { value: null }, tRays: { value: null }, tBright: { value: null }, uPx: { value: new THREE.Vector2() }, uSunUv: { value: new THREE.Vector2() }, uAspect: { value: 1 }, uSunVis: { value: 0 }, uTime: { value: 0 }, uHeat: { value: 0 }, uExposure: { value: 1 }, uEye: { value: null }, uCamX: this.uA.uCamX, uCamY: this.uA.uCamY, uCamZ: this.uA.uCamZ, uWv: { value: null }, uWvP: { value: null }, uWvN: { value: 0 }, uPu: { value: [0, 1, 2, 3].map(() => new THREE.Vector4()) }, uPuK: { value: [0, 0, 0, 0] }, uPuN: { value: 0 }, tHot: { value: null }, tNoise: { value: noiseTex() }, uHaze: { value: 0 } }; for (const k of ['uWv', 'uWvP', 'uWvN', 'uEye']) this.uF[k].value = k === 'uEye' ? EARTH.eye : EARTH.Waves.U[k].value;
     this.final = mat(FINAL_FS, this.uF); this.fxaa = mat(FXAA_FS, { t: { value: null }, px: { value: new THREE.Vector2() } });
-    this.vis = 0; this.probe = new Float32Array(4 * 16); this.probeRT = new THREE.WebGLRenderTarget(4, 4, { type: THREE.FloatType, depthBuffer: false });
+    this.vis = 0; this.sunRead = makeReader(4, 4, true); this.sunSeen = 0; this.probeRT = new THREE.WebGLRenderTarget(4, 4, { type: THREE.FloatType, depthBuffer: false });
     this.probeMat = mat('uniform sampler2D t; uniform vec2 c; uniform vec2 s; varying vec2 vUv; void main(){ gl_FragColor=vec4(texture2D(t,c+(vUv-0.5)*s).rgb,1.0); }', { t: { value: null }, c: { value: new THREE.Vector2() }, s: { value: new THREE.Vector2() } });
   },
   resize(w, h) {
@@ -237,8 +238,8 @@ export const Post = {
     if (on && Math.abs(sp.x) < 1 && Math.abs(sp.y) < 1) {
       const ang = Math.atan(fx.sunAngR) / ((camera.fov * Math.PI) / 360) * 0.5; // sun radius as a share of screen height
       this.probeMat.uniforms.t.value = C[0].texture; this.probeMat.uniforms.c.value.copy(su); this.probeMat.uniforms.s.value.set((ang * 1.2) / camera.aspect, ang * 1.2);
-      pass(this.probeMat, this.probeRT); r.readRenderTargetPixels(this.probeRT, 0, 0, 4, 4, this.probe);
-      let lit = 0; for (let i = 0; i < 16; i++) if (this.probe[i * 4] > 0.5) lit++; target = lit / 16;
+      const got = this.sunRead.take(r); if (got) { let lit = 0; for (let i = 0; i < 16; i++) if (got[i * 4] > 0.5) lit++; this.sunSeen = lit / 16; } // the answer to an earlier frame's question: nothing waits for it
+      if (!this.sunRead.busy) { pass(this.probeMat, this.probeRT); this.sunRead.ask(r, this.probeRT); } target = this.sunSeen;
     }
     this.vis += (target - this.vis) * 0.25;
     const edge = on ? Math.max(0, 1 - Math.max(0, Math.max(Math.abs(sp.x), Math.abs(sp.y)) - 0.9) / 0.7) : 0;
