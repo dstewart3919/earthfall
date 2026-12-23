@@ -71,10 +71,12 @@ void main(){ ` + LOG_F + `
   float nl=dot(n,L); if(D>0.004 && nl>0.0 && H<0.9){ vec3 dl=(L-n*nl)/max(nl,0.25)*D*(1.0-H), et; float s=0.0; for(int i=1;i<=2;i++){ float k=float(i)*0.4; s=max(s,(plateH(vor(x+dl*k,et).x,gap)-mix(H,1.0,k))*(1.4-k)); } hs=1.0-clamp(s*2.2,0.0,0.9); }
   hs*=sunShade();
   float hue=fbm((ad+off)*3.0+vec3(0.0,-uPh*0.5,uPh*0.2)), boil=smoothstep(0.28,0.70,hue);
+  float liq=1.0-smoothstep(0.55,0.95,c), vein=1.0; // while it is liquid: a fine web of brighter streams folded through the boiling cells
+  if(liq>0.01){ float w1=fbm((ad+off)*7.0+hue*2.4+vec3(uPh*0.35,0.0,-uPh*0.3)), w2=fbm((ad+off)*15.0-hue*3.0+vec3(0.0,uPh*0.5,0.0)); vein=mix(1.0,0.52+0.55*pow(1.0-abs(w1*2.0-1.0),3.0)+0.55*(w2-0.35),liq); }
   float crust=smoothstep(0.12,0.5,H), molten=1.0-crust;
   float skin=smoothstep(0.5,0.15,hue)*molten*smoothstep(0.05,0.5,c); // a dull skin on liquid that is cooling
-  float tm=mix(0.98,0.42,smoothstep(0.0,0.7,c))*(0.5+0.62*boil-0.26*(1.0-smoothstep(0.0,0.16,v1.x))*(1.0-smoothstep(0.0,0.3,c)))*(1.0-skin*0.5)*(1.0-smoothstep(0.82,1.0,c)*0.75); // boiling cells with darker sinking edges
-  vec3 em=bb(tm)*molten*0.17;
+  float tm=mix(0.98,0.42,smoothstep(0.0,0.7,c))*(0.5+0.62*boil-0.26*(1.0-smoothstep(0.0,0.16,v1.x))*(1.0-smoothstep(0.0,0.3,c)))*(1.0-skin*0.5)*(1.0-smoothstep(0.82,1.0,c)*0.75)*vein; // boiling cells with darker sinking edges
+  vec3 em=bb(tm)*molten*0.17*mix(vec3(1.0),vec3(1.25,0.62,0.9),liq);
   em+=vec3(1.6,0.26,0.012)*(1.0-smoothstep(0.1,1.0,H))*crust*(1.0-c)*(1.0-c)*1.1; // the melt lights the walls of the cracks from below
   em+=bb(0.34*(1.0-set))*crust*0.2; // new crust is still red hot
   // plates: basalt slag at first; each turns to bare iron in its own time
@@ -88,21 +90,15 @@ void main(){ ` + LOG_F + `
   if(metal>0.004){ Rk rk=onBall(ph+tilt*0.7,n,V,L,2.0,2.1,0.075); rk.n=normalize(nn+(rk.n-n)); rk.sh*=hs; rk.alb*=wear*0.42; lit+=rockLit(rk,V,L,2.0,0.0,0.07)*metal; }
   gl_FragColor=vec4(lit*crust+em,1.0+max(em.r,max(em.g,em.b))); }`
 });
-// the hot gas round it while it is liquid
-const haloMat0 = new THREE.ShaderMaterial({ uniforms: { uK: { value: 0 } }, transparent: true, depthWrite: false, ...GLOW, side: THREE.BackSide,
-  vertexShader: LOG_PARS_V + `varying vec3 vN, vV; void main(){ vN=normalMatrix*normal; vec4 mv=modelViewMatrix*vec4(position,1.0); vV=-mv.xyz; gl_Position=projectionMatrix*mv; ` + LOG_V + `}`,
-  fragmentShader: LOG_PARS_F + `uniform float uK; varying vec3 vN, vV; void main(){ ` + LOG_F + ` float f=abs(dot(normalize(vN),normalize(vV))); gl_FragColor=vec4(vec3(1.6,0.42,0.06)*pow(smoothstep(0.0,0.62,f),2.5)*uK,1.0); }` });
-
 export function makeCore(eye) {
-const mat = coreMat.clone(), haloMat = haloMat0.clone(); mat.uniforms.tRock = tRock; mat.uniforms.uSun.value = sunDir; Object.assign(mat.uniforms, SHADE);
-let mesh = null, halo = null, ph = 0;
+const mat = coreMat.clone(); mat.uniforms.tRock = tRock; mat.uniforms.uSun.value = sunDir; Object.assign(mat.uniforms, SHADE);
+let mesh = null, ph = 0;
 function start(group) {
   stop(group); ph = Math.random() * 20;
   mesh = new THREE.Mesh(new THREE.SphereGeometry(1, 128, 80), mat); mesh.frustumCulled = false; mesh.layers.enable(LAYER); mesh.scale.set(CORE_R, CORE_R, CORE_R * 0.97);
-  halo = new THREE.Mesh(new THREE.SphereGeometry(1, 48, 32), haloMat); halo.frustumCulled = false; halo.renderOrder = 4;
-  group.add(mesh, halo); update(0, 0);
+  group.add(mesh); update(0, 0);
 }
-function stop(group) { if (mesh) { group.remove(mesh, halo); mesh.geometry.dispose(); halo.geometry.dispose(); mesh = halo = null; } }
+function stop(group) { if (mesh) { group.remove(mesh); mesh.geometry.dispose(); mesh = null; } }
 /** 0 liquid, 1 solid iron */
 const coolAt = t => { const c = Math.min(1, Math.max(0, (t - COOL_START) / COOL_TIME)); return c * c * (3 - 2 * c); };
 function update(t, dt) {
@@ -112,7 +108,6 @@ function update(t, dt) {
   U.uPh.value = ph; U.uCool.value = c; U.uAmp.value = 0.1 * Math.exp(-t / 9) + 0.022 * fluid;
   const s = CORE_R * (1 + 0.07 * Math.exp(-t * 0.45) * Math.cos(t * 2.4)); // it rings as the pressure comes off
   mesh.scale.set(s, s, s * 0.97); mesh.rotation.z += dt * 0.04; mesh.position.copy(eye).negate();
-  halo.scale.setScalar(s * 1.3); halo.position.copy(mesh.position); haloMat.uniforms.uK.value = 0.2 * fluid; halo.visible = fluid > 0.01;
 }
 /** the liquid core as it looks from the bottom of a shaft, before the planet has broken: same material, still molten */
 let seen = null; const view = () => { if (!seen) { seen = mat.clone(); seen.uniforms.tRock = tRock; Object.assign(seen.uniforms, SHADE); seen.uniforms.uSun.value = sunDir; seen.uniforms.uCool.value = 0; seen.uniforms.uAmp.value = 0; seen.side = THREE.DoubleSide; } return seen; };

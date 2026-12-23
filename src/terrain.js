@@ -250,9 +250,10 @@ vec3 shadeGround(vec2 uv, vec3 N, vec3 up, vec3 localP, float h, float dist, vec
     // from high up and from orbit: the same layers of rock-smasher material as on the broken pieces, at planet scale
     float farK=(1.0-near)*cutK; if(farK>0.01){ float nz=vno(up*22.0); float lay=depth>0.30+0.08*nz ? 1.0 : depth>0.045+0.05*nz ? 0.0 : 5.0;
       Rk rk=rkMat(up*(1.0-depth),N,V,uSun,lay,mix(26.0,9.0,smoothstep(800.0,5000.0,dist)),0.07);
+      float lumR=dot(rk.alb,vec3(0.33)), quiet=smoothstep(400.0,2500.0,dist)*(1.0-rk.hot); rk.alb*=mix(1.0,min(1.0,0.055/max(lumR,1e-3)),quiet); rk.n=normalize(mix(rk.n,N,quiet*0.55)); // pale grains smaller than a pixel would show as white specks
       rock=mix(rock,rk.alb*(lay<0.5 ? 1.0-0.8*rk.hot : 1.0)*(0.35+0.65*rk.sh)*mix(vec3(1.7),vec3(2.6,2.1,1.7)*(0.6+0.8*vno(up*48.0)),step(4.5,lay)),farK); n=normalize(mix(n,rk.n,farK*0.9)); rkHot=max(rkHot,rk.hot*farK*smoothstep(0.02,0.16,depth)); farHot=farK*clamp(0.25+depth*2.2,0.0,1.0); }
-    float coreK=smoothstep(0.455,0.475,depth); molten=smoothstep(0.40,0.44,depth)*(1.0-coreK);
-    rock=mix(rock,vec3(0.30,0.29,0.28)*(0.6+0.5*vno(up*90.0)),coreK);
+    float coreK=smoothstep(0.455,0.475,depth); molten=smoothstep(0.40,0.44,depth);
+    rock=mix(rock,vec3(0.055,0.022,0.014),max(coreK,molten*0.8)); n=normalize(mix(n,N,molten*0.8)); // this deep it is all melt, like the core itself
     alb=mix(alb,alb*0.16,clamp(burn,0.0,1.0)*0.88*(0.55+0.45*vno(up*1500.0)));   // scorched ground around the hole
     alb=mix(alb,rock,cutK);
     if(seaMask>0.5 && cut>0.05){ float fall=1.0-smoothstep(14.0,70.0,cut+18.0*(vno(up*60.0)-0.5)), run=vno(up*90.0+vec3(0.0,uTime*0.2,cut*0.06-uTime*0.8))*0.6+vno(up*420.0+vec3(uTime*0.3,0.0,cut*0.1-uTime*1.1))*0.4; vec3 pour=mix(vec3(0.008,0.035,0.080),vec3(0.36,0.45,0.52),smoothstep(0.40,0.85,run)*smoothstep(2.0,45.0,cut)); alb=mix(alb,pour,fall); n=normalize(mix(n,N,fall)); rkHot*=1.0-fall; farHot*=1.0-fall; } }   // the sea pours over the rim
@@ -293,7 +294,7 @@ vec3 shadeGround(vec2 uv, vec3 N, vec3 up, vec3 localP, float h, float dist, vec
   float night=1.0-smoothstep(-0.15,0.05,dot(up,uSun));
   col+=vec3(1.0,0.72,0.38)*pow(texture(tNight,uv).r,1.6)*night*1.6;
 #endif
-  emit(col,vec3(1.7,0.42,0.06)*molten*(0.6+0.4*vno(up*140.0+uTime*0.3)));
+  if(molten>0.0){ float m1=vno(up*26.0+vec3(0.0,uTime*0.05,0.0)), m2=1.0-abs(vno(up*60.0+m1*3.0-uTime*0.08)*2.0-1.0), mh=clamp(0.25+0.55*m1+0.55*m2*m2-0.2*vno(up*170.0),0.0,1.2); emit(col,mix(vec3(0.55,0.05,0.005),vec3(2.6,0.95,0.13),mh*mh)*molten); }
   // heat: fresh craters glow with slowly flowing lava and throw firelight on the ground around them
   float hot=0.0, fireLight=0.0;
   for(int i=0;i<${NCR};i++){ float heat=uCrH[i].x; if(heat<0.004) continue; vec4 c=uCr[i];

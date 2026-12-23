@@ -23,6 +23,8 @@ const mesh = new THREE.Points(g, mat); mesh.frustumCulled = false; mesh.renderOr
 let next = 0, live = 0; const up = new V3(), d = new V3();
 /** size km, white 0..1, glow 0..1 */
 function puff(dir, height, size, white, glow, opacity = 0.42) {
+  if (white > 0.3) { const la = Math.asin(dir.z), lo = Math.atan2(dir.y, dir.x), f = Fire.f[Math.min(127, ((la / Math.PI + 0.5) * 128) | 0) * 256 + Math.min(255, ((lo / Math.PI * 0.5 + 0.5) * 256) | 0)]; // steam: thinner the wider it is, and over fire it burns off to a faint, orange-lit wisp
+    opacity *= Math.min(1, 150 / size) * (1 - 0.75 * Math.min(1, f * 1.5)); glow = Math.max(glow, Math.min(1, f) * 0.6); white *= 1 - 0.5 * Math.min(1, f); }
   const i = next; next = (i + 1) % N; const o = i * 3; w[o] = dir.x * (R + height); w[o + 1] = dir.y * (R + height); w[o + 2] = dir.z * (R + height);
   const climb = size * rand(0.10, 0.22) + 3, l = Math.hypot(dir.x, dir.y) || 1, wind = size * rand(0.05, 0.12) + 2; // eastwards, faster aloft
   v[o] = dir.x * climb - dir.y / l * wind + rand(-1, 1) * size * 0.03; v[o + 1] = dir.y * climb + dir.x / l * wind + rand(-1, 1) * size * 0.03; v[o + 2] = dir.z * climb + rand(-1, 1) * size * 0.03;
@@ -39,7 +41,7 @@ function update(dt, camera, viewH, flooding) {
     // the sea pours over the rims of holes too deep to fill, and goes up as steam
     pour += dt * (MOBILE ? 9 : 16); if (pour >= 1) { const deep = Deform.list.filter(c => c.sea && !c.soft && !c.through && c.r > 40 && (c.floor || c.depth) > 260).concat(Deform.drains()); while (pour >= 1) { pour -= 1; if (!deep.length) { pour = 0; break; } const c = deep[(Math.random() * deep.length) | 0]; for (let q = 0; q < 6; q++) { up.set(c.x, c.y, c.z); d.randomDirection().cross(up).normalize(); up.applyAxisAngle(d, c.a * rand(0.85, 1.5)); if (at.ground.isSea(up)) { puff(up, 6, Math.min(520, 60 + c.r * 0.4), 1, 0.05, 0.4); break; } } } }
     if (flooding) for (const c of flooding) { d.set(rand(-1, 1), rand(-1, 1), rand(-1, 1)).multiplyScalar(c.a * 0.8); up.set(c.x, c.y, c.z).add(d).normalize(); puff(up, 3, Math.min(380, 14 + c.r * 0.5), 1, 0, 0.5); } }
-  live = 0; const out = state.phase === 'gone' ? 5 : 1;
+  live = 0; const out = state.phase === 'gone' ? 5 : state.phase === 'cracking' ? 3 : 1;
   for (let i = 0; i < N; i++) { const o = i * 3, q = i * 4; if (age[i] >= 1) { A[q + 1] = 0; continue; } live++; age[i] += dt / life[i] * out; const t = Math.min(1, age[i]), slow = Math.exp(-t * 1.6);
     for (let k = 0; k < 3; k++) { w[o + k] += v[o + k] * slow * dt; p[o + k] = w[o + k] - (k === 0 ? eye.x : k === 1 ? eye.y : eye.z); }
     const r = Math.hypot(w[o], w[o + 1], w[o + 2]); A[q] = sz[i] * (0.8 + 2.4 * Math.sqrt(t)); A[q + 1] = op[i] * Math.min(1, t * 8) * (1 - t) * (1 - t * 0.4); A[q + 3] = Math.min(1, Math.max(0, (w[o] * sunDir.x + w[o + 1] * sunDir.y + w[o + 2] * sunDir.z) / r * 4 + 0.5)); B[o + 1] *= Math.exp(-dt * 0.5); B[o + 2] += dt * 0.05; }
