@@ -78,7 +78,8 @@ canvas.addEventListener('pointermove', e => { const p = ptrs.get(e.pointerId); i
   if (HOLD(weapon) && pointerDir) { pointerDir = Destroy.pick(eye, screenDir(e.clientX, e.clientY)); return; }
   if (moved > 8) { Destroy.orbit.yaw -= dx * 0.005; Destroy.orbit.pitch += dy * 0.005; holding = false; } });
 const pUp = e => { if (!ptrs.delete(e.pointerId)) return; pinch = 0;
-  if (state.mode === 'strike' && moved < 9 && pointerDir && !HOLD(weapon)) Destroy.Weapons[weapon](pointerDir);
+  if (state.mode === 'strike' && state.phase === 'gone' && moved < 9) { const h = Destroy.pickPiece(eye, screenDir(e.clientX, e.clientY)); if (h && !HOLD(weapon)) Destroy.shootPiece(h, weapon === 'moon' ? 420 : weapon === 'meteor' ? 90 : 190); }
+  else if (state.mode === 'strike' && moved < 9 && pointerDir && !HOLD(weapon)) Destroy.Weapons[weapon](pointerDir);
   holding = false; pointerDir = null; };
 canvas.addEventListener('pointerup', pUp); canvas.addEventListener('pointercancel', pUp);
 canvas.addEventListener('wheel', e => { if (state.mode === 'strike') Destroy.orbit.dist *= Math.exp(e.deltaY * 0.001); }, { passive: true });
@@ -86,8 +87,8 @@ canvas.addEventListener('wheel', e => { if (state.mode === 'strike') Destroy.orb
 /** fire from the ship at the ground it is pointing at (or the ground ahead, if it is pointing at the sky) */
 function fireFromShip() {
   if (state.phase !== 'alive') return;
-  const o = Ship.pos, f = Ship.f, b = o.dot(f), c = o.lengthSq() - R * R, h = b * b - c;
-  const target = h > 0 && -b - Math.sqrt(h) > 0 ? o.clone().addScaledVector(f, -b - Math.sqrt(h)) : o.clone().addScaledVector(f, Math.max(20, Ship.alt * 6));
+  const o = Ship.pos, f = Ship.f, aim = Destroy.pick(o, f); // the ground as it is now, so you can fire down into a hole
+  const target = aim ? aim.multiplyScalar(R + Earth.groundAt(aim)) : o.clone().addScaledVector(f, Math.max(20, Ship.alt * 6));
   const from = o.clone().addScaledVector(Ship.u, 0.02).addScaledVector(f, 0.1), far = from.distanceTo(target) > 2500;
   if (far) Destroy.Weapons.asteroid(target.normalize(), from, 60); else Destroy.Weapons.meteor(target.normalize(), from);
 }
@@ -115,7 +116,8 @@ function step(dt) {
   if (state.mode === 'flight') readInput(dt);
   Ship.update(dt);
   if (state.mode === 'flight') { eye.copy(Ship.camPos); camera.quaternion.copy(Ship.camQ); }
-  else { Destroy.cameraUpdate(camera); if (HOLD(weapon)) Destroy.Weapons.laser(holding ? pointerDir : null, dt, camera, weapon); else Destroy.Weapons.laser(null); }
+  else { Destroy.cameraUpdate(camera); camera.updateMatrixWorld(); if (HOLD(weapon) && state.phase === 'gone') { const q = holding && [...ptrs.values()][0]; Destroy.beamPiece(q ? Destroy.pickPiece(eye, screenDir(q.x, q.y)) : null, dt, camera, weapon); }
+    else if (HOLD(weapon)) Destroy.Weapons.laser(holding ? pointerDir : null, dt, camera, weapon); else Destroy.Weapons.laser(null); }
   Ship.anchor(); Destroy.showShip(Ship.pos, state.mode !== 'flight');
   Destroy.update(dt, camera);
   if (state.shake > 0.001) camera.quaternion.multiply(_q.setFromEuler(_e.set((Math.random() - 0.5) * 0.012 * state.shake, (Math.random() - 0.5) * 0.012 * state.shake, 0)));
@@ -170,7 +172,7 @@ async function start() {
   $('mOff').onclick = () => { Tiles.stop(world); $('credit').textContent = ''; $('menu').hidden = true; }; $('mClose').onclick = () => ($('menu').hidden = true);
   setMode('flight'); eye.copy(Ship.camPos); Earth.settle();
   $('hud').hidden = false; $('load').style.opacity = 0; setTimeout(() => ($('load').hidden = true), 900);
-  window.__ef = { V3, THREE, face(target) { Ship.q.setFromRotationMatrix(new THREE.Matrix4().lookAt(Ship.pos, target, Ship.pos.clone().normalize())); Ship.snapCamera(); }, place(lat, lon, alt) { const d = new V3(Math.cos(lat * Math.PI / 180) * Math.cos(lon * Math.PI / 180), Math.cos(lat * Math.PI / 180) * Math.sin(lon * Math.PI / 180), Math.sin(lat * Math.PI / 180)); Ship.pos.copy(d).multiplyScalar(R + Earth.groundAt(d) + alt); Ship.landed = false; Ship.speed = 0; Ship.snapCamera(); }, step(n = 1, dt = 1 / 60) { for (let i = 0; i < n; i++) step(dt); }, render, settle: () => Earth.settle(), Ship, state, Destroy, Earth, Post, fx, setMode, auto, eye, camera, sunPos, fire: (w, d) => Destroy.Weapons[w](d || eye.clone().normalize()), fireFromShip, Deform, info: () => ({ alt: Ship.alt, spd: Ship.speed, regime: Ship.regime(), auto: Ship.auto, landed: Ship.landed, patches: Earth.stats.patches, building: Earth.stats.building, phase: state.phase, integ: state.integ, vis: Post.vis }) };
+  window.__ef = { V3, THREE, eye, camera, face(target) { Ship.q.setFromRotationMatrix(new THREE.Matrix4().lookAt(Ship.pos, target, Ship.pos.clone().normalize())); Ship.snapCamera(); }, place(lat, lon, alt) { const d = new V3(Math.cos(lat * Math.PI / 180) * Math.cos(lon * Math.PI / 180), Math.cos(lat * Math.PI / 180) * Math.sin(lon * Math.PI / 180), Math.sin(lat * Math.PI / 180)); Ship.pos.copy(d).multiplyScalar(R + Earth.groundAt(d) + alt); Ship.landed = false; Ship.speed = 0; Ship.snapCamera(); }, step(n = 1, dt = 1 / 60) { for (let i = 0; i < n; i++) step(dt); }, render, settle: () => Earth.settle(), Ship, state, Destroy, Earth, Post, fx, setMode, auto, eye, camera, sunPos, fire: (w, d) => Destroy.Weapons[w](d || eye.clone().normalize()), fireFromShip, Deform, info: () => ({ alt: Ship.alt, spd: Ship.speed, regime: Ship.regime(), auto: Ship.auto, landed: Ship.landed, patches: Earth.stats.patches, building: Earth.stats.building, phase: state.phase, integ: state.integ, vis: Post.vis }) };
   if (!MANUAL) requestAnimationFrame(frame);
 }
 start();

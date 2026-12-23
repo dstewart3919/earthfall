@@ -34,6 +34,8 @@ export const Fire = {
     this.active = true; this.lastHit = now;
   },
   /** the end: fire takes the whole planet, sea and all. k runs 0..1 while the cracks open */
+  /** after the break-up nothing spreads any more: what burns on the pieces dies down to embers */
+  fade(dt) { this.fadeT = (this.fadeT || 0) + dt; if (this.fadeT < 0.25) return; const k = Math.exp(-this.fadeT / 20); this.fadeT = 0; for (let n = 0; n < N; n++) this.f[n] = 0.15 + (this.f[n] - 0.15) * k; this.upload(); },
   engulf(k, now, all = false) {
     if (all) { this.f.fill(1); for (let n = 0; n < N; n++) if (this.ch[n] < 0.85) this.ch[n] = 0.85; } // by the burst the whole surface is alight and charred, however fast the end came
     if (!this.rnd) { const gw = 24, gh = 12, g = Float32Array.from({ length: (gw + 1) * (gh + 1) }, () => Math.random()); this.rnd = new Float32Array(N); // patchy, so it sweeps across in tongues
