@@ -15,7 +15,6 @@ import { STRIDE, fracture, pickSites, generateRock } from './vendor/rock-smasher
 
 export const group = new THREE.Group(); // lives in the world scene; positions are camera-relative
 export const orbit = { yaw: 0, pitch: 0.3, dist: R * 3.4, q: new THREE.Quaternion() };
-export const fx = { flash: 0 };
 const _a = new V3(), _b = new V3(), _m = new THREE.Matrix4();
 const items = []; // things in flight: { update(dt) -> false when done }
 const rel = (obj, p) => obj.position.subVectors(p, eye);
@@ -65,7 +64,7 @@ function fireball(dir, size) {
 /** something hit the ground: dig the crater, scorch the surroundings, flash, shake */
 export function impactAt(dir, radiusKm, damage, depthKm = radiusKm * 0.2) {
   if (shielded(dir)) { shieldHit(dir); return; }
-  hitDir.copy(dir); const c = Deform.add(dir, radiusKm, depthKm, state.t); if (c.through && !c.tube) { c.tube = true; Earth.addTunnel(c); fx.flash = 0.4; }
+  hitDir.copy(dir); const c = Deform.add(dir, radiusKm, depthKm, state.t); if (c.through && !c.tube) { c.tube = true; Earth.addTunnel(c); }
   if (radiusKm > 30) Deform.mold(dir, radiusKm * 2.2, depthKm * 0.35, state.t); // the ground round the hole sags into it, and these dents add up
   Earth.invalidate(dir, (radiusKm * 3.7) / R);
   Fire.ignite(dir, Math.max(0.03, (radiusKm * 2.2) / R), 1, state.t); // the surroundings catch fire
@@ -74,7 +73,7 @@ export function impactAt(dir, radiusKm, damage, depthKm = radiusKm * 0.2) {
   if (radiusKm > 30 && state.phase === 'alive') { const D = rubble(), n = Math.min(MOBILE ? 14 : 26, 6 + radiusKm / 25); // blocks of crust thrown out of the hole
     for (let k = 0; k < n; k++) { const d = _b.randomDirection().addScaledVector(dir, 1.1).normalize(); D.spawn(_a.copy(dir).multiplyScalar(R + 20).addScaledVector(d, radiusKm * 0.5), _e.copy(d).multiplyScalar(rand(90, 330)), Math.min(210, radiusKm * rand(0.07, 0.24)), 1); } }
   const near = clamp(1 - (eye.distanceTo(_a.copy(dir).multiplyScalar(R)) - radiusKm) / (radiusKm * 40 + 200), 0, 1); // how much the camera feels it
-  fx.flash = Math.max(fx.flash, 0.3 * near); state.shake = Math.max(state.shake, 0.7 * near); hurt(damage);
+  state.shake = Math.max(state.shake, 0.7 * near); hurt(damage);
 }
 
 // w: beam width, r: radius on the ground (km), dig: narrow bore, mold: the wide dent round it (km/s)
@@ -128,7 +127,7 @@ export const Weapons = {
     const d = hit.clone().sub(from), len = d.length(), bw = (30 + 8 * Math.sin(state.t * 50)) * K.w; B.position.copy(from).addScaledVector(d, 0.5).sub(eye); B.quaternion.setFromUnitVectors(new V3(0, 1, 0), d.normalize()); B.scale.set(bw, len, bw);
     if (stopped) { if (Math.random() < dt * 8) shieldHit(dir); return; }
     hitDir.copy(dir); if (Math.random() < dt * 5) shock(dir, K.r * 3.3, K.col.map(v => v / 6));
-    if (K.dig) { const c = Deform.bore(dir, K.r, K.dig * dt, state.t); if (c.through && !c.tube) { c.tube = true; Earth.addTunnel(c); fx.flash = 0.4; } }
+    if (K.dig) { const c = Deform.bore(dir, K.r, K.dig * dt, state.t); if (c.through && !c.tube) { c.tube = true; Earth.addTunnel(c); } }
     Deform.mold(dir, K.r * 2.6, K.mold * dt, state.t); Earth.invalidate(dir, (K.r * 4.4) / R); // dragged, it cuts a trench
     if (K.cold) Fire.quench(dir, 0.12, Math.min(1, dt * 0.4)); else { Fire.ignite(dir, K.fire, 3 * dt, state.t); Earth.scarAt(dir, K.r * 1.1, 0.5, 0.25); }
     hurt(K.hurt * dt); state.shake = Math.max(state.shake, 0.08);
@@ -146,7 +145,7 @@ export const Weapons = {
   storm(dir) { for (let i = 0; i < 14; i++) later(i * 0.22, () => this.asteroid(jitter(dir, 0.3), null, rand(35, 80), 0.012)); },
   comet(dir) { this.asteroid(dir, null, 330, 0.12); },
   moon(dir) { this.asteroid(dir, null, 900, 0.5); },
-  antimatter(dir) { this.missile(dir, { col: [4, 3.4, 5], size: 70, hit: () => { impactAt(dir, 750, 0.3, 650); fx.flash = Math.max(fx.flash, 0.5); } }); },
+  antimatter(dir) { this.missile(dir, { col: [4, 3.4, 5], size: 70, hit: () => { impactAt(dir, 750, 0.3, 650); } }); },
   /** it sits on the surface and swallows the ground round it for seven seconds */
   blackhole(dir) {
     const hole = new THREE.Mesh(ball, new THREE.MeshBasicMaterial({ color: 0 })), ring = new THREE.Mesh(ball, glow(3.5, 1.4, 0.3)); hole.frustumCulled = ring.frustumCulled = false; hole.renderOrder = 6; group.add(ring, hole);
@@ -154,7 +153,7 @@ export const Weapons = {
     items.push({ update(dt) { t += dt; const k = Math.min(1, t / 1.2) * Math.min(1, (7.6 - t) / 0.6), g = Deform.sample(dir.x, dir.y, dir.z, _hs).cut; at.copy(dir).multiplyScalar(R - g * 0.6 + 80);
       rel(hole, at); hole.scale.setScalar(Math.max(1, 300 * k)); rel(ring, at); ring.scale.setScalar(Math.max(1, 520 * k * (1 + 0.06 * Math.sin(t * 22)))); ring.material.uniforms.uK.value = 0.9;
       if (!shielded(dir)) { Deform.mold(dir, 900, 340 * dt, state.t); hurt(0.05 * dt); } state.shake = Math.max(state.shake, 0.06); acc += dt; if (acc > 0.2) { acc = 0; Earth.invalidate(dir, (900 * 1.7) / R); Earth.scarAt(dir, 700, 0.3, 0.6); if (Math.random() < 0.6) rubble().spawn(_a.copy(dir).multiplyScalar(R + 500).addScaledVector(_b.randomDirection(), 900), _e.copy(dir).multiplyScalar(-260), rand(40, 110), 0.6); }
-      if (t > 7.6) { group.remove(hole, ring); shock(dir, 2600, [1, 0.6, 0.3]); fx.flash = Math.max(fx.flash, 0.25); return false; } } });
+      if (t > 7.6) { group.remove(hole, ring); shock(dir, 2600, [1, 0.6, 0.3]); return false; } } });
   },
   /** a healing missile: for eight seconds the ground round it closes up, fires go out and the planet gets a little strength back */
   heal(dir) {
@@ -200,7 +199,7 @@ export const Weapons = {
     const m = new THREE.Mesh(new THREE.CylinderGeometry(1, 1, 1, 16, 1, true), glow(2, 6, 4)); m.frustumCulled = false; group.add(m);
     const from = dir.clone().multiplyScalar(R * 9), hit = dir.clone().multiplyScalar(R); let t = 0, fired = false;
     items.push({ update(dt) { t += dt; const w = t < 2 ? 12 + t * 20 : 420 * Math.max(0, 1 - (t - 2) / 1.6); rel(m, _a.copy(from).lerp(hit, 0.5)); m.quaternion.setFromUnitVectors(new V3(0, 1, 0), dir); m.scale.set(w, R * 8, w); m.material.uniforms.uK.value = t < 2 ? 0.4 + 0.3 * Math.sin(t * 30) : 2;
-      if (t >= 2 && !fired) { fired = true; impactAt(dir, 1400, 1.25, 900); fx.flash = 0.5; }
+      if (t >= 2 && !fired) { fired = true; impactAt(dir, 1400, 1.25, 900); }
       if (t > 3.6) { group.remove(m); return false; } } });
   }
 };
@@ -233,7 +232,9 @@ function endBlast() { blast.forEach(b => { group.remove(b.m); b.m.material.dispo
 function updateBlast(dt) {
   for (let i = blast.length - 1; i >= 0; i--) { const b = blast[i]; b.t += dt; const t = b.t / b.life;
     if (t >= 1) { group.remove(b.m); b.m.material.dispose(); blast.splice(i, 1); continue; } if (t < 0) continue;
-    b.m.visible = true; b.m.scale.setScalar(R * (b.r0 + (b.r1 - b.r0) * (1 - Math.pow(1 - t, b.shock ? 2 : 3)))); b.m.position.copy(eye).negate();
+    b.m.visible = true; let r = R * (b.r0 + (b.r1 - b.r0) * (1 - Math.pow(1 - t, b.shock ? 2 : 3)));
+    if (!b.shock) { const c = eye.length() * 0.42; r /= Math.pow(1 + Math.pow(r / c, 4), 0.25); } // a fireball stays a ball in view: it never grows past the edges of the screen
+    b.m.scale.setScalar(r); b.m.position.copy(eye).negate();
     const u = b.m.material.uniforms, cam = eye.length(), near = clamp((cam - b.m.scale.x) / (cam * 0.3), 0, 1); // a shell fades out as it reaches the camera, so it never fills the screen
     if (b.shock) u.uK.value = (1 - t) * (1 - t) * near; else { u.uAge.value = t; u.uK.value = b.k * near; } }
 }
@@ -259,8 +260,8 @@ void main(){ ` + LOG_F + ` vec3 n=normalize(vN); float l=max(dot(n,uSun),0.0);
   if(vSkin>0.01){ // the surface is as it was at the end: charred, scarred and still burning (the same fire as on the ground, earth.js)
     vec3 up=normalize(vQ); vec2 fs=texture2D(tFire,vUv).rg; vec4 sc=texture2D(tScar,vUv); float en=vno(up*150.0+3.0);
     float fire=clamp((fs.r-0.1-0.06*en)*1.25*(0.6+0.9*en),0.0,1.0)*uBurn, chr=clamp((fs.g-0.08)*1.15,0.0,1.0);
-    skin=mix(skin,skin*0.07,chr*0.92*(0.7+0.3*vno(up*420.0))); skin=mix(skin,skin*0.12,clamp(sc.g*1.2,0.0,1.0));
-    vec3 fp=up*420.0, warp=vec3(vno(fp*0.5+uTime*0.35),vno(fp*0.5+5.0-uTime*0.3),vno(fp*0.5+9.0+uTime*0.25))-0.5;
+    skin=mix(skin,skin*0.07,chr*0.92*(0.7+0.3*vno(up*140.0))); skin=mix(skin,skin*0.12,clamp(sc.g*1.2,0.0,1.0));
+    vec3 fp=up*140.0, warp=vec3(vno(fp*0.5+uTime*0.35),vno(fp*0.5+5.0-uTime*0.3),vno(fp*0.5+9.0+uTime*0.25))-0.5;
     float roll=vno(fp+warp*2.2+vec3(0.0,0.0,uTime*0.9)), lick=vno(fp*2.6-warp*1.5+vec3(uTime*1.3,0.0,0.0));
     float I=fire*(0.25+1.5*roll*roll)*(0.55+0.9*lick)*mix(0.35,1.0,smoothstep(0.25,0.55,vno(fp*0.23+11.0)));
     vec3 fc=mix(vec3(0.9,0.09,0.01),vec3(1.0,0.42,0.05),smoothstep(0.12,0.5,I)); fc=mix(fc,vec3(1.0,0.82,0.3),smoothstep(0.6,1.1,I));
@@ -334,12 +335,12 @@ function flashAt(off, size) { // sparks where a piece breaks
   items.push({ update(dt) { t += dt / 0.7; m.scale.setScalar(size * (0.4 + t)); rel(m, p); m.material.uniforms.uK.value = (1 - t) * (1 - t); if (t >= 1) { group.remove(m); return false; } } });
 }
 export function update(dt, camera) {
-  fx.flash = Math.max(0, fx.flash - dt * 1.4); state.shake = Math.max(0, state.shake - dt * 1.2);
+  state.shake = Math.max(0, state.shake - dt * 1.2);
   for (let i = items.length - 1; i >= 0; i--) if (items[i].update(dt) === false) items.splice(i, 1);
   light.position.copy(sunDir).multiplyScalar(10); Earth.coolScars(dt); Earth.setHeat(Deform.list, state.t); if (state.phase !== 'gone') Fire.update(dt, state.t); updateBlast(dt); if (debris && state.phase !== 'gone') debris.update(dt, 4e8, R * 0.995); // rubble thrown up by impacts falls back
   if (state.phase === 'cracking') {
     crackT += dt; state.crack = clamp(crackT / 5, 0, 1); Fire.engulf(state.crack, state.t); state.shake = Math.max(state.shake, state.crack * 0.8);
-    if (crackT > 5.6) { Fire.engulf(1, state.t, true); Fire.upload(); state.phase = 'gone'; goneT = 0; fx.flash = 0.3; chunks = buildChunks(); rubble(); Core.start(group); core = true; startBlast(); }
+    if (crackT > 5.6) { Fire.engulf(1, state.t, true); Fire.upload(); state.phase = 'gone'; goneT = 0; chunks = buildChunks(); rubble(); Core.start(group); core = true; startBlast(); }
   }
   if (state.phase === 'gone') {
     goneT += dt; state.atmoK = Math.max(0, 1 - goneT / 1.5); const hot = Math.max(0, 1 - goneT / 14); chunkMat.uniforms.uHot.value = hot; chunkMat.uniforms.uWarm.value = 0.12 + 0.88 * Math.exp(-goneT / 45); chunkMat.uniforms.uBurn.value = 0.14 + 0.86 * Math.exp(-goneT / 22);

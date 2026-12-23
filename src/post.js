@@ -50,7 +50,7 @@ void main(){
   float tEnd=mix(tScene,min(tCloudHit,tScene),cAlpha);
   // ---- atmosphere: single scattering (Rayleigh + Mie) along the view ray, lit through the air toward the sun
   vec2 a=rsi(uEye,rd,RA); float t0=max(a.x,0.0), t1=min(a.y,tEnd);
-  vec2 gr=rsi(uEye,rd,R-1.5); if(gr.x>0.0) t1=min(t1,gr.x);     // the air stops at the old surface, so a deep pit is not sampled as if it were full of haze
+  vec2 gr=rsi(uEye,rd,R-1.5); if(gr.x>0.0) t1=min(t1,gr.x); else if(gr.y>0.0 && gr.y<1e8) t0=max(t0,gr.y);     // the air stops at the old surface, so a deep pit is not sampled as if it were full of haze
   if(t1>t0){
     float dt=(t1-t0)/float(${NS}); vec3 sR=vec3(0.0), sM=vec3(0.0); float oR=0.0, oM=0.0;
     for(int i=0;i<${NS};i++){ vec3 p=uEye+rd*(t0+(float(i)+0.5)*dt); float h=max(length(p)-R,-2.0);
@@ -80,7 +80,7 @@ void main(){ vec2 d=(uSunUv-vUv); float len=length(d*vec2(uAspect,1.0)); vec2 st
   for(int i=0;i<${MOBILE ? 28 : 44};i++){ acc+=texture2D(t,p).rgb*w; w*=0.955; p+=st; }
   gl_FragColor=vec4(acc*uK*0.011,1.0); }`;
 const FINAL_FS = `
-uniform sampler2D tColor, tBloom, tRays, tBright; uniform vec2 uSunUv; uniform vec2 uPx; uniform float uAspect, uSunVis, uTime, uHeat, uFlash, uExposure; varying vec2 vUv;
+uniform sampler2D tColor, tBloom, tRays, tBright; uniform vec2 uSunUv; uniform vec2 uPx; uniform float uAspect, uSunVis, uTime, uHeat, uExposure; varying vec2 vUv;
 vec3 aces(vec3 x){ return clamp((x*(2.51*x+0.03))/(x*(2.43*x+0.59)+0.14),0.0,1.0); }
 float ring(vec2 p, float r, float w){ return smoothstep(w,0.0,abs(length(p)-r)); }
 void main(){
@@ -104,7 +104,6 @@ void main(){
     c+=f*1.2;
   }
   c+=vec3(1.0,0.35,0.1)*uHeat*pow(length((vUv-0.5)*vec2(1.0,1.2))*1.25,4.0)*0.5; // re-entry glow at the screen edge
-  c+=vec3(1.0,0.9,0.8)*uFlash;
   c=aces(c*uExposure); c=pow(c,vec3(1.0/2.2));
   float vg=length(vUv-0.5); c*=1.0-0.28*vg*vg; c+=(fract(sin(dot(vUv+fract(uTime),vec2(12.9898,78.233)))*43758.5453)-0.5)/255.0;
   gl_FragColor=vec4(c,1.0); }`;
@@ -118,7 +117,7 @@ export const Post = {
     this.down = mat(DOWN_FS, { t: { value: null }, px: { value: new THREE.Vector2() }, thr: { value: 0 } });
     this.up = mat(UP_FS, { t: { value: null }, tAdd: { value: null }, px: { value: new THREE.Vector2() } });
     this.rays = mat(RAYS_FS, { t: { value: null }, uSunUv: { value: new THREE.Vector2() }, uAspect: { value: 1 }, uK: { value: 0 } });
-    this.uF = { tColor: { value: null }, tBloom: { value: null }, tRays: { value: null }, tBright: { value: null }, uPx: { value: new THREE.Vector2() }, uSunUv: { value: new THREE.Vector2() }, uAspect: { value: 1 }, uSunVis: { value: 0 }, uTime: { value: 0 }, uHeat: { value: 0 }, uFlash: { value: 0 }, uExposure: { value: 1 } };
+    this.uF = { tColor: { value: null }, tBloom: { value: null }, tRays: { value: null }, tBright: { value: null }, uPx: { value: new THREE.Vector2() }, uSunUv: { value: new THREE.Vector2() }, uAspect: { value: 1 }, uSunVis: { value: 0 }, uTime: { value: 0 }, uHeat: { value: 0 }, uExposure: { value: 1 } };
     this.final = mat(FINAL_FS, this.uF);
     this.vis = 0; this.probe = new Float32Array(4 * 16); this.probeRT = new THREE.WebGLRenderTarget(4, 4, { type: THREE.FloatType, depthBuffer: false });
     this.probeMat = mat('uniform sampler2D t; uniform vec2 c; uniform vec2 s; varying vec2 vUv; void main(){ gl_FragColor=vec4(texture2D(t,c+(vUv-0.5)*s).rgb,1.0); }', { t: { value: null }, c: { value: new THREE.Vector2() }, s: { value: new THREE.Vector2() } });
@@ -163,7 +162,7 @@ export const Post = {
     const edge = on ? Math.max(0, 1 - Math.max(0, Math.max(Math.abs(sp.x), Math.abs(sp.y)) - 0.9) / 0.7) : 0;
     this.rays.uniforms.t.value = C[0].texture; this.rays.uniforms.uSunUv.value.copy(su); this.rays.uniforms.uAspect.value = camera.aspect; this.rays.uniforms.uK.value = edge * fx.rays;
     pass(this.rays, this.raysRT);
-    const F = this.uF; F.tColor.value = this.lit.texture; F.tBloom.value = C[1].texture; F.tBright.value = C[0].texture; F.uPx.value.set(1 / C[0].width, 1 / C[0].height); F.tRays.value = this.raysRT.texture; F.uAspect.value = camera.aspect; F.uSunVis.value = this.vis * fx.flare; F.uTime.value = state.t; F.uHeat.value = fx.heat; F.uFlash.value = fx.flash; F.uExposure.value = fx.exposure;
+    const F = this.uF; F.tColor.value = this.lit.texture; F.tBloom.value = C[1].texture; F.tBright.value = C[0].texture; F.uPx.value.set(1 / C[0].width, 1 / C[0].height); F.tRays.value = this.raysRT.texture; F.uAspect.value = camera.aspect; F.uSunVis.value = this.vis * fx.flare; F.uTime.value = state.t; F.uHeat.value = fx.heat; F.uExposure.value = fx.exposure;
     pass(this.final, null);
   }
 };

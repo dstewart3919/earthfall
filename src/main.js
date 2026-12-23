@@ -32,7 +32,7 @@ void main(){ ` + LOG_F + ` vec3 d=normalize(vD); vec3 c=stars(d,90.0,0.80)+stars
 sky.renderOrder = -10; sky.frustumCulled = false;
 world.add(sky, Sun.group, Earth.group, Destroy.group);
 
-const fx = { cloudRot: 0, sunAngR: 0.04, rays: 1, flare: 1, heat: 0, flash: 0, exposure: 1 };
+const fx = { cloudRot: 0, sunAngR: 0.04, rays: 1, flare: 1, heat: 0, exposure: 1 };
 let scale = 1;
 function resize() {
   const dpr = Math.min(devicePixelRatio || 1, MOBILE ? 1.25 : 1.5) * scale, w = innerWidth, h = innerHeight;
@@ -125,7 +125,7 @@ function step(dt) {
   // stars fade in daylight air; the flare and rays follow how much sun reaches the lens
   const alt = Math.max(0, eye.length() - R), air = Math.exp(-alt / 30) * state.atmoK, day = sstep(-0.1, 0.2, eye.clone().normalize().dot(sunDir));
   sky.material.uniforms.uK.value = 1 - 0.97 * air * day;
-  fx.sunAngR = SUN_R / eye.distanceTo(sunPos); fx.heat = Ship.heat; fx.flash = Destroy.fx.flash;
+  fx.sunAngR = SUN_R / eye.distanceTo(sunPos); fx.heat = Ship.heat;
   const facing = Math.max(0, _up.set(0, 0, -1).applyQuaternion(camera.quaternion).dot(_e2.subVectors(sunPos, eye).normalize()));
   fx.exposure = (1.0 - 0.25 * air * day) / (1 + Math.pow(fx.sunAngR * 11 * facing, 2)); // the eye adapts near the sun
   hud(dt);

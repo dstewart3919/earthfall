@@ -117,6 +117,9 @@ vec2 crackPlan(vec3 p){ float d1=9.0, d2=9.0; int best=0;
   float e1=9.0, e2=9.0;
   for(int j=0;j<100;j++){ if(j>=uN2) break; if(int(uS2[j].w+0.5)!=best) continue; float d=distance(p,uS2[j].xyz); if(d<e1){ e2=e1; e1=d; } else if(d<e2) e2=d; }
   return vec2(d2-d1, e2>8.0 ? 9.0 : e2-e1); }
+float flameI(vec3 fp){ vec3 warp=vec3(vno(fp*0.5+uTime*0.35),vno(fp*0.5+5.0-uTime*0.3),vno(fp*0.5+9.0+uTime*0.25))-0.5;
+  float roll=vno(fp+warp*2.2+vec3(0.0,0.0,uTime*0.9)), lick=vno(fp*2.6-warp*1.5+vec3(uTime*1.3,0.0,0.0));
+  return (0.25+1.5*roll*roll)*(0.55+0.9*lick)*mix(0.35,1.0,smoothstep(0.25,0.55,vno(fp*0.23+11.0))); }   // dark blotches of smoke and spent ground
 vec3 shadeGround(vec2 uv, vec3 N, vec3 up, vec3 localP, float h, float dist, vec3 V, float cut, float burn){
   vec3 sat=texture(tDay,uv).rgb; sat=pow(sat,vec3(2.2)); float water=texture(tWater,uv).r;
   water*=step(h,0.004)*step(cut,0.02);
@@ -205,14 +208,12 @@ vec3 shadeGround(vec2 uv, vec3 N, vec3 up, vec3 localP, float h, float dist, vec
     vec2 fuv=vec2(atan(wd.y,wd.x)/6.2831853+0.5,asin(clamp(wd.z,-1.0,1.0))/3.14159265+0.5); const vec2 fh=vec2(0.5/256.0,0.5/128.0);
     vec2 fs=0.25*(texture(tFire,fuv+fh).rg+texture(tFire,fuv-fh).rg+texture(tFire,fuv+vec2(fh.x,-fh.y)).rg+texture(tFire,fuv+vec2(-fh.x,fh.y)).rg);
     if(fs.r+fs.g>0.004){
-      float fq=mix(9000.0,420.0,smoothstep(30.0,1200.0,dist));           // flame detail follows the camera in and out
-      float en=vno(up*fq*0.35+3.0), cutF=0.1+0.06*en;
+      // flame detail follows the camera in three fixed sizes that fade into each other (a size that changed smoothly with distance would smear into streaks)
+      float fl=smoothstep(30.0,1200.0,dist)*2.0, k0=min(floor(fl),2.0), kf=smoothstep(0.2,0.8,fl-k0), fq=3000.0*pow(0.216,k0);
+      float en=vno(up*300.0+3.0), cutF=0.1+0.06*en;
       float fire=clamp((fs.r-cutF)*1.25*(0.6+0.9*en),0.0,1.0), chr=clamp((fs.g-cutF*0.7)*1.15,0.0,1.0);
-      col=mix(col,col*0.07,chr*0.92*(1.0-0.75*farHotK)*(0.7+0.3*vno(up*fq)));
-      if(fire>0.0){ vec3 fp=up*fq; vec3 warp=vec3(vno(fp*0.5+uTime*0.35),vno(fp*0.5+5.0-uTime*0.3),vno(fp*0.5+9.0+uTime*0.25))-0.5;
-        float roll=vno(fp+warp*2.2+vec3(0.0,0.0,uTime*0.9)), lick=vno(fp*2.6-warp*1.5+vec3(uTime*1.3,0.0,0.0));
-        float I=fire*(0.25+1.5*roll*roll)*(0.55+0.9*lick); float blot=smoothstep(0.25,0.55,vno(fp*0.23+11.0));   // dark blotches of smoke and spent ground
-        I*=mix(0.35,1.0,blot);
+      col=mix(col,col*0.07,chr*0.92*(1.0-0.75*farHotK)*(0.7+0.3*vno(up*300.0)));
+      if(fire>0.0){ float I=fire*flameI(up*fq); if(kf>0.001) I=mix(I,fire*flameI(up*fq*0.216),kf);
         vec3 fc=mix(vec3(0.9,0.09,0.01),vec3(1.0,0.42,0.05),smoothstep(0.12,0.5,I)); fc=mix(fc,vec3(1.0,0.82,0.3),smoothstep(0.6,1.1,I));
         col=mix(col,col*0.25,fire*0.6)+fc*I*1.0*(1.0-water*0.8*(1.0-uCrack)); col+=alb*vec3(1.0,0.4,0.1)*fire*0.25; } } }
   // damage: scorched, glowing scars, and the cracks that open before the end
