@@ -6,6 +6,7 @@ import { ROCK_GLSL, GROUND_POM_GLSL, tRock } from './pom.js';
 import { W, WEATHER_GLSL } from './weather.js';
 import { LAVA_GLSL } from './lava.js';
 import { SEA_GLSL } from './sea.js';
+import { JAG_GLSL } from './jag.js';
 import { R, HEIGHT_EXAG, MOBILE, V3, sunDir, clamp, lerp, loadImage, imagePixels, LOG_PARS_V, LOG_V, LOG_PARS_F, LOG_F } from './world.js';
 
 export function makeTerrain(B, cfg) {
@@ -147,6 +148,7 @@ float crackLine(vec3 d){ vec3 p=d*9.0; vec3 i=floor(p), f=fract(p); float d1=9.0
   return d2-d1; }
 uniform vec3 uS1[20]; uniform vec4 uS2[100]; uniform int uN1, uN2;
 // distance-like measure to the nearest planned break line: x for the first break-up, y for the pieces' own breaks
+${JAG_GLSL}
 vec2 crackPlan(vec3 p){ float d1=9.0, d2=9.0; int best=0; vec3 a=vec3(0.0), b=vec3(9.0);
   for(int i=0;i<20;i++){ if(i>=uN1) break; float d=distance(p,uS1[i]); if(d<d1){ d2=d1; b=a; d1=d; a=uS1[i]; best=i; } else if(d<d2){ d2=d; b=uS1[i]; } }
   float e1=9.0, e2=9.0; vec3 f=vec3(0.0), g=vec3(9.0);
@@ -155,9 +157,12 @@ vec2 crackPlan(vec3 p){ float d1=9.0, d2=9.0; int best=0; vec3 a=vec3(0.0), b=ve
   return vec2((d2*d2-d1*d1)/max(distance(a,b),0.02), e2>8.0 ? 9.0 : (e2*e2-e1*e1)/max(distance(f,g),0.02)); }
 ${LAVA_GLSL}
 float gShade=1.0;                    // shadow of other pieces of the planet, set by the pieces' own shader
-float flameI(vec3 fp){ vec3 warp=vec3(vno(fp*0.5+uTime*0.35),vno(fp*0.5+5.0-uTime*0.3),vno(fp*0.5+9.0+uTime*0.25))-0.5;
-  float roll=vno(fp+warp*2.2+vec3(0.0,0.0,uTime*0.9)), lick=vno(fp*2.6-warp*1.5+vec3(uTime*1.3,0.0,0.0));
-  return (0.25+1.5*roll*roll)*(0.55+0.9*lick)*mix(0.35,1.0,smoothstep(0.25,0.55,vno(fp*0.23+11.0))); }   // dark blotches of smoke and spent ground
+// Each layer of the fire is turned its own way, so the square grid the noise is made on never shows
+const mat3 FA=mat3(0.36,0.48,-0.80, -0.80,0.60,0.00, 0.48,0.64,0.60), FB=mat3(0.60,0.00,0.80, 0.64,0.60,-0.48, -0.48,0.80,0.36);
+float flameI(vec3 fp){ vec3 a=FA*fp, b=FB*fp, warp=vec3(vno(a*0.5+uTime*0.12),vno(b*0.5+5.0-uTime*0.10),vno(FA*b*0.5+9.0+uTime*0.09))-0.5;
+  float roll=vno(a+warp*2.4+vec3(0.0,0.0,uTime*0.35)), lick=vno(b*2.6-warp*2.0+vec3(uTime*0.5,0.0,0.0)), vein=1.0-abs(vno(FA*b*3.1+warp*3.0+vec3(0.0,uTime*0.4,0.0))*2.0-1.0), grain=vno(FB*a*8.5+vec3(uTime*0.9,0.0,0.0));
+  float dark=vno(b*0.27+warp*0.9+11.0)*0.62+vno(a*0.71-warp*1.1+4.0)*0.38;
+  return (0.25+1.5*roll*roll)*(0.45+0.65*lick+0.45*vein*vein*vein)*(0.78+0.44*grain)*mix(0.32,1.0,smoothstep(0.30,0.56,dark)); }   // dark blotches of smoke and spent ground
 vec3 shadeGround(vec2 uv, vec3 N, vec3 up, vec3 localP, float h, float dist, vec3 V, float cut, float burn){
   vec3 sat=texture(tDay,uv).rgb; sat=pow(sat,vec3(2.2)); float water=texture(tWater,uv).r;
   float seaMask=water, wet=step(1.5,burn); burn=min(burn,1.0)*(1.0-wet); if(wet>0.5) cut=0.0;    // wet: a hole in the sea bed that the sea has run back into (deform.js)
@@ -304,7 +309,7 @@ vec3 shadeGround(vec2 uv, vec3 N, vec3 up, vec3 localP, float h, float dist, vec
     vec2 fs=0.25*(texture(tFire,fuv+fh).rg+texture(tFire,fuv-fh).rg+texture(tFire,fuv+vec2(fh.x,-fh.y)).rg+texture(tFire,fuv+vec2(-fh.x,fh.y)).rg);
     if(fs.r+fs.g>0.004){
       // flame detail follows the camera in three fixed sizes that fade into each other (a size that changed smoothly with distance would smear into streaks)
-      float fl=smoothstep(30.0,1200.0,dist)*2.0, k0=min(floor(fl),2.0), kf=smoothstep(0.2,0.8,fl-k0), fq=3000.0*pow(0.216,k0);
+      float fl=smoothstep(30.0,1200.0,dist)*2.0, k0=min(floor(fl),2.0), kf=smoothstep(0.2,0.8,fl-k0), fq=1000.0*pow(0.216,k0);
       float en=vno(up*300.0+3.0), cutF=0.1+0.06*en;
       float fire=clamp((fs.r-cutF)*1.25*(0.6+0.9*en),0.0,1.0), chr=clamp((fs.g-cutF*0.7)*1.15,0.0,1.0);
       col=mix(col,col*0.07,chr*0.92*(1.0-0.75*farHotK)*(1.0-0.85*water*(1.0-uCrack))*(0.7+0.3*vno(up*300.0)));
@@ -320,11 +325,12 @@ vec3 shadeGround(vec2 uv, vec3 N, vec3 up, vec3 localP, float h, float dist, vec
   if(uLvN>0) lavaOver(col,up,N,V,dist,uTime,cs);
   if(uCrack>0.001){
     // the cracks are the real break lines (see planFracture): main ones open first, the finer ones follow
-    vec2 c=uN1>0 ? crackPlan(up) : vec2(crackLine(up),9.0);
-    float rough=0.6+0.8*vno(up*60.0), w1=(0.003+0.012*uCrack*uCrack)*rough, w2=(0.0015+0.005*uCrack)*rough;
+    vec2 c=uN1>0 ? crackPlan(jagPlan(up)) : vec2(crackLine(up),9.0);
+    float rough=0.6+0.8*vno(up*60.0), w1=(0.0035+0.013*uCrack*uCrack)*rough, w2=(0.002+0.0065*uCrack)*rough;
     float open=smoothstep(w1,w1*0.25,c.x), fine=smoothstep(w2,w2*0.25,c.y)*smoothstep(0.35,0.8,uCrack);
     float halo=smoothstep(w1*4.0,w1,c.x)*0.1;
-    col=mix(col,col*0.3,uCrack*0.6); emit(col,vec3(3.0,0.8,0.12)*(open+fine*0.6+halo)*uCrack*(1.2+sin(uTime*9.0+up.x*30.0)*0.3)); }
+    col=mix(col,col*0.3,uCrack*0.6); emit(col,vec3(3.0,0.8,0.12)*(open+fine*0.75+halo)*uCrack*(1.2+sin(uTime*9.0+up.x*30.0)*0.3)); }
+  if(!(dot(col,vec3(1.0))<1.0e4)){ col=vec3(0.0); gEm=0.0; }   // a pixel that came out as not-a-number would bloom into a star
   return col;
 }`;
 const FRAG = LOG_PARS_F + GROUND_GLSL + `

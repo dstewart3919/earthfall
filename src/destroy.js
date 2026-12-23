@@ -7,6 +7,7 @@ import { Ship } from './ship.js';
 import { clone as cloneModel } from 'three/addons/utils/SkeletonUtils.js';
 import { makeCore } from './core.js';
 import { makeCutter } from './cutter.js';
+import * as Jag from './jag.js';
 import { makeSmoke } from './smoke.js';
 import { S as SHADE, SHADE_V, SHADE_F, LAYER } from './shadow.js';
 import { dent, ballHitsMesh, rayHitsMesh, Debris, Dust } from './shards.js';
@@ -148,7 +149,7 @@ function crackCrust(dir) {
   const STEP = 0.0105, tips = []; let acc = 0, begun = false, waited = 0;
   const begin = () => { begun = true; const P = plan; P.idle.splice(0).forEach(T => { T.left = T.own < 0 ? rand(0.5, 0.9) : rand(0.2, 0.45); tips.push(T); }); // the ones that had stopped run on
     const across = new V3(dir.y, -dir.x, 0.05).cross(dir).normalize(), turn0 = Math.random() * 6.28, n = 7;
-    for (let i = 0; i < n; i++) { const h = across.clone().applyAxisAngle(dir, turn0 + i * 6.283 / n), ax = _a.crossVectors(dir, h).normalize().clone(), p = dir.clone(); near2(P.sites, p, _n1); let o = _n1.a, k = near2(P.kidsOf[o], p, _n2).a; // walk out until a line is crossed
+    for (let i = 0; i < n; i++) { const h = across.clone().applyAxisAngle(dir, turn0 + i * 6.283 / n), ax = _a.crossVectors(dir, h).normalize().clone(), p = new V3().fromArray(Jag.plan(dir.x, dir.y, dir.z, 1, [])); near2(P.sites, p, _n1); let o = _n1.a, k = near2(P.kidsOf[o], p, _n2).a; // walk out until a line is crossed
       for (let s = 0; s < 90; s++) { p.applyAxisAngle(ax, STEP).normalize(); const o2 = near2(P.sites, p, _n1).a; let hitOwn = -2, a, b;
         if (o2 !== o) { if (!P.open.has(keyOf(-1, o, o2))) { hitOwn = -1; a = o; b = o2; } o = o2; k = near2(P.kidsOf[o], p, _n2).a; }
         else if (k >= 0) { const k2 = near2(P.kidsOf[o], p, _n2).a; if (k2 !== k) { if (!P.open.has(keyOf(o, k, k2))) { hitOwn = o; a = k; b = k2; } k = k2; } }
@@ -168,7 +169,7 @@ function crackCrust(dir) {
 }
 /** open the ground at the tip of a crack: a molten trench on land, a glow through the water at sea */
 function cut(T, step) {
-  const thin = T.w * Math.min(1, T.left * 4 + 0.25), r = 30 + 32 * thin, p = _c1.copy(T.p).addScaledVector(_pn, (Math.random() - 0.5) * 0.010).normalize(); // a little to either side of the line, so it is ragged
+  const thin = T.w * Math.min(1, T.left * 4 + 0.25), r = 30 + 32 * thin, p = _c1.fromArray(Jag.real(T.p.x, T.p.y, T.p.z, 1, [])); // the line as it really runs over the ground, jags and all
   const off = _c2.copy(_pn).multiplyScalar(r * 1.3 / R), wet = Earth.isSea(p) || Earth.isSea(_b.copy(p).add(off).normalize()) || Earth.isSea(_b.copy(p).sub(off).normalize());
   if (wet) { Earth.scarAt(p, r * 1.45, 0, 0, 1); return; } // water holds no trench: the split sea bed glows up through it and fades
   Deform.mold(p, r, (120 + 450 * thin) * clamp(1 - Deform.sample(p.x, p.y, p.z, _hs).cut / 4200, 0.05, 1), state.t); Earth.invalidate(p, r * 2.4 / R); Earth.scarAt(p, r * 1.5, 0.25, 0.3, 1); if (Math.random() < 0.05) Fire.ignite(p, 0.02, 0.6, state.t);
@@ -437,7 +438,7 @@ function planFracture() {
   for (let v = 0; v < nTri * 3; v++) { const x = bp[v * 3], y = bp[v * 3 + 1], z = bp[v * 3 + 2]; soup.set([x, y, z, x, y, z, 0, 0, 0, x, y, z], v * STRIDE); } // last three: where the point sits in the whole planet
   const seed = 1 + (Math.round(hitDir.x * 40) * 73856093 ^ Math.round(hitDir.y * 40) * 19349663 ^ Math.round(hitDir.z * 40) * 83492791) % 99991; // from where the fatal hit landed
   plan = { sites: null, kidsOf: null, open: new Set(), idle: [], parts: null, jags: null, ver: -1, asked: -1, wait: 0 };
-  Cutter.run('plan', { soup, nTri, hit: hitDir.clone().multiplyScalar(0.92).toArray(), seed, n1: Math.min(N1, MOBILE ? 14 : 20), n2: N2, per: MOBILE ? 4 : 5 }, r => { if (!plan) return; plan.parts = r.parts; plan.sites = r.sites; plan.kidsOf = r.sites.map((_, i) => r.kids.filter(q => q[3] === i));
+  Cutter.run('plan', { soup, nTri, hit: hitDir.clone().multiplyScalar(0.92).toArray(), seed, n1: Math.min(N1, MOBILE ? 18 : 20), n2: N2, per: 5 }, r => { if (!plan) return; plan.parts = r.parts; plan.sites = r.sites; plan.kidsOf = r.sites.map((_, i) => r.kids.filter(q => q[3] === i));
     const U = Earth.U; r.sites.forEach((q, i) => U.uS1.value[i].set(q[0], q[1], q[2])); r.kids.forEach((q, i) => U.uS2.value[i].set(q[0], q[1], q[2], q[3])); U.uN1.value = r.sites.length; U.uN2.value = r.kids.length; });
 }
 // The pieces are cut from the planet as it stands, damage and all, while the cracks open; if it is hit again meanwhile they are
