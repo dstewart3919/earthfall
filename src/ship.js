@@ -56,9 +56,29 @@ export const Ship = {
   /** top speed grows with altitude, so the same throttle works on the deck and between worlds (km/s) */
   vmax(alt) { return clamp(0.16 + 0.085 * alt + 0.00004 * alt * alt, 0.16, 30000); },
 
+  /* Holes through a world. Distance to the ground means nothing in there (the wall is always close), so a shaft has its own rules:
+     a speed that suits its length, walls the ship slides along, and a light hand that keeps it on the middle line when the stick is let go.
+     The rules begin a little way out from each mouth. Returns null, or where the ship is in the nearest shaft, in the world's own units. */
+  sh: null,
+  findShaft(w) {
+    if (w.state.phase === 'gone' || !w.Deform.tunnels.length) return null; const p = w.toLocal(this.pos, new V3()), r = p.length(), x = r - R; if (x > 1500) return null; let best = null, bd = 1e9;
+    for (const c of w.Deform.tunnels) { const ax = new V3(c.x, c.y, c.z), o = new V3(c.ox || 0, c.oy || 0, c.oz || 0), k = p.clone().sub(o).dot(ax), side = p.clone().sub(o).addScaledVector(ax, -k), d = side.length(), L = Math.sqrt(Math.max(0, R * R - o.lengthSq())), core = !!c.core, inside = Math.abs(k) < L && x < 0;
+      const held = this.sh && this.sh.c === c && this.sh.inside; if (inside ? !(held || d < c.rho) || (core && k > c.s1 + c.rho) : d > c.rho * 0.9 + Math.max(0, x) * 0.4 || (core && k > 0) || k * k < L * L * 0.25) continue;
+      const score = d - (held ? 1e6 : 0); if (score < bd) { bd = score; best = { c, ax, o, k, side, d, L, core, inside, x, len: core ? c.s1 + L : 2 * L }; } }
+    return best; },
+  /** the way on: along the shaft, or to the middle of its mouth from outside */
+  shaftWay(sh, out) { const go = Math.sign(this.f.dot(sh.ax)) || 1; if (sh.inside) return out.copy(sh.ax).multiplyScalar(go).addScaledVector(sh.side, -0.5 / sh.c.rho).normalize();
+    const m = Math.sign(sh.k), inward = -m; if (this.f.dot(sh.ax) * inward < 0) return null; return out.copy(sh.o).addScaledVector(sh.ax, m * sh.L * 0.97).sub(_e.copy(sh.o).addScaledVector(sh.ax, sh.k).add(sh.side)).normalize(); },
+  /** stay in the tube: slide along the wall, stop above the core */
+  holdInShaft(sh, w) {
+    const p = w.toLocal(this.pos, _e), k = p.clone().sub(sh.o).dot(sh.ax), side = p.clone().sub(sh.o).addScaledVector(sh.ax, -k), d = side.length(), lim = sh.c.rho * 0.72; if (Math.abs(k) > sh.L) return; let kk = k, hit = false;
+    if (d > lim) { side.multiplyScalar(lim / d); hit = true; const n = side.clone().normalize(), into = this.f.dot(n); if (into > 0) { _a.copy(this.f).addScaledVector(n, -into); if (_a.lengthSq() < 0.05) _a.copy(sh.ax); this.q.premultiply(_q.setFromUnitVectors(this.f, _a.normalize())).normalize(); this.axes(); this.speed *= 0.97; } }
+    if (sh.core && k > sh.c.s1 - 170) { kk = sh.c.s1 - 170; hit = true; if (this.f.dot(sh.ax) > 0) this.speed = 0; }
+    if (hit) w.toWorld(p.copy(sh.o).addScaledVector(sh.ax, kk).add(side), this.pos); },
+
   update(dt) {
     const w = this.at = worldAt(this.pos), altitude = p => w.altitude(p), gone = w.state.phase === 'gone', up = _up.copy(this.pos).sub(w.C).normalize(); this.alt = altitude(this.pos);
-    if (gone && this.landed) { this.landed = false; }
+    const sh = this.sh = this.findShaft(w); if ((gone || (sh && sh.inside)) && this.landed) this.landed = false; // the ground went from under it
     let yaw = -this.stick.x, pitch = this.stick.y, thr = this.throttle, boost = this.boost;
     if (this.auto === 'land') { // straight down onto the pad, levelling out
       const lv = _a.copy(this.f).addScaledVector(up, -this.f.dot(up)).normalize(); this.q.premultiply(_q.setFromUnitVectors(this.f, _b.copy(this.f).lerp(lv, Math.min(1, dt * 2)).normalize())).normalize(); this.axes();
@@ -73,32 +93,39 @@ export const Ship = {
     const rate = lerp(0.9, 0.5, sstep(50, 2000, this.alt));
     this.q.multiply(_q.setFromAxisAngle(_Y, yaw * rate * dt)).multiply(_q.setFromAxisAngle(_X, pitch * rate * 0.85 * dt));
     this.axes();
-    if (this.alt < 3000) { // keep the planet "down"
+    if (sh && !this.auto && Math.abs(yaw) < 0.06 && Math.abs(pitch) < 0.06) { const to = this.shaftWay(sh, _a); if (to) { const a = Math.acos(clamp(this.f.dot(to), -1, 1)); if (a > 1e-4 && a < (sh.inside ? 1.5 : 0.6)) { _q.setFromUnitVectors(this.f, to); _q2.identity().slerp(_q, Math.min(1, dt * (sh.inside ? 1.6 : 0.8) / a)); this.q.premultiply(_q2).normalize(); this.axes(); } } }
+    if (this.alt < 3000 && !(sh && sh.inside)) { // keep the planet "down"
       const level = _a.copy(up).addScaledVector(this.f, -up.dot(this.f));
       if (level.lengthSq() > 0.01) { level.normalize(); const roll = Math.atan2(_b.crossVectors(this.u, level).dot(this.f), this.u.dot(level)); this.q.premultiply(_q.setFromAxisAngle(this.f, roll * Math.min(1, 2.5 * dt))); }
     }
     this.q.normalize(); this.axes();
     this.bank += (yaw * 0.6 - this.bank) * Math.min(1, dt * 3); this.pitchVis += (pitch * 0.12 - this.pitchVis) * Math.min(1, dt * 3);
     // speed
-    const target = thr * this.vmax(Math.max(0, this.alt)) * (boost ? 3 : 1);
+    let top = this.vmax(Math.max(0, this.alt)), most = 1e9;
+    if (sh && Math.abs(this.f.dot(sh.ax)) > 0.5) { top = Math.max(top, clamp(sh.len / (sh.core ? 12 : 20), 60, 550) * w.s); if (sh.core && this.f.dot(sh.ax) > 0) most = (Math.max(0, sh.c.s1 - 170 - sh.k) * 0.8 + 1) * w.s; } // through a shaft in about 20 s, 7 with boost; easing off above the core
+    const target = Math.min(most, thr * top * (boost ? 3 : 1)); if (this.speed > most) this.speed = most;
     this.speed += (target - this.speed) * (1 - Math.exp(-dt * (target > this.speed ? 0.9 : 1.6)));
     this.pos.addScaledVector(this.f, this.speed * dt);
     // ground: skim, and settle when slow
+    if (sh && sh.inside) this.holdInShaft(sh, w);
     this.alt = altitude(this.pos);
-    if (this.alt < GEAR) {
+    if (this.alt < GEAR && !(sh && sh.inside)) {
       this.pos.addScaledVector(up, GEAR - this.alt); this.alt = GEAR;
       if (this.f.dot(up) < 0) { const lv = _a.copy(this.f).addScaledVector(up, -this.f.dot(up)).normalize(); this.q.premultiply(_q.setFromUnitVectors(this.f, lv)); this.axes(); }
       if (thr < 0.05 && this.speed < 0.05) { this.landed = true; this.speed = 0; }
     }
     // re-entry heating: fast and deep in the air
-    const air = Math.exp(-Math.max(0, this.alt) / 22), want = clamp((this.speed - 1.6) / 5, 0, 1) * clamp(air * 6, 0, 1) * (this.alt < 110 && !w.airless ? 1 : 0);
+    const air = Math.exp(-Math.max(0, this.alt) / 22), want = clamp((this.speed - 1.6) / 5, 0, 1) * clamp(air * 6, 0, 1) * (this.alt < 110 && !w.airless && !(sh && sh.inside) ? 1 : 0);
     this.heat += (want - this.heat) * Math.min(1, dt * 1.5);
     this.followCamera(dt, up);
   },
   /** the world the autopilot is making for, if it is flying between them */
   goal() { return WORLDS.find(w => w.name === this.auto); },
   autopilot(up, dt) {
-    const alt = this.alt, elev = Math.asin(clamp(this.f.dot(up), -1, 1)); let wantElev = 0, thr = 1, boost = true, yaw = 0;
+    const alt = this.alt, elev = Math.asin(clamp(this.f.dot(up), -1, 1)), sh = this.sh;
+    if (sh && (sh.inside || sh.x < 60)) { // first get out of the hole, by the nearer end
+      const d = _a.copy(sh.ax).multiplyScalar(sh.core || sh.k < 0 ? -1 : 1), a = Math.acos(clamp(this.f.dot(d), -1, 1)); if (a > 3) _b.copy(this.u); else _b.copy(d); _q.setFromUnitVectors(this.f, _b); _q2.identity().slerp(_q, Math.min(1, dt * 1.5 / Math.max(a, 1e-3))); this.q.premultiply(_q2).normalize(); this.axes(); this.throttle = a < 0.5 ? 1 : 0; return { yaw: 0, pitch: 0, thr: this.throttle, boost: false }; }
+    let wantElev = 0, thr = 1, boost = true, yaw = 0;
     if (this.auto === 'launch') {
       wantElev = alt < 0.3 ? 0.2 : alt < 120 ? 0.6 : lerp(0.6, 0.0, sstep(120, 400, alt));
       if (alt > 420) { this.auto = null; this.throttle = 0; thr = 0; boost = false; }
@@ -135,7 +162,7 @@ export const Ship = {
     const back = 0.19 + sp * 0.03, want = _a.copy(this.pos).addScaledVector(this.f, -back).addScaledVector(this.u, 0.05);
     const k = 1 - Math.exp(-dt * 9); this.camPos.lerp(want, this.landed || dt === 0 ? 1 : 1); // rigid follow keeps the ship steady at any speed
     this.camQ.slerp(_q.setFromRotationMatrix(_m.lookAt(want, _b.copy(this.pos).addScaledVector(this.f, 0.6), this.u)), k);
-    const w = this.at, ca = w.state.phase === 'gone' ? 1 : w.altitude(this.camPos); if (ca < 0.004) this.camPos.addScaledVector(up, 0.004 - ca);
+    const w = this.at, ca = w.state.phase === 'gone' ? 1 : w.altitude(this.camPos); if (ca < 0.004 && !(this.sh && this.sh.inside)) this.camPos.addScaledVector(up, 0.004 - ca);
     // sunlight on the hull: off in the planet's shadow
     const rel = _c.copy(this.pos).sub(w.C), b = rel.dot(sunDir), c = rel.lengthSq() - w.R * w.R, inShadow = b < 0 && b * b - c > 0 && w.state.phase !== 'gone';
     sunLight.intensity += ((inShadow ? 0.05 : 3.2) - sunLight.intensity) * 0.1;
@@ -149,8 +176,8 @@ export const Ship = {
   snapCamera() { this.axes(); this.camPos.copy(this.pos).addScaledVector(this.f, -0.19).addScaledVector(this.u, 0.05); this.camQ.setFromRotationMatrix(_m.lookAt(this.camPos, _b.copy(this.pos).addScaledVector(this.f, 0.6), this.u)); },
   setVisible(v) { holder.visible = v; },
   /** where am I? a short label for the HUD */
-  regime() { const a = this.alt; if (this.at.airless) return this.landed ? 'Landed on the ' + this.at.title : a < 100 ? this.at.title + ', low pass' : a < 5000 ? this.at.title + ' orbit' : 'Deep space'; return this.landed ? 'Landed' : a < 12 ? 'Troposphere' : a < 50 ? 'Stratosphere' : a < 100 ? 'Mesosphere' : a < 160 ? 'Kármán line' : a < 2000 ? 'Low orbit' : a < 36000 ? 'High orbit' : 'Deep space'; }
+  regime() { const a = this.alt, sh = this.sh; if (sh && sh.inside) return sh.core && sh.c.s1 - sh.k < 200 ? 'At the core' : 'In a shaft'; if (this.at.airless) return this.landed ? 'Landed on the ' + this.at.title : a < 100 ? this.at.title + ', low pass' : a < 5000 ? this.at.title + ' orbit' : 'Deep space'; return this.landed ? 'Landed' : a < 12 ? 'Troposphere' : a < 50 ? 'Stratosphere' : a < 100 ? 'Mesosphere' : a < 160 ? 'Kármán line' : a < 2000 ? 'Low orbit' : a < 36000 ? 'High orbit' : 'Deep space'; }
 };
 const NOSE_TURN = Math.PI; // set after checking which way the model's nose points
 const GEAR = 0.006;
-const _up = new V3(), _a = new V3(), _b = new V3(), _c = new V3(), _d = new V3(), _q = new THREE.Quaternion(), _q2 = new THREE.Quaternion(), _m = new THREE.Matrix4(), _X = new V3(1, 0, 0), _Y = new V3(0, 1, 0);
+const _up = new V3(), _a = new V3(), _b = new V3(), _c = new V3(), _d = new V3(), _e = new V3(), _q = new THREE.Quaternion(), _q2 = new THREE.Quaternion(), _m = new THREE.Matrix4(), _X = new V3(1, 0, 0), _Y = new V3(0, 1, 0);

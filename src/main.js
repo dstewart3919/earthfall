@@ -113,7 +113,7 @@ let hudAcc = 0, shown = null;
 function hud(dt) {
   hudAcc += dt; if (hudAcc < 0.1) return; hudAcc = 0; syncAuto(); const w = here(); if (w !== shown) { shown = w; names(); }
   $('integ').firstElementChild.firstElementChild.style.width = w.state.integ * 100 + '%'; $('bRebuild').hidden = w.state.phase === 'alive' && !w.Deform.list.length;
-  if (state.mode === 'flight') { $('alt').textContent = fmtAlt(Ship.alt); $('spd').textContent = fmtSpd(Ship.speed); $('regime').textContent = Ship.goal() ? 'Autopilot: flying to the ' + Ship.goal().title : Ship.auto ? (Ship.auto === 'launch' ? 'Autopilot: climbing to orbit' : Ship.auto === 'land' ? 'Autopilot: landing' : 'Autopilot: returning home') : Ship.regime(); $('thr').lastElementChild.style.height = Ship.throttle * 100 + '%'; }
+  if (state.mode === 'flight') { $('alt').textContent = Ship.sh && Ship.sh.inside ? '-' + fmtAlt(-Ship.sh.x * Ship.at.s) : fmtAlt(Ship.alt); /* in a shaft: how deep */ $('spd').textContent = fmtSpd(Ship.speed); $('regime').textContent = Ship.goal() ? 'Autopilot: flying to the ' + Ship.goal().title : Ship.auto ? (Ship.auto === 'launch' ? 'Autopilot: climbing to orbit' : Ship.auto === 'land' ? 'Autopilot: landing' : 'Autopilot: returning home') : Ship.regime(); $('thr').lastElementChild.style.height = Ship.throttle * 100 + '%'; }
 }
 
 /* ---------- frame ---------- */
