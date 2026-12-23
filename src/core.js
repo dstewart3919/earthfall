@@ -12,7 +12,7 @@
 // hide and reveal the melt as the core turns, and the plates themselves are rock-smasher materials (pom.js), basalt
 // while they are young and iron once they are hard, each with its own parallax.
 import * as THREE from 'three';
-import { R, MOBILE, eye, sunDir, LOG_PARS_V, LOG_V, LOG_PARS_F, LOG_F } from './world.js';
+import { R, MOBILE, eye, sunDir, LOG_PARS_V, LOG_V, LOG_PARS_F, LOG_F, GLOW } from './world.js';
 import { ROCK_GLSL, tRock } from './pom.js';
 
 export const CORE_R = R * 0.5;
@@ -85,7 +85,7 @@ void main(){ ` + LOG_F + `
   gl_FragColor=vec4(lit*crust+em,1.0+max(em.r,max(em.g,em.b))); }`
 });
 // the hot gas round it while it is liquid
-const haloMat = new THREE.ShaderMaterial({ uniforms: { uK: { value: 0 } }, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.BackSide,
+const haloMat = new THREE.ShaderMaterial({ uniforms: { uK: { value: 0 } }, transparent: true, depthWrite: false, ...GLOW, side: THREE.BackSide,
   vertexShader: LOG_PARS_V + `varying vec3 vN, vV; void main(){ vN=normalMatrix*normal; vec4 mv=modelViewMatrix*vec4(position,1.0); vV=-mv.xyz; gl_Position=projectionMatrix*mv; ` + LOG_V + `}`,
   fragmentShader: LOG_PARS_F + `uniform float uK; varying vec3 vN, vV; void main(){ ` + LOG_F + ` float f=abs(dot(normalize(vN),normalize(vV))); gl_FragColor=vec4(vec3(1.6,0.42,0.06)*pow(smoothstep(0.0,0.62,f),2.5)*uK,1.0); }` });
 

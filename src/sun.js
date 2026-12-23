@@ -1,7 +1,7 @@
 // The sun: a sphere whose surface is animated by dissolving between baked maps (made in the parallax
 // texture tool) with a few floats, plus a corona, prominence arcs, streaming particles and bursts.
 import * as THREE from 'three';
-import { SUN_R, MOBILE, V3, eye, sunPos, state, rand, LOG_PARS_V, LOG_V, LOG_PARS_F, LOG_F } from './world.js';
+import { SUN_R, MOBILE, V3, eye, sunPos, state, rand, LOG_PARS_V, LOG_V, LOG_PARS_F, LOG_F, GLOW } from './world.js';
 
 export const group = new THREE.Group();
 const U = { tMaps: { value: null }, uNear: { value: 0 }, uPhase: { value: 0 }, uA: { value: 0.5 }, uB: { value: 0.5 }, uC: { value: 0.5 }, uTime: { value: 0 }, uTint: { value: new V3(1, 1, 1) } };
@@ -35,7 +35,7 @@ void main(){ ` + LOG_F + `
   gl_FragColor=vec4(col*uTint*heat*4.5*(1.0-0.5*uNear),1.0); }`
 });
 const corona = new THREE.ShaderMaterial({
-  uniforms: U, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+  uniforms: U, transparent: true, depthWrite: false, ...GLOW,
   vertexShader: LOG_PARS_V + `varying vec2 vP; void main(){ vP=position.xy; vec4 mv=modelViewMatrix*vec4(0.0,0.0,0.0,1.0); mv.xy+=position.xy*${(SUN_R * 4.2).toFixed(1)}; gl_Position=projectionMatrix*mv; ` + LOG_V + `}`,
   fragmentShader: LOG_PARS_F + MAPS + `varying vec2 vP; uniform vec3 uTint;
 void main(){ ` + LOG_F + ` float r=length(vP)*4.2, a=atan(vP.y,vP.x);
@@ -51,7 +51,7 @@ void main(){ ` + LOG_F + ` float r=length(vP)*4.2, a=atan(vP.y,vP.x);
 const ARCS = MOBILE ? 5 : 8, arcs = [];
 function arcMaterial() {
   return new THREE.ShaderMaterial({
-    uniforms: { tMaps: U.tMaps, uNear: U.uNear, uLife: { value: 0 }, uSeed: { value: Math.random() }, uTint: U.uTint }, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide,
+    uniforms: { tMaps: U.tMaps, uNear: U.uNear, uLife: { value: 0 }, uSeed: { value: Math.random() }, uTint: U.uTint }, transparent: true, depthWrite: false, ...GLOW, side: THREE.DoubleSide,
     vertexShader: LOG_PARS_V + `varying vec2 vUv; varying vec3 vN, vV; void main(){ vUv=uv; vN=normalMatrix*normal; vec4 mv=modelViewMatrix*vec4(position,1.0); vV=-mv.xyz; gl_Position=projectionMatrix*mv; ` + LOG_V + `}`,
     fragmentShader: LOG_PARS_F + `uniform sampler2D tMaps; uniform float uLife, uSeed, uNear; uniform vec3 uTint; varying vec2 vUv; varying vec3 vN, vV;
 void main(){ ` + LOG_F + `
@@ -75,7 +75,7 @@ function spawnArc(A) {
 // fire and gas: two thin shells just above the surface. Flames show at the limb, wisps across the face.
 // Like everything on the sun they only appear up close (uNear).
 const fire = (lift, scale, seed) => new THREE.ShaderMaterial({
-  uniforms: { ...U, uLift: { value: lift }, uScale: { value: scale }, uSeed: { value: seed } }, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+  uniforms: { ...U, uLift: { value: lift }, uScale: { value: scale }, uSeed: { value: seed } }, transparent: true, depthWrite: false, ...GLOW,
   vertexShader: LOG_PARS_V + `uniform float uLift; varying vec3 vN, vV; void main(){ vN=normal; vec4 wp=modelMatrix*vec4(position*uLift,1.0); vV=normalize(cameraPosition-wp.xyz); gl_Position=projectionMatrix*viewMatrix*wp; ` + LOG_V + `}`,
   fragmentShader: LOG_PARS_F + MAPS + `varying vec3 vN, vV; uniform vec3 uTint; uniform float uNear, uScale, uSeed, uLift;
 void main(){ ` + LOG_F + `

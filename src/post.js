@@ -98,11 +98,11 @@ void main(){ vec2 d=(uSunUv-vUv); float len=length(d*vec2(uAspect,1.0)); vec2 st
   gl_FragColor=vec4(acc*uK*0.011,1.0); }`;
 /* Light shafts from anything that glows, after fx-lab's Volumetric Light (Codevember 2022 #1; the pass is index.html's
    'rays', GPU Gems 3 ch.13). There, only the bare glowing colours are smeared outwards from the middle of the light, and
-   whatever stands in front of them cuts the shafts. Here the glowing colours come from the picture itself: every hot
-   material writes how much light it gives off (pom.js, gEm), so shafts follow the emission on their own. Molten cracks
+   whatever stands in front of them cuts the shafts. Here the glowing colours come from the picture itself: every molten
+   material writes how much light it gives off (pom.js, gEm; flames, blasts and sparks do not), so shafts follow the emission on their own. Molten cracks
    throw long ones, and as the lava cools they shorten, redden and go out. */
 const EMIT_FS = `uniform sampler2D t; uniform vec2 px; varying vec2 vUv;
-vec3 e(vec2 p){ vec4 c=texture2D(t,p); float l=max(c.r,max(c.g,c.b)), k=max(c.a-1.0,0.0); return min(c.rgb*min(1.0,k/max(l,1e-3))*smoothstep(0.12,1.3,min(l,k))*vec3(1.0,0.80,0.9),vec3(3.2)); }
+vec3 e(vec2 p){ vec4 c=texture2D(t,p); float l=max(c.r,max(c.g,c.b)), k=max(c.a-1.0,0.0); return min(c.rgb*min(1.0,k/max(l,1e-3))*smoothstep(0.35,1.8,min(l,k))*vec3(1.0,0.80,0.9),vec3(3.2)); }
 void main(){ gl_FragColor=vec4((e(vUv+px*vec2(-1,-1))+e(vUv+px*vec2(1,-1))+e(vUv+px*vec2(-1,1))+e(vUv+px*vec2(1,1)))*0.25,1.0); }`;
 const SHAFT_FS = `uniform sampler2D t; uniform vec2 uLight; uniform float uDensity, uDecay, uK, uN, uAspect, uBal; varying vec2 vUv;
 void main(){ vec2 uv=vUv, d=(uv-uLight)*uDensity; d*=min(1.0,0.45/max(length(d*vec2(uAspect,1.0)),1e-4));      // never marched further than 0.45 of the screen, so the steps stay close together
@@ -216,4 +216,4 @@ export const Post = {
     pass(this.final, null);
   }
 };
-const _v = new V3(), _w = new V3(), _p = new V3(), SHAFTS = 2.1; // SHAFTS: how strong the shafts are
+const _v = new V3(), _w = new V3(), _p = new V3(), SHAFTS = 1.05; // SHAFTS: how strong the shafts are

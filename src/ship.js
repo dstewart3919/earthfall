@@ -1,7 +1,7 @@
 // The Obsidian Dagger (model from rig-motion-lab) and how it flies.
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { R, HOME, V3, eye, sunDir, state, clamp, lerp, sstep, llToDir, LOG_PARS_V, LOG_V, LOG_PARS_F, LOG_F } from './world.js';
+import { R, HOME, V3, eye, sunDir, state, clamp, lerp, sstep, llToDir, LOG_PARS_V, LOG_V, LOG_PARS_F, LOG_F, GLOW } from './world.js';
 import { altitude, groundAt } from './earth.js';
 
 export const scene = new THREE.Scene(); // drawn after the atmosphere, so the ship is never hazed over
@@ -12,14 +12,14 @@ const M = 0.001; // model metres -> km
 
 // engine glow and re-entry plasma: additive shells that follow the ship
 const glowMat = new THREE.ShaderMaterial({
-  uniforms: { uK: { value: 0 }, uHeat: { value: 0 }, uTime: { value: 0 } }, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide,
+  uniforms: { uK: { value: 0 }, uHeat: { value: 0 }, uTime: { value: 0 } }, transparent: true, depthWrite: false, ...GLOW, side: THREE.DoubleSide,
   vertexShader: LOG_PARS_V + `varying vec2 vUv; void main(){ vUv=uv; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0); ` + LOG_V + `}`,
   fragmentShader: LOG_PARS_F + `varying vec2 vUv; uniform float uK, uTime; void main(){ ` + LOG_F + `
     float along=vUv.y, side=abs(vUv.x*2.0-1.0); float fl=0.8+0.2*sin(uTime*40.0+along*20.0);
     float a=pow(1.0-along,1.6)*pow(1.0-side,1.5)*fl*uK; gl_FragColor=vec4(mix(vec3(0.3,0.6,1.0),vec3(1.0,0.95,0.9),pow(1.0-along,4.0))*a*5.0,1.0); }`
 });
 const heatMat = new THREE.ShaderMaterial({
-  uniforms: glowMat.uniforms, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide,
+  uniforms: glowMat.uniforms, transparent: true, depthWrite: false, ...GLOW, side: THREE.DoubleSide,
   vertexShader: LOG_PARS_V + `varying vec3 vP, vN, vV; void main(){ vP=position; vN=normalMatrix*normal; vec4 mv=modelViewMatrix*vec4(position,1.0); vV=-mv.xyz; gl_Position=projectionMatrix*mv; ` + LOG_V + `}`,
   fragmentShader: LOG_PARS_F + `varying vec3 vP, vN, vV; uniform float uHeat, uTime; void main(){ ` + LOG_F + `
     float rim=pow(1.0-abs(dot(normalize(vN),normalize(vV))),1.2);

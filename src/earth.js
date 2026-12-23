@@ -217,7 +217,7 @@ vec3 shadeGround(vec2 uv, vec3 N, vec3 up, vec3 localP, float h, float dist, vec
       col=mix(col,col*0.07,chr*0.92*(1.0-0.75*farHotK)*(0.7+0.3*vno(up*300.0)));
       if(fire>0.0){ vec3 fq3=up*(1.0-cut/${R}.0)*fq; float I=fire*flameI(fq3); if(kf>0.001) I=mix(I,fire*flameI(fq3*0.216),kf); // by position, so flames do not stretch down the walls of a hole
         vec3 fc=mix(vec3(0.9,0.09,0.01),vec3(1.0,0.42,0.05),smoothstep(0.12,0.5,I)); fc=mix(fc,vec3(1.0,0.82,0.3),smoothstep(0.6,1.1,I));
-        col=mix(col,col*0.25,fire*0.6); emit(col,fc*I*(1.0-water*0.8*(1.0-uCrack))); col+=alb*vec3(1.0,0.4,0.1)*fire*0.25; } } }
+        col=mix(col,col*0.25,fire*0.6); col+=fc*I*(1.0-water*0.8*(1.0-uCrack)); col+=alb*vec3(1.0,0.4,0.1)*fire*0.25; } } }
   // damage: scorched, glowing scars, and the cracks that open before the end
   vec4 sc=texture(tScar,uv);
   col=mix(col,col*0.12,clamp(sc.g*1.2,0.0,1.0)*(1.0-0.75*farHotK));
@@ -359,7 +359,7 @@ void main(){ ` + LOG_F + ` float depth=1.0-length(vPl)/${R}.0; vec3 n=-normalize
   float coreK=smoothstep(0.455,0.475,depth), molten=smoothstep(0.38,0.44,depth)*(1.0-coreK); rock=mix(rock,vec3(0.30,0.29,0.28)*(0.6+0.8*tx),coreK);
   vec3 col=rock*(max(dot(n,uSun),0.0)*1.6+0.2)+vec3(1.7,0.42,0.06)*molten*(0.6+0.5*vno(vPl*0.02+uTime*0.2));
   col+=vec3(1.6,0.42,0.06)*uHeat*(0.05+0.6*smoothstep(0.45,0.8,vno(vPl*0.006+vec3(0.0,0.0,uTime*0.15))))*(0.3+0.7*tx);   // fresh walls glow, in flowing streaks
-  gl_FragColor=vec4(col,1.0+0.6*uHeat); }` });
+  gl_FragColor=vec4(col,1.0); }` });
 export function addTunnel(c) {
   const i = tubes.children.length; if (i >= 4) return;
   const L = Math.sqrt(Math.max(1, (R - 0.05 * c.rho) ** 2 - c.rho * c.rho));

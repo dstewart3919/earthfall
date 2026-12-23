@@ -2,7 +2,7 @@
 // adds a crater to the deformation record, the terrain rebuilds around it, and it is there from orbit and from
 // the ground alike. When integrity runs out, cracks open, then the planet bursts into rock-smasher shards.
 import * as THREE from 'three';
-import { R, MOBILE, V3, eye, sunDir, state, clamp, rand, LOG_PARS_V, LOG_V, LOG_PARS_F, LOG_F } from './world.js';
+import { R, MOBILE, V3, eye, sunDir, state, clamp, rand, LOG_PARS_V, LOG_V, LOG_PARS_F, LOG_F, GLOW } from './world.js';
 import * as Earth from './earth.js';
 import { Deform } from './deform.js';
 import { Fire } from './fire.js';
@@ -20,7 +20,7 @@ const _a = new V3(), _b = new V3(), _m = new THREE.Matrix4();
 const items = []; // things in flight: { update(dt) -> false when done }
 const rel = (obj, p) => obj.position.subVectors(p, eye);
 
-const glow = (r, g, b) => new THREE.ShaderMaterial({ uniforms: { uK: { value: 1 }, uCol: { value: new V3(r, g, b) } }, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide,
+const glow = (r, g, b) => new THREE.ShaderMaterial({ uniforms: { uK: { value: 1 }, uCol: { value: new V3(r, g, b) } }, transparent: true, depthWrite: false, ...GLOW, side: THREE.DoubleSide,
   vertexShader: LOG_PARS_V + `varying vec2 vUv; varying vec3 vN, vV; void main(){ vUv=uv; vN=normalMatrix*normal; vec4 mv=modelViewMatrix*vec4(position,1.0); vV=-mv.xyz; gl_Position=projectionMatrix*mv; ` + LOG_V + `}`,
   fragmentShader: LOG_PARS_F + `uniform float uK; uniform vec3 uCol; varying vec2 vUv; varying vec3 vN, vV; void main(){ ` + LOG_F + ` float f=pow(abs(dot(normalize(vN),normalize(vV))),1.5); gl_FragColor=vec4(uCol*uK*f,1.0); }` });
 // meteors and asteroids: rock-smasher's boulder generator for the shape, parallax-tool rock for the surface
@@ -30,7 +30,7 @@ const rockMat = new THREE.ShaderMaterial({ uniforms: { tRock, uSun: Earth.U.uSun
 void main(){ ` + LOG_F + ` vec3 Vo=normalize(vVo), Lo=normalize(vLo); Rk rk=rkMat(vO,normalize(vNo),Vo,Lo,uKind,0.75,0.075); // rock-smasher material with parallax (pom.js)
   float lead=max(dot(normalize(vN),normalize(uVel)),0.0);                       // the face ploughing through the air glows
   vec3 col=rockLit(rk,Vo,Lo,uKind,clamp(0.35+uHot,0.0,1.0),0.12)+mix(vec3(2.5,0.5,0.06),vec3(4.0,2.4,1.0),lead)*pow(lead,1.5)*uHot*(0.5+0.9*(1.0-rk.h));
-  gl_FragColor=vec4(col,1.0+gEm+4.0*pow(lead,1.5)*uHot); }` });
+  gl_FragColor=vec4(col,1.0); }` });
 const rockGeos = [];
 function rockGeo() {
   if (!rockGeos.length) for (let i = 0; i < 4; i++) { const g = generateRock({ form: 'boulder', curve: 1, seed: 11 + i * 37, size: 2, detail: MOBILE ? 14 : 20, facets: 8 + i * 2, cut: 0.55, sharp: 0.7, lumps: 0.4, rough: 0.45, elong: 0.15 + 0.12 * i, flat: 0.15 });
@@ -105,7 +105,7 @@ const shielded = dir => shields.some(s => !s.dir || s.dir.dot(dir) > s.cos);
 function shieldHit(dir) { const m = new THREE.Mesh(new THREE.RingGeometry(0.9, 1, 64), glow(1.2, 3.4, 5)); m.quaternion.setFromUnitVectors(new V3(0, 0, 1), dir); group.add(m); const p = dir.clone().multiplyScalar(SHIELD_R * 1.004); let t = 0;
   items.push({ update(dt) { t += dt / 0.9; m.scale.setScalar(900 * (0.15 + t)); rel(m, p); m.material.uniforms.uK.value = (1 - t) * (1 - t); if (t >= 1) { group.remove(m); return false; } } }); }
 function raiseShield(dir, ang, secs, col) {
-  const m = new THREE.Mesh(new THREE.SphereGeometry(1, 64, 40, 0, Math.PI * 2, 0, ang), new THREE.ShaderMaterial({ uniforms: { uK: { value: 0 }, uCol: { value: new V3(...col) }, uT: { value: 0 }, uEdge: { value: ang } }, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.FrontSide,
+  const m = new THREE.Mesh(new THREE.SphereGeometry(1, 64, 40, 0, Math.PI * 2, 0, ang), new THREE.ShaderMaterial({ uniforms: { uK: { value: 0 }, uCol: { value: new V3(...col) }, uT: { value: 0 }, uEdge: { value: ang } }, transparent: true, depthWrite: false, ...GLOW, side: THREE.FrontSide,
     vertexShader: LOG_PARS_V + `varying vec3 vP, vN, vV; void main(){ vP=position; vN=normalMatrix*normal; vec4 mv=modelViewMatrix*vec4(position,1.0); vV=-mv.xyz; gl_Position=projectionMatrix*mv; ` + LOG_V + `}`,
     fragmentShader: LOG_PARS_F + `uniform float uK, uT, uEdge; uniform vec3 uCol; varying vec3 vP, vN, vV; void main(){ ` + LOG_F + ` float f=1.0-abs(dot(normalize(vN),normalize(vV))), th=acos(clamp(normalize(vP).y,-1.0,1.0));
   float bands=smoothstep(0.9,1.0,abs(sin(th*26.0-uT*1.5)))*0.12, edge=uEdge<3.0 ? smoothstep(uEdge-0.05,uEdge,th) : 0.0; gl_FragColor=vec4(uCol*(0.05+pow(f,3.0)*0.8+bands+edge)*uK,1.0); }` }));
@@ -229,7 +229,7 @@ export const Weapons = {
 const NOISE = `float bh(vec3 p){ return fract(sin(dot(p,vec3(127.1,311.7,74.7)))*43758.5453); }
 float bn(vec3 p){ vec3 i=floor(p), f=fract(p); f=f*f*(3.0-2.0*f); return mix(mix(mix(bh(i),bh(i+vec3(1,0,0)),f.x),mix(bh(i+vec3(0,1,0)),bh(i+vec3(1,1,0)),f.x),f.y),mix(mix(bh(i+vec3(0,0,1)),bh(i+vec3(1,0,1)),f.x),mix(bh(i+vec3(0,1,1)),bh(i+vec3(1,1,1)),f.x),f.y),f.z); }
 float bf(vec3 p){ return bn(p)*0.5+bn(p*2.1)*0.3+bn(p*4.3)*0.2; }`;
-const fireMat = () => new THREE.ShaderMaterial({ uniforms: { uAge: { value: 0 }, uSeed: { value: Math.random() * 50 }, uK: { value: 1 }, uScale: { value: 2 } }, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+const fireMat = () => new THREE.ShaderMaterial({ uniforms: { uAge: { value: 0 }, uSeed: { value: Math.random() * 50 }, uK: { value: 1 }, uScale: { value: 2 } }, transparent: true, depthWrite: false, ...GLOW,
   vertexShader: LOG_PARS_V + `varying vec3 vN, vV, vO; void main(){ vO=position; vN=normalMatrix*normal; vec4 mv=modelViewMatrix*vec4(position,1.0); vV=-mv.xyz; gl_Position=projectionMatrix*mv; ` + LOG_V + `}`,
   fragmentShader: LOG_PARS_F + NOISE + `uniform float uAge, uSeed, uK, uScale; varying vec3 vN, vV, vO; void main(){ ` + LOG_F + `
     vec3 d=normalize(vO); float f=abs(dot(normalize(vN),normalize(vV)));
@@ -237,7 +237,7 @@ const fireMat = () => new THREE.ShaderMaterial({ uniforms: { uAge: { value: 0 },
     float burn=smoothstep(uAge*1.1-0.25,uAge*1.1,body), hot=clamp(body*1.7-uAge*1.3+0.3,0.0,1.0);
     vec3 col=mix(vec3(0.9,0.12,0.02),vec3(1.0,0.55,0.12),smoothstep(0.1,0.5,hot)); col=mix(col,vec3(1.0,0.85,0.6),smoothstep(0.75,1.0,hot));
     gl_FragColor=vec4(col*burn*pow(f,0.7)*(1.0-smoothstep(0.75,1.0,uAge))*uK*(0.04+0.17*hot),1.0); }` });
-const shockMat = () => new THREE.ShaderMaterial({ uniforms: { uK: { value: 1 } }, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+const shockMat = () => new THREE.ShaderMaterial({ uniforms: { uK: { value: 1 } }, transparent: true, depthWrite: false, ...GLOW,
   vertexShader: LOG_PARS_V + `varying vec3 vN, vV; void main(){ vN=normalMatrix*normal; vec4 mv=modelViewMatrix*vec4(position,1.0); vV=-mv.xyz; gl_Position=projectionMatrix*mv; ` + LOG_V + `}`,
   fragmentShader: LOG_PARS_F + `uniform float uK; varying vec3 vN, vV; void main(){ ` + LOG_F + ` float rim=pow(1.0-abs(dot(normalize(vN),normalize(vV))),5.0); gl_FragColor=vec4(vec3(1.0,0.82,0.6)*rim*uK*1.6,1.0); }` });
 const ball = new THREE.SphereGeometry(1, 48, 32);
@@ -287,7 +287,7 @@ void main(){ ` + LOG_F + ` gSun=normalize(vLo);
     Rk rk=rkMat(vQ,normalize(vNo),Vo,Lo,layer,4.0,0.08);
     float heat=clamp(uHot*1.1+uWarm*smoothstep(0.08,0.4,depth),0.0,1.0);
     face=rockLit(rk,Vo,Lo,layer,heat,0.06)+vec3(1.5,0.32,0.04)*uHot*smoothstep(0.03,0.5,depth)*(0.2+0.6*(1.0-rk.h))*step(0.5,layer); }
-  gl_FragColor=vec4(face,1.0+gEm+1.5*uHot*smoothstep(0.03,0.5,1.0-length(vQ))*0.5); }`
+  gl_FragColor=vec4(face,1.0+gEm); }`
 });
 /* The planet breaks the way rock-smasher breaks a rock (its fracture code, unmodified): Voronoi sites crowd
    round the point of impact, so shards are small there and big far away; and the first big pieces go on

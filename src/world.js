@@ -78,3 +78,5 @@ export function noiseVolume(N = 32) {
   t.wrapS = t.wrapT = t.wrapR = THREE.RepeatWrapping; t.needsUpdate = true;
   return t;
 }
+// additive glow that leaves the picture's alpha alone: alpha carries how much light molten rock gives off (pom.js, post.js)
+export const GLOW = { blending: THREE.CustomBlending, blendEquation: THREE.AddEquation, blendSrc: THREE.SrcAlphaFactor, blendDst: THREE.OneFactor, blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor };
