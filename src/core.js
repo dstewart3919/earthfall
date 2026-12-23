@@ -82,7 +82,7 @@ void main(){ ` + LOG_F + `
   vec3 nn=normalize(n+(tilt-n*dot(tilt,n))*0.22*crust+et*slope); // the walls face the crack, and each slab is tilted its own way
   Rk rk=onBall(ph+tilt*0.7,n,V,L,layer,2.1,0.075); rk.n=normalize(nn+(rk.n-n)); rk.sh*=hs; rk.alb*=(0.6+0.8*v1.y)*mix(0.9,0.42,metal)*mix(0.45,1.0,H);
   vec3 lit=rockLit(rk,V,L,layer,0.0,0.07);
-  gl_FragColor=vec4(lit*crust+em,1.0); }`
+  gl_FragColor=vec4(lit*crust+em,1.0+max(em.r,max(em.g,em.b))); }`
 });
 // the hot gas round it while it is liquid
 const haloMat = new THREE.ShaderMaterial({ uniforms: { uK: { value: 0 } }, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.BackSide,

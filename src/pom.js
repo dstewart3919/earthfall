@@ -25,6 +25,8 @@ export const tRock = { value: null };
 
 export const ROCK_GLSL = `
 uniform highp sampler2DArray tRock;
+float gEm=0.0;                       // light given off at this pixel (brightest channel). Written as alpha = 1 + gEm: post.js turns it into light shafts
+void emit(inout vec3 c, vec3 e){ c+=e; gEm+=max(e.r,max(e.g,e.b)); }
 struct Rk { vec3 alb; vec3 n; float h; float sh; float hot; float spark; };
 #define RKH(q) textureGrad(tRock,vec3(q,layer),gx,gy).a
 // p, n, V, L in one space (unit n, V, L). tile = repeats per unit of p. depth = relief as a share of one repeat.
@@ -63,6 +65,6 @@ vec3 rockLit(Rk r, vec3 V, vec3 L, float layer, float heat, float amb){
   float glint=step(0.92-0.05*metal,r.spark)*pow(max(dot(normalize(r.n+tilt*0.55),H),0.0),420.0)*(18.0+60.0*gloss)*r.sh*step(0.0,dot(r.n,L))*(1.0-r.hot);
   vec3 F0=mix(vec3(0.045),r.alb,metal), refl=F0*(0.10+0.22*max(dot(reflect(-V,r.n),L)*0.5+0.5,0.0))*metal;   // metal is never plain black in shade
   vec3 col=alb*(1.0-0.8*metal)*(ndl*2.0+amb)+F0*(spec*2.0+glint)*(0.35+0.65*max(metal,gloss))+refl*(0.3+0.7*r.sh);
-  col+=mix(vec3(1.5,0.3,0.03),vec3(5.0,2.6,0.6),r.hot*r.hot*heat)*r.hot*heat*(0.35+0.9*heat);                 // molten: bright enough to bloom
+  emit(col,mix(vec3(1.5,0.3,0.03),vec3(5.0,2.6,0.6),r.hot*r.hot*heat)*r.hot*heat*(0.35+0.9*heat));                 // molten: bright enough to bloom
   return col; }
 `;

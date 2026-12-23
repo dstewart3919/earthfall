@@ -107,7 +107,7 @@ const mat = new THREE.ShaderMaterial({ uniforms: { tRock, uSun: { value: new V3(
 void main(){ vO=position+aKind*3.7; vNo=normal; vHeat=aHeat; vKind=aKind; mat4 M=modelMatrix*instanceMatrix; mat3 M3=mat3(M); vVo=(cameraPosition-(M*vec4(position,1.0)).xyz)*M3; vLo=uSun*M3; gl_Position=projectionMatrix*viewMatrix*M*vec4(position,1.0); ` + LOG_V + `}`,
   fragmentShader: LOG_PARS_F + ROCK_GLSL + `varying vec3 vO, vNo, vVo, vLo; varying float vHeat, vKind;
 void main(){ ` + LOG_F + ` vec3 Vo=normalize(vVo), Lo=normalize(vLo); float layer=floor(vKind+0.5); Rk rk=rkMat(vO,normalize(vNo),Vo,Lo,layer,0.7,0.075);
-  gl_FragColor=vec4(rockLit(rk,Vo,Lo,layer,clamp(0.3+vHeat,0.0,1.0),0.1)+vec3(1.6,0.4,0.05)*vHeat*(1.0-rk.h)*step(1.5,layer),1.0); }` });
+  gl_FragColor=vec4(rockLit(rk,Vo,Lo,layer,clamp(0.3+vHeat,0.0,1.0),0.1)+vec3(1.6,0.4,0.05)*vHeat*(1.0-rk.h)*step(1.5,layer),1.0); gl_FragColor.a=1.0+gEm+0.8*vHeat; }` });
 const _m = new THREE.Matrix4(), _q = new THREE.Quaternion(), _p = new V3(), _sc = new V3();
 export class Debris {
   constructor(group, tGround, sun, CAP = CAP0) {

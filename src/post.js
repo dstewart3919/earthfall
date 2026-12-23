@@ -1,8 +1,9 @@
 // Rendering pipeline: scene -> atmosphere + clouds -> ship -> god rays + bloom -> lens flare + tone mapping.
 import * as THREE from 'three';
 import { W, WEATHER_GLSL } from './weather.js';
-import { tex as fireTex } from './fire.js';
-import { R, ATMO_TOP, MOBILE, V3, eye, sunDir, sunPos, state, noiseVolume } from './world.js';
+import { tex as fireTex, Fire } from './fire.js';
+import { Deform } from './deform.js';
+import { R, ATMO_TOP, MOBILE, V3, eye, sunDir, sunPos, state, clamp } from './world.js';
 
 const tri = new THREE.BufferGeometry();
 tri.setAttribute('position', new THREE.BufferAttribute(new Float32Array([-1, -1, 0, 3, -1, 0, -1, 3, 0]), 3));
@@ -30,10 +31,11 @@ float density(vec3 p, float c, float c0, float c1){ float h=(length(p)-c0)/(c1-c
   float n=texture(tNoise,p*0.013+vec3(uWt*0.02,0.0,uWt*0.013)).r*0.6+texture(tNoise,p*0.071+vec3(0.0,uWt*0.05,0.0)).r*0.4;   // the billows themselves churn
   float far=smoothstep(60.0,900.0,length(uEye)-R); return clamp((c*1.15+prof*0.2-mix(0.42,0.27,far)-n*mix(0.62,0.5,far))*mix(3.4,1.5,far),0.0,1.0)*prof; }   // softer, thinner edges from high up
 void main(){
-  vec3 col=texture(tColor,vUv).rgb; float dz=texture(tDepth,vUv).r;
+  vec4 src=texture(tColor,vUv); vec3 col=src.rgb; float em=max(src.a-1.0,0.0); float dz=texture(tDepth,vUv).r;
   vec3 rd=normalize(uCamZ+(vUv.x*2.0-1.0)*uCamX+(vUv.y*2.0-1.0)*uCamY);
   float tScene=dz>=0.99999?1e9:(pow(uLogFar+1.0,dz)-1.0)/dot(rd,normalize(uCamZ));
-  if(uAtmoK<0.001){ gl_FragColor=vec4(col,1.0); return; }
+  if(tScene>4e5) em*=smoothstep(0.12,0.3,acos(clamp(dot(rd,uSun),-1.0,1.0)));      // the sun has rays of its own
+  if(uAtmoK<0.001){ gl_FragColor=vec4(col,1.0+em); return; }
   float jit=fract(52.9829189*fract(dot(gl_FragCoord.xy,vec2(0.06711056,0.00583715)))+fract(uTime*7.0)*0.0);
   // ---- clouds: a shell of weather between 2.5 and 9.5 km, marched where the ray crosses it
   float eR=length(uEye), tca=-dot(uEye,rd);
@@ -80,7 +82,7 @@ void main(){
     float Isun=15.0*(gr.x>0.0 ? mix(1.0,0.5,smoothstep(40.0,600.0,length(uEye)-R))*(tScene>gr.x+25.0 ? 0.3 : 1.0) : 1.0);     // looking down from orbit: less haze over the ground, so burnt land reads dark; the limb keeps its glow
     col=mix(col,col*trans+Isun*(sR*bR*pR+sM*bM*pM),uAtmoK);
   }
-  gl_FragColor=vec4(col,1.0);
+  gl_FragColor=vec4(col,1.0+em);
 }`;
 const DOWN_FS = `uniform sampler2D t; uniform vec2 px; uniform float thr; varying vec2 vUv;
 void main(){ vec3 c=texture2D(t,vUv+px*vec2(-1,-1)).rgb+texture2D(t,vUv+px*vec2(1,-1)).rgb+texture2D(t,vUv+px*vec2(-1,1)).rgb+texture2D(t,vUv+px*vec2(1,1)).rgb; c*=0.25;
@@ -94,12 +96,27 @@ void main(){ vec2 d=(uSunUv-vUv); float len=length(d*vec2(uAspect,1.0)); vec2 st
   vec3 acc=vec3(0.0); float w=1.0; vec2 p=vUv; float n=fract(sin(dot(vUv,vec2(12.9898,78.233)))*43758.5453); p+=st*n;
   for(int i=0;i<${MOBILE ? 28 : 44};i++){ acc+=texture2D(t,p).rgb*w; w*=0.955; p+=st; }
   gl_FragColor=vec4(acc*uK*0.011,1.0); }`;
+/* Light shafts from anything that glows, after fx-lab's Volumetric Light (Codevember 2022 #1; the pass is index.html's
+   'rays', GPU Gems 3 ch.13). There, only the bare glowing colours are smeared outwards from the middle of the light, and
+   whatever stands in front of them cuts the shafts. Here the glowing colours come from the picture itself: every hot
+   material writes how much light it gives off (pom.js, gEm), so shafts follow the emission on their own. Molten cracks
+   throw long ones, and as the lava cools they shorten, redden and go out. */
+const EMIT_FS = `uniform sampler2D t; uniform vec2 px; varying vec2 vUv;
+vec3 e(vec2 p){ vec4 c=texture2D(t,p); float l=max(c.r,max(c.g,c.b)), k=max(c.a-1.0,0.0); return min(c.rgb*min(1.0,k/max(l,1e-3))*smoothstep(0.12,1.3,min(l,k))*vec3(1.0,0.80,0.9),vec3(3.2)); }
+void main(){ gl_FragColor=vec4((e(vUv+px*vec2(-1,-1))+e(vUv+px*vec2(1,-1))+e(vUv+px*vec2(-1,1))+e(vUv+px*vec2(1,1)))*0.25,1.0); }`;
+const SHAFT_FS = `uniform sampler2D t; uniform vec2 uLight; uniform float uDensity, uDecay, uK, uN, uAspect, uBal; varying vec2 vUv;
+void main(){ vec2 uv=vUv, d=(uv-uLight)*uDensity; d*=min(1.0,0.45/max(length(d*vec2(uAspect,1.0)),1e-4));      // never marched further than 0.45 of the screen, so the steps stay close together
+  vec2 dl=d/uN; float il=1.0, sum=0.0; vec3 acc=vec3(0.0); uv+=dl*(0.5-fract(52.9829189*fract(dot(gl_FragCoord.xy,vec2(0.06711056,0.00583715)))));
+  for(int i=0;i<32;i++){ if(float(i)>=uN) break; uv-=dl; acc+=texture2D(t,uv).rgb*il; sum+=il; il*=uDecay; }
+  float k=uK; if(uBal>0.0){ float g=0.0; for(int i=0;i<16;i++){ vec3 c=texture2D(t,vec2(float(i-(i/4)*4)+0.5,float(i/4)+0.5)*0.25).rgb; g+=min(c.r,1.0); } k/=1.0+uBal*g/16.0; }   // the more of the picture glows already, the weaker the shafts: they never wash it out
+  gl_FragColor=vec4(acc/max(sum,1.0)*k,1.0); }`;
 const FINAL_FS = `
+uniform sampler2D tShafts;
 uniform sampler2D tColor, tBloom, tRays, tBright; uniform vec2 uSunUv; uniform vec2 uPx; uniform float uAspect, uSunVis, uTime, uHeat, uExposure; varying vec2 vUv;
 vec3 aces(vec3 x){ return clamp((x*(2.51*x+0.03))/(x*(2.43*x+0.59)+0.14),0.0,1.0); }
 float ring(vec2 p, float r, float w){ return smoothstep(w,0.0,abs(length(p)-r)); }
 void main(){
-  vec3 c=texture2D(tColor,vUv).rgb+texture2D(tBloom,vUv).rgb*0.3+texture2D(tRays,vUv).rgb;
+  vec3 c=texture2D(tColor,vUv).rgb+texture2D(tBloom,vUv).rgb*0.3+texture2D(tRays,vUv).rgb+texture2D(tShafts,vUv).rgb;
   // sparkles: only the very brightest points (glints off metal and volcanic glass, white-hot rock) throw a small four-point star
   vec3 sp=vec3(0.0);
   for(int i=1;i<=5;i++){ float k=float(i), w=exp(-k*0.5); vec2 o=uPx*k*1.7;
@@ -132,7 +149,9 @@ export const Post = {
     this.down = mat(DOWN_FS, { t: { value: null }, px: { value: new THREE.Vector2() }, thr: { value: 0 } });
     this.up = mat(UP_FS, { t: { value: null }, tAdd: { value: null }, px: { value: new THREE.Vector2() } });
     this.rays = mat(RAYS_FS, { t: { value: null }, uSunUv: { value: new THREE.Vector2() }, uAspect: { value: 1 }, uK: { value: 0 } });
-    this.uF = { tColor: { value: null }, tBloom: { value: null }, tRays: { value: null }, tBright: { value: null }, uPx: { value: new THREE.Vector2() }, uSunUv: { value: new THREE.Vector2() }, uAspect: { value: 1 }, uSunVis: { value: 0 }, uTime: { value: 0 }, uHeat: { value: 0 }, uExposure: { value: 1 } };
+    this.emit = mat(EMIT_FS, { t: { value: null }, px: { value: new THREE.Vector2() } });
+    this.shaft = mat(SHAFT_FS, { t: { value: null }, uLight: { value: new THREE.Vector2() }, uDensity: { value: 1 }, uDecay: { value: 1 }, uK: { value: 1 }, uN: { value: 16 }, uBal: { value: 0 }, uAspect: { value: 1 } }); this.shaftK = 0;
+    this.uF = { tShafts: { value: null }, tColor: { value: null }, tBloom: { value: null }, tRays: { value: null }, tBright: { value: null }, uPx: { value: new THREE.Vector2() }, uSunUv: { value: new THREE.Vector2() }, uAspect: { value: 1 }, uSunVis: { value: 0 }, uTime: { value: 0 }, uHeat: { value: 0 }, uExposure: { value: 1 } };
     this.final = mat(FINAL_FS, this.uF);
     this.vis = 0; this.probe = new Float32Array(4 * 16); this.probeRT = new THREE.WebGLRenderTarget(4, 4, { type: THREE.FloatType, depthBuffer: false });
     this.probeMat = mat('uniform sampler2D t; uniform vec2 c; uniform vec2 s; varying vec2 vUv; void main(){ gl_FragColor=vec4(texture2D(t,c+(vUv-0.5)*s).rgb,1.0); }', { t: { value: null }, c: { value: new THREE.Vector2() }, s: { value: new THREE.Vector2() } });
@@ -143,7 +162,22 @@ export const Post = {
     this.scene = rt(w, h, 'tex'); this.lit = rt(w, h, true);
     this.chain = []; let cw = w >> 1, ch = h >> 1;
     for (let i = 0; i < 6 && cw > 8 && ch > 8; i++, cw >>= 1, ch >>= 1) this.chain.push(rt(cw, ch), rt(cw, ch));
-    this.raysRT = rt(w >> 2, h >> 2);
+    this.raysRT = rt(w >> 2, h >> 2); (this.sh || []).forEach(t => t.dispose()); this.sh = [0, 1, 2].map(() => rt(Math.max(8, w >> 2), Math.max(8, h >> 2)));
+  },
+  /** where the light comes from: from orbit (and once the planet is gone) its middle, so shafts stream outwards; from low down, the hottest hole in view */
+  source(camera) {
+    const put = p => { _w.copy(p).sub(eye).applyMatrix4(camera.matrixWorldInverse); if (_w.z > -1) return null; _w.applyMatrix4(camera.projectionMatrix); const x = _w.x * 0.5 + 0.5, y = _w.y * 0.5 + 0.5, off = Math.max(Math.abs(x - 0.5), Math.abs(y - 0.5)); return { x, y, k: 1 - clamp((off - 0.55) / 0.75, 0, 1) }; };
+    if (state.phase === 'gone' || eye.length() > R * 1.6) return put(_p.set(0, 0, 0));
+    let best = null, score = 0.0004; for (const c of Deform.list) { if (c.r < 1.5) continue; _p.set(c.x, c.y, c.z).multiplyScalar(R - Math.min(c.depth, 400) * 0.6); const s = Deform.heat(c, state.t) * c.r / (_p.distanceTo(eye) + 1); if (s <= score) continue; const q = put(_p); if (q && q.k > 0) { best = q; score = s; } }
+    return best;
+  },
+  shafts(camera, fx) {
+    const hot = state.phase !== 'alive' || Deform.list.length || Fire.burning > 0, L = hot ? this.source(camera) : null, was = this.shaftOn; this.shaftOn = !!(L && L.k > 0);
+    if (!this.shaftOn) { if (was !== false) { this.shaft.uniforms.uK.value = 0; this.shaft.uniforms.t.value = this.sh[0].texture; pass(this.shaft, this.sh[2]); } return; }
+    const [A, B, C] = this.sh, E = this.emit.uniforms, S = this.shaft.uniforms; E.t.value = this.lit.texture; E.px.value.set(1 / this.lit.width, 1 / this.lit.height); pass(this.emit, A);
+    S.uLight.value.set(L.x, L.y); S.uAspect.value = camera.aspect; const n = MOBILE ? 14 : 22;
+    S.t.value = A.texture; S.uDensity.value = 0.92; S.uDecay.value = Math.pow(0.2, 1 / n); S.uN.value = n; S.uK.value = 1; S.uBal.value = 0; pass(this.shaft, C);          // long, coarse strides
+    S.t.value = C.texture; S.uDensity.value = (0.92 / n) * 2.2; S.uDecay.value = 1; S.uN.value = 14; S.uK.value = L.k * SHAFTS * (state.mode === 'flight' ? 0.55 : 1); S.uBal.value = 5; pass(this.shaft, B); // then the gaps between them filled in
   },
   /** draw one frame. world: scene with the sky, sun and Earth; front: scene with the ship (drawn over the atmosphere) */
   render(world, front, camera, fx) {
@@ -177,8 +211,9 @@ export const Post = {
     const edge = on ? Math.max(0, 1 - Math.max(0, Math.max(Math.abs(sp.x), Math.abs(sp.y)) - 0.9) / 0.7) : 0;
     this.rays.uniforms.t.value = C[0].texture; this.rays.uniforms.uSunUv.value.copy(su); this.rays.uniforms.uAspect.value = camera.aspect; this.rays.uniforms.uK.value = edge * fx.rays;
     pass(this.rays, this.raysRT);
-    const F = this.uF; F.tColor.value = this.lit.texture; F.tBloom.value = C[1].texture; F.tBright.value = C[0].texture; F.uPx.value.set(1 / C[0].width, 1 / C[0].height); F.tRays.value = this.raysRT.texture; F.uAspect.value = camera.aspect; F.uSunVis.value = this.vis * fx.flare; F.uTime.value = state.t; F.uHeat.value = fx.heat; F.uExposure.value = fx.exposure;
+    this.shafts(camera, fx);
+    const F = this.uF; F.tShafts.value = this.sh[this.shaftOn ? 1 : 2].texture; F.tColor.value = this.lit.texture; F.tBloom.value = C[1].texture; F.tBright.value = C[0].texture; F.uPx.value.set(1 / C[0].width, 1 / C[0].height); F.tRays.value = this.raysRT.texture; F.uAspect.value = camera.aspect; F.uSunVis.value = this.vis * fx.flare; F.uTime.value = state.t; F.uHeat.value = fx.heat; F.uExposure.value = fx.exposure;
     pass(this.final, null);
   }
 };
-const _v = new V3();
+const _v = new V3(), _w = new V3(), _p = new V3(), SHAFTS = 2.1; // SHAFTS: how strong the shafts are

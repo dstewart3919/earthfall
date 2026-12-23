@@ -30,7 +30,7 @@ const rockMat = new THREE.ShaderMaterial({ uniforms: { tRock, uSun: Earth.U.uSun
 void main(){ ` + LOG_F + ` vec3 Vo=normalize(vVo), Lo=normalize(vLo); Rk rk=rkMat(vO,normalize(vNo),Vo,Lo,uKind,0.75,0.075); // rock-smasher material with parallax (pom.js)
   float lead=max(dot(normalize(vN),normalize(uVel)),0.0);                       // the face ploughing through the air glows
   vec3 col=rockLit(rk,Vo,Lo,uKind,clamp(0.35+uHot,0.0,1.0),0.12)+mix(vec3(2.5,0.5,0.06),vec3(4.0,2.4,1.0),lead)*pow(lead,1.5)*uHot*(0.5+0.9*(1.0-rk.h));
-  gl_FragColor=vec4(col,1.0); }` });
+  gl_FragColor=vec4(col,1.0+gEm+4.0*pow(lead,1.5)*uHot); }` });
 const rockGeos = [];
 function rockGeo() {
   if (!rockGeos.length) for (let i = 0; i < 4; i++) { const g = generateRock({ form: 'boulder', curve: 1, seed: 11 + i * 37, size: 2, detail: MOBILE ? 14 : 20, facets: 8 + i * 2, cut: 0.55, sharp: 0.7, lumps: 0.4, rough: 0.45, elong: 0.15 + 0.12 * i, flat: 0.15 });
@@ -278,7 +278,7 @@ const chunkMat = new THREE.ShaderMaterial({
   fragmentShader: LOG_PARS_F + Earth.GROUND_GLSL.replace('uniform vec3 uSun, uOff;', 'uniform vec3 uOff; vec3 gSun;').replace(/\buSun\b/g, 'gSun') + `
 uniform float uHot, uWarm; varying vec2 vUv; varying vec3 vQ, vNo, vVo, vLo; varying float vSkin, vBurn;
 void main(){ ` + LOG_F + ` gSun=normalize(vLo);
-  if(vSkin>0.5){ gl_FragColor=vec4(shadeGround(vUv,normalize(vNo),normalize(vQ),vQ*${R}.0,0.0,length(vVo),normalize(vVo),max(vSkin-1.0,0.0)*${R}.0,clamp(vBurn,0.0,1.0)),1.0); return; }
+  if(vSkin>0.5){ gl_FragColor=vec4(shadeGround(vUv,normalize(vNo),normalize(vQ),vQ*${R}.0,0.0,length(vVo),normalize(vVo),max(vSkin-1.0,0.0)*${R}.0,clamp(vBurn,0.0,1.0)),1.0); gl_FragColor.a=1.0+gEm; return; }
   // fracture faces: rock-smasher materials with parallax (pom.js), in layers by depth: broken crust, basalt, plates of
   // magma crust with molten cracks, and obsidian shot through with molten veins near the core. The cracks cool from white-orange to dull bronze.
   vec3 face=vec3(0.0);
@@ -287,7 +287,7 @@ void main(){ ` + LOG_F + ` gSun=normalize(vLo);
     Rk rk=rkMat(vQ,normalize(vNo),Vo,Lo,layer,4.0,0.08);
     float heat=clamp(uHot*1.1+uWarm*smoothstep(0.08,0.4,depth),0.0,1.0);
     face=rockLit(rk,Vo,Lo,layer,heat,0.06)+vec3(1.5,0.32,0.04)*uHot*smoothstep(0.03,0.5,depth)*(0.2+0.6*(1.0-rk.h))*step(0.5,layer); }
-  gl_FragColor=vec4(face,1.0); }`
+  gl_FragColor=vec4(face,1.0+gEm+1.5*uHot*smoothstep(0.03,0.5,1.0-length(vQ))*0.5); }`
 });
 /* The planet breaks the way rock-smasher breaks a rock (its fracture code, unmodified): Voronoi sites crowd
    round the point of impact, so shards are small there and big far away; and the first big pieces go on
