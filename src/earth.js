@@ -242,6 +242,7 @@ vec3 shadeGround(vec2 uv, vec3 N, vec3 up, vec3 localP, float h, float dist, vec
   // damage: scorched, glowing scars, and the cracks that open before the end
   vec4 sc=texture(tScar,uv);
   col=mix(col,col*0.12,clamp(sc.g*1.2,0.0,1.0)*(1.0-0.75*farHotK)*(1.0-water*(1.0-uCrack)));
+  if(sc.b>0.01 && uCrack<0.5){ float melt=sc.b*max(smoothstep(45.0,125.0,cut),smoothstep(0.15,0.75,sc.b)*0.85*step(cut,20.0))*(0.45+0.9*vno(up*260.0+uTime*0.12)); emit(col,mix(vec3(1.6,0.22,0.02),vec3(4.2,1.7,0.3),melt)*melt*1.5); }   // the floor of a fissure
   float lava=(1.0-water)*sc.r*(0.6+0.8*vno(up*220.0+uTime*0.2))*smoothstep(150.0,900.0,dist); // the orbit-scale glow; up close the craters light themselves
   emit(col,vec3(3.2,0.8,0.12)*lava*lava*(0.03+0.3*smoothstep(0.5,0.78,vno(up*70.0+uTime*0.03)))); // from orbit: veins of lava in a dark hole, not a white disc
   if(uCrack>0.001){
@@ -399,14 +400,15 @@ export function setHeat(craters, now) {
 export function restore() { Fire.reset(); Deform.clear(); tubes.clear(); U.uTun.value.forEach(v => v.set(0, 0, 0, 0)); resetScars(); roots.forEach(r => r.dispose()); queue = []; roots = FACES.map((_, f) => new Node(f, 0, -1, -1, null)); roots.forEach(r => r.build()); setHeat([], 0); }
 
 /* ---------- damage ---------- */
-export function scarAt(dir, radiusKm, heat = 1, scorch = 1) {
+/** molten (blue channel): this is a fissure, open to the melt below */
+export function scarAt(dir, radiusKm, heat = 1, scorch = 1, molten = 0) {
   const u = (Math.atan2(dir.y, dir.x) / (2 * Math.PI) + 0.5) * scar.width, v = (0.5 - Math.asin(clamp(dir.z, -1, 1)) / Math.PI) * scar.height;
   const ry = (radiusKm / (Math.PI * R)) * scar.height, rx = ry / Math.max(0.15, Math.sqrt(1 - dir.z * dir.z));
   scarCtx.globalCompositeOperation = 'lighter';
   for (const dx of [-scar.width, 0, scar.width]) {
     scarCtx.save(); scarCtx.translate(u + dx, v); scarCtx.scale(rx / ry, 1);
     const g = scarCtx.createRadialGradient(0, 0, 0, 0, 0, ry);
-    g.addColorStop(0, `rgba(${255 * heat | 0},${255 * scorch | 0},0,1)`); g.addColorStop(0.6, `rgba(${200 * heat | 0},${220 * scorch | 0},0,0.6)`); g.addColorStop(1, 'rgba(0,0,0,0)');
+    g.addColorStop(0, `rgba(${255 * heat | 0},${255 * scorch | 0},${255 * molten | 0},1)`); g.addColorStop(0.6, `rgba(${200 * heat | 0},${220 * scorch | 0},${190 * molten | 0},0.6)`); g.addColorStop(1, 'rgba(0,0,0,0)');
     scarCtx.fillStyle = g; scarCtx.beginPath(); scarCtx.arc(0, 0, ry, 0, 7); scarCtx.fill(); scarCtx.restore();
   }
   U.tScar.value.needsUpdate = true;
@@ -414,7 +416,7 @@ export function scarAt(dir, radiusKm, heat = 1, scorch = 1) {
 let coolAcc = 0;
 export function coolScars(dt) { // heat (red) fades, scorch (green) stays
   coolAcc += dt; if (coolAcc < 0.5) return; coolAcc = 0;
-  scarCtx.globalCompositeOperation = 'multiply'; scarCtx.fillStyle = 'rgb(232,255,255)'; scarCtx.fillRect(0, 0, scar.width, scar.height); U.tScar.value.needsUpdate = true;
+  scarCtx.globalCompositeOperation = 'multiply'; scarCtx.fillStyle = 'rgb(232,255,246)'; scarCtx.fillRect(0, 0, scar.width, scar.height); U.tScar.value.needsUpdate = true;
 }
 export function resetScars() { scarCtx.globalCompositeOperation = 'source-over'; scarCtx.fillStyle = '#000'; scarCtx.fillRect(0, 0, scar.width, scar.height); U.tScar.value.needsUpdate = true; }
 

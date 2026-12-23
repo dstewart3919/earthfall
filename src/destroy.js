@@ -124,6 +124,26 @@ const cyl = new THREE.CylinderGeometry(1, 1, 1, 6, 1, true);
 // a ship of the fleet: the Dagger model on its own node, sized in km
 function craft(km) { if (!Ship.model) return null; const n = new THREE.Group(), m = cloneModel(Ship.model); m.traverse(o => { o.frustumCulled = false; }); m.updateMatrixWorld(true); const box = new THREE.Box3().setFromObject(m), s = box.getSize(new V3()); n.add(m); m.position.set(0, 0, 0); n.scale.setScalar(km / Math.max(s.x, s.y, s.z)); group.add(n); return n; }
 const _hs = { cut: 0, rim: 0, burn: 0, r: 0 };
+/* The planet cracker does not dig: it splits the crust. Jagged fissures run out from where it strikes, fork as they go, and
+   are cut into the ground as they grow. No crater to speak of, and never a tunnel, however often one spot is hit. */
+function crackCrust(dir) {
+  if (shielded(dir)) { shieldHit(dir); return; } if (state.phase !== 'alive') return;
+  hitDir.copy(dir); state.shake = 1; shock(dir, 5200, [0.5, 1, 0.8]); shock(dir, 2600); fireball(dir, 420); Weather.hit(dir, 900); Fire.ignite(dir, 0.08, 1, state.t); hurt(1.25);
+  const turn0 = Math.random() * 6.28, side = new V3(dir.y, -dir.x, 0.05).cross(dir).normalize(), tips = [], n = 5;
+  for (let i = 0; i < n; i++) tips.push({ p: dir.clone(), h: side.clone().applyAxisAngle(dir, turn0 + (i + rand(-0.25, 0.25)) * 6.283 / n), left: rand(0.55, 1.0), w: 1, bend: 0 });
+  const STEP = 0.0105; let acc = 0;
+  items.push({ update(dt) { if (state.phase === 'gone') return false; acc += dt * 0.55; let k = 0; // radians a second
+    while (acc >= STEP && tips.length && k++ < 5) { acc -= STEP;
+      for (let i = tips.length - 1; i >= 0; i--) { const T = tips[i], ax = _a.copy(T.p).cross(T.h).normalize().clone();
+        if (Math.random() < 0.2) { const b = rand(0.35, 1.05) * (T.bend > 0 ? -1 : 1); T.h.applyAxisAngle(T.p, b); T.bend += b; } // it runs straight, then snaps to the other side
+        ax.copy(T.p).cross(T.h).normalize(); T.p.applyAxisAngle(ax, STEP).normalize(); T.h.applyAxisAngle(ax, STEP); T.left -= STEP; const thin = T.w * Math.min(1, T.left * 4 + 0.25), r = 30 + 32 * thin;
+        const off = ax.clone().multiplyScalar(r * 1.3 / R), wet = Earth.isSea(T.p) || Earth.isSea(_b.copy(T.p).add(off).normalize()) || Earth.isSea(_b.copy(T.p).sub(off).normalize());
+        if (wet) Earth.scarAt(T.p, r * 1.45, 0, 0, 1); // water holds no trench: the split sea bed glows up through it and fades
+        else { Deform.mold(T.p, r, 40 + 150 * thin, state.t); Earth.invalidate(T.p, r * 2.4 / R); Earth.scarAt(T.p, r * 1.5, 0.25, 0.3, 1); } if (!wet && Math.random() < 0.05) Fire.ignite(T.p, 0.02, 0.6, state.t);
+        if (T.w > 0.5 && Math.random() < 0.05) tips.push({ p: T.p.clone(), h: T.h.clone().applyAxisAngle(T.p, (Math.random() < 0.5 ? -1 : 1) * rand(0.6, 1.1)), left: T.left * rand(0.35, 0.6), w: T.w * 0.6, bend: 0 });
+        if (T.left <= 0) tips.splice(i, 1); } }
+    state.shake = Math.max(state.shake, 0.35); return tips.length > 0; } });
+}
 const _m4 = new THREE.Matrix4(), sst = x => x * x * (3 - 2 * x);
 const jitter = (dir, ang) => new V3().randomDirection().multiplyScalar(ang * Math.random()).add(dir).normalize();
 const later = (s, fn) => items.push({ update(dt) { if ((s -= dt) > 0) return; fn(); return false; } });
@@ -221,8 +241,8 @@ export const Weapons = {
   cracker(dir) {
     const m = new THREE.Mesh(new THREE.CylinderGeometry(1, 1, 1, 16, 1, true), glow(2, 6, 4)); m.frustumCulled = false; group.add(m);
     const from = dir.clone().multiplyScalar(R * 9), hit = dir.clone().multiplyScalar(R); let t = 0, fired = false;
-    items.push({ update(dt) { t += dt; const w = t < 2 ? 12 + t * 20 : 420 * Math.max(0, 1 - (t - 2) / 1.6); rel(m, _a.copy(from).lerp(hit, 0.5)); m.quaternion.setFromUnitVectors(new V3(0, 1, 0), dir); m.scale.set(w, R * 8, w); m.material.uniforms.uK.value = t < 2 ? 0.4 + 0.3 * Math.sin(t * 30) : 2;
-      if (t >= 2 && !fired) { fired = true; impactAt(dir, 1400, 1.25, 900); }
+    items.push({ update(dt) { t += dt; const w = t < 2 ? 12 + t * 14 : 95 * Math.max(0, 1 - (t - 2) / 1.2); rel(m, _a.copy(from).lerp(hit, 0.5)); m.quaternion.setFromUnitVectors(new V3(0, 1, 0), dir); m.scale.set(w, R * 8, w); m.material.uniforms.uK.value = t < 2 ? 0.4 + 0.3 * Math.sin(t * 30) : 2;
+      if (t >= 2 && !fired) { fired = true; crackCrust(dir); }
       if (t > 3.6) { group.remove(m); return false; } } });
   }
 };
