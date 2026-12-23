@@ -76,7 +76,12 @@ export const makeDeform = () => ({
   },
   tunnels: [],
   /** distance to the wall if point p (km, planet-centred) is inside a through-hole, else -1 */
-  inTunnel(p) { for (const c of this.tunnels) { const k = p.x * c.x + p.y * c.y + p.z * c.z, d = Math.hypot(p.x - c.x * k, p.y - c.y * k, p.z - c.z * k); if (d < c.rho) return c.rho - d; } return -1; },
+  inTunnel(p) { for (const c of this.tunnels) { const X = p.x - (c.ox || 0), Y = p.y - (c.oy || 0), Z = p.z - (c.oz || 0), k = X * c.x + Y * c.y + Z * c.z, end = c.s1 === undefined ? 1e9 : c.s1, d = Math.hypot(X - c.x * k, Y - c.y * k, Z - c.z * k), rho = c.drill ? c.rho * 0.8 : c.rho; if (d < rho && k < end) return Math.min(rho - d, end - k); } return -1; },
+  /** a straight shaft along any line, not only through the middle. o: the line's nearest point to the planet's centre, d: its
+      direction, rho: radius, s1: how far along the line it reaches, from o (km). mouths: where it opens on the ground */
+  drill(o, d, rho, s1, now) { const c = { drill: true, bore: true, ox: o.x, oy: o.y, oz: o.z, x: d.x, y: d.y, z: d.z, rho, r: rho, a: rho / R, depth: R, s1, t0: now, through: true, mouths: [] }; this.tunnels.push(c); this.version++; return c; },
+  /** open mouths of shafts in the sea: the water runs into them */
+  drains() { const out = []; for (const c of this.tunnels) if (c.mouths) for (const m of c.mouths) if (m.sea) out.push(m); return out; },
   /** ground change along a unit direction: out.cut (km lower), out.rim (km higher), out.burn (0..1 scorched), out.r (size of the crater that matters most, km) */
   sample(x, y, z, out) {
     out.cut = out.rim = out.burn = 0; out.r = 0; let soft = 0, stack = 0, sea = 1e9;

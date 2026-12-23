@@ -114,5 +114,8 @@ function update(t, dt) {
   mesh.scale.set(s, s, s * 0.97); mesh.rotation.z += dt * 0.04; mesh.position.copy(eye).negate();
   halo.scale.setScalar(s * 1.3); halo.position.copy(mesh.position); haloMat.uniforms.uK.value = 0.2 * fluid; halo.visible = fluid > 0.01;
 }
-return { CORE_R, start, stop, coolAt, update };
+/** the liquid core as it looks from the bottom of a shaft, before the planet has broken: same material, still molten */
+let seen = null; const view = () => { if (!seen) { seen = mat.clone(); seen.uniforms.tRock = tRock; Object.assign(seen.uniforms, SHADE); seen.uniforms.uSun.value = sunDir; seen.uniforms.uCool.value = 0; seen.uniforms.uAmp.value = 0; seen.side = THREE.DoubleSide; } return seen; };
+const tick = dt => { if (seen) seen.uniforms.uPh.value += dt * 1.2; };
+return { CORE_R, start, stop, coolAt, update, view, tick };
 }

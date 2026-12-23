@@ -41,10 +41,11 @@ function rockGeo() {
 }
 const light = new THREE.DirectionalLight(0xfff0dd, 3); if (B.first) group.add(light, light.target, new THREE.AmbientLight(0x334466, 0.6));
 
+const camQ = new THREE.Quaternion();
 function cameraUpdate(camera) {
   orbit.pitch = clamp(orbit.pitch, -1.45, 1.45); orbit.dist = clamp(orbit.dist, R * 1.25, R * 12);
   const cp = Math.cos(orbit.pitch); _a.set(Math.cos(orbit.yaw) * cp, Math.sin(orbit.yaw) * cp, Math.sin(orbit.pitch)).multiplyScalar(orbit.dist);
-  B.setEye(_a); camera.quaternion.setFromRotationMatrix(_m.lookAt(_a, _b.set(0, 0, 0), _b.set(0, 0, 1)));
+  B.setEye(_a); camera.quaternion.setFromRotationMatrix(_m.lookAt(_a, _b.set(0, 0, 0), _b.set(0, 0, 1))); camQ.copy(camera.quaternion);
 }
 function startOrbitFrom(p) { const d = p.clone().normalize(); orbit.yaw = Math.atan2(d.y, d.x) + 0.5; orbit.pitch = clamp(Math.asin(d.z) * 0.6 + 0.15, -1, 1); orbit.dist = R * 3.4; }
 /** point on the Earth under a screen ray (unit direction), or null */
@@ -69,7 +70,7 @@ const HEALTH = 5; // how much punishment the planet takes (1 = the old amount)
 // fire eats the ground (fire.js) and the one deformation record hands that to the terrain and the ship
 Deform.extra = (x, y, z) => Fire.meltAt(x, y, z);
 Fire.onMelt = (dir, ang) => { Deform.melted = true; Deform.maxCut = Math.max(Deform.maxCut, 120); Earth.invalidate(_a.set(dir.x, dir.y, dir.z), ang); };
-function hurt(amount) { if (state.phase !== 'alive') return; state.integ = Math.max(0, state.integ - amount / HEALTH); if (state.integ <= 0) { state.phase = 'cracking'; crackT = 0; Fire.eat = false; if (!plan) planFracture(); } }
+function hurt(amount) { if (state.phase !== 'alive') return; state.integ = Math.max(0, state.integ - amount / HEALTH); if (state.integ < 1e-6) { state.integ = 0; state.phase = 'cracking'; crackT = 0; Fire.eat = false; if (!plan) planFracture(); } }
 function shock(dir, size, col = [1, 0.6, 0.25]) {
   const m = new THREE.Mesh(new THREE.RingGeometry(0.965, 1, 96), glow(col[0] * 3, col[1] * 3, col[2] * 3)); m.quaternion.setFromUnitVectors(new V3(0, 0, 1), dir); group.add(m);
   const p = gnd(dir).addScaledVector(dir, R * 0.012); let t = 0;
@@ -269,6 +270,29 @@ const Weapons = {
   shield() { if (!shields.some(s => !s.dir)) raiseShield(null, Math.PI, 25, [0.5, 1.5, 2.4]); },
   dome(dir) { raiseShield(dir, 0.42, 30, [2.4, 0.8, 1.9]); },
   /** the planet cracker: a two-second charge, then everything goes */
+  /* Drill beam: the cracker's beam in purple. It cuts a straight shaft along your line of sight, through every layer. A line that
+     meets the core stops there, and nothing behind the core is touched; any other line comes out the far side. */
+  drill(dir) {
+    const RHO = 300, hit = gnd(dir), d = hit.clone().sub(eye).normalize(), o = hit.clone().addScaledVector(d, -hit.dot(d)), lim = R - RHO * 1.5; if (o.length() > lim) o.setLength(lim); // never just a scrape along the edge
+    const b2 = o.lengthSq(), core = b2 < Core.CORE_R ** 2, s0 = -Math.sqrt(R * R - b2), s1 = core ? -Math.sqrt(Core.CORE_R ** 2 - b2) : -s0, at = s => o.clone().addScaledVector(d, s);
+    const from = eye.clone().addScaledVector(_a.set(0, -1, 0).applyQuaternion(camQ), orbit.dist * 0.16).addScaledVector(_b.set(1, 0, 0).applyQuaternion(camQ), orbit.dist * 0.08); // where the beam comes from: just out of view, so it does not cover the picture
+    const beams = [0, 1].map(() => { const m = new THREE.Mesh(new THREE.CylinderGeometry(1, 1, 1, 20, 1, true), glow(1.25, 0.10, 3.0)); m.frustumCulled = false; group.add(m); return m; }), Y = new V3(0, 1, 0);
+    const lay = (m, p, q, w, k) => { const v = _c1.copy(q).sub(p), len = v.length(); m.visible = len > 1 && w > 0.5; if (!m.visible) return; rel(m, _c2.copy(p).addScaledVector(v, 0.5)); m.quaternion.setFromUnitVectors(Y, v.divideScalar(len)); m.scale.set(w, len, w); m.material.uniforms.uK.value = k; };
+    const entry = at(s0), CHARGE = 0.9, CUT = 0.8; let t = 0, tube = null, done = false, spark = 0;
+    const mouth = (n, out) => { // the ground breaks away round each end
+      const sea = Earth.isSea(n); tube.userData.c.mouths.push({ x: n.x, y: n.y, z: n.z, a: RHO / R, r: RHO, sea }); if (sea) B.Sea.hit(n, RHO); else { Deform.add(n, RHO * 1.7, RHO * 0.4, state.t, false, true).clear = true; Lava.hit(n, RHO * 1.7, 0.5); }
+      Earth.invalidate(n, RHO * 6 / R); Earth.scarAt(n, RHO * 1.7, 0.8, 0.8); Fire.ignite(n, 0.075, 1, state.t); shock(n, RHO * 7, [0.7, 0.15, 1.3]); Weather.hit(n, RHO * 1.3);
+      const D = state.phase === 'alive' ? rubble() : null; if (D) for (let k = 0; k < (MOBILE ? 9 : 16); k++) { const q = new V3().randomDirection().addScaledVector(n, 1.2).normalize(); D.spawn(_a.copy(n).multiplyScalar(R + 30).addScaledVector(q, RHO * 0.7), _e.copy(q).multiplyScalar(rand(out ? 160 : 90, out ? 460 : 300)), rand(25, 95), 1); } };
+    items.push({ update: dt => { t += dt; if (state.phase === 'gone' && !tube) { beams.forEach(m => group.remove(m)); return false; }
+      if (t < CHARGE) { lay(beams[0], from, hit, 10 + 22 * t, 0.5 + 0.35 * Math.sin(t * 45)); beams[1].visible = false; return; }
+      const cut = clamp((t - CHARGE) / CUT, 0, 1), fade = Math.max(0, 1 - Math.max(0, t - CHARGE - CUT - 0.5) / 0.7), w = RHO * 0.5 * fade * (1 + 0.1 * Math.sin(t * 60)), front = s0 + (s1 - s0) * cut;
+      if (!tube && !done) { if (shielded(dir)) { shieldHit(dir); done = true; t = Math.max(t, CHARGE + CUT + 0.5); } // a shield stops it at the ground
+        else { hitDir.copy(dir); const c = Deform.drill(o, d, RHO, s1, state.t); c.core = core ? Core.CORE_R : 0; tube = Earth.addTunnel(c); if (core) Earth.capTunnel(tube, Core.view()); Earth.reachTunnel(tube, s0); mouth(entry.clone().normalize(), false); state.shake = Math.max(state.shake, 0.6); hurt(0.5); } }
+      lay(beams[0], from, tube ? entry : hit, w, 1.6 * fade);
+      if (tube) { if (!done) { Earth.reachTunnel(tube, front); state.shake = Math.max(state.shake, 0.3); } lay(beams[1], entry, at(cut < 1 ? front : core ? s1 : -s0 + R * 5 * Math.min(1, (t - CHARGE - CUT) * 4)), w * 0.8, 1.6 * fade);
+        if (cut >= 1 && !done) { done = true; Earth.reachTunnel(tube, core ? s1 : 1e8); if (!core) mouth(at(-s0).normalize(), true); } }
+      if (fade <= 0) { beams.forEach(m => { group.remove(m); m.geometry.dispose(); }); return false; } } });
+  },
   cracker(dir) {
     if (state.phase === 'alive' && !plan && !shielded(dir)) { hitDir.copy(dir); planFracture(); } // the lines it will split along are worked out while it charges
     const m = new THREE.Mesh(new THREE.CylinderGeometry(1, 1, 1, 16, 1, true), glow(2, 6, 4)); m.frustumCulled = false; group.add(m);
@@ -333,7 +357,7 @@ const chunkMat = new THREE.ShaderMaterial({
   fragmentShader: LOG_PARS_F + Earth.GROUND_GLSL.replace('uniform vec3 uSun, uOff;', 'uniform vec3 uOff; vec3 gSun;').replace(/\buSun\b/g, 'gSun') + `
 ` + SHADE_F + `
 uniform float uHot, uWarm; varying vec2 vUv; varying vec3 vQ, vNo, vVo, vLo; varying float vSkin, vBurn;
-void main(){ ` + LOG_F + ` gSun=normalize(vLo); gShade=sunShade();
+void main(){ if(bored(vQ*${R}.0)) discard; ` + LOG_F + ` gSun=normalize(vLo);   // holes drilled through the planet go through its pieces gShade=sunShade();
   if(vSkin>0.5){ gl_FragColor=vec4(shadeGround(vUv,normalize(vNo),normalize(vQ),vQ*${R}.0,0.0,length(vVo),normalize(vVo),max(vSkin-1.0,0.0)*${R}.0,clamp(vBurn,0.0,1.0)),1.0); gl_FragColor.a=1.0+gEm; return; }
   // fracture faces: rock-smasher materials with parallax (pom.js), in layers by depth: broken crust, basalt, plates of
   // magma crust with molten cracks, and obsidian shot through with molten veins near the core. The cracks cool from white-orange to dull bronze.
@@ -437,7 +461,7 @@ function flashAt(off, size) { // sparks where a piece breaks
 function update(dt, camera) {
   state.shake = Math.max(0, state.shake - dt * 1.2);
   for (let i = items.length - 1; i >= 0; i--) if (items[i].update(dt) === false) items.splice(i, 1);
-  light.position.copy(sunDir).multiplyScalar(10); Earth.coolScars(dt); Earth.setHeat(Deform.list, state.t); if (state.phase !== 'gone') Fire.update(dt, state.t); else Fire.fade(dt); updateBlast(dt); if (state.phase === 'alive') flooding = Deform.flood(dt); if (flooding) for (const c of flooding) Earth.invalidate(_a.set(c.x, c.y, c.z), c.a * 2.2);
+  light.position.copy(sunDir).multiplyScalar(10); Core.tick(dt); Earth.coolScars(dt); Earth.setHeat(Deform.list, state.t); if (state.phase !== 'gone') Fire.update(dt, state.t); else Fire.fade(dt); updateBlast(dt); if (state.phase === 'alive') flooding = Deform.flood(dt); if (flooding) for (const c of flooding) Earth.invalidate(_a.set(c.x, c.y, c.z), c.a * 2.2);
   Smoke.update(dt, camera, innerHeight * Math.min(devicePixelRatio, 1.5), flooding); flooding = null; if (debris && state.phase !== 'gone') debris.update(dt, 4e8, groundR); // rubble thrown up by impacts falls back
   if (state.phase === 'cracking') {
     crackT += dt; state.crack = clamp(crackT / 5, 0, 1); prepare(dt); Fire.engulf(state.crack, state.t); state.shake = Math.max(state.shake, state.crack * 0.8);

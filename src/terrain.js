@@ -9,6 +9,7 @@ import { SEA_GLSL } from './sea.js';
 import { R, HEIGHT_EXAG, MOBILE, V3, sunDir, clamp, lerp, loadImage, imagePixels, LOG_PARS_V, LOG_V, LOG_PARS_F, LOG_F } from './world.js';
 
 export function makeTerrain(B, cfg) {
+const NT = 12; // holes through the planet at once
 const { eye, state, Deform, Fire } = B, fireTex = Fire.tex;
 
 const SEG = 32; // cells per patch side
@@ -107,7 +108,8 @@ const U = {
   tFire: { value: fireTex },
   // the planned break-up: first-level fracture sites, and the sites each of those pieces will break along (w = which piece)
   uS1: { value: Array.from({ length: 20 }, () => new V3()) }, uS2: { value: Array.from({ length: 100 }, () => new THREE.Vector4()) }, uN1: { value: 0 }, uN2: { value: 0 },
-  uTun: { value: Array.from({ length: 4 }, () => new THREE.Vector4()) }, // through-holes: axis, radius (km)
+  uTun: { value: Array.from({ length: NT }, () => new THREE.Vector4()) }, // through-holes and drilled shafts: axis, radius (km)
+  uTunO: { value: Array.from({ length: NT }, () => new THREE.Vector4(0, 0, 0, 1e9)) }, // a point on the axis, how far along it the hole reaches
   uCr: { value: Array.from({ length: NCR }, () => new THREE.Vector4()) }, uCrH: { value: Array.from({ length: NCR }, () => new THREE.Vector4()) },
   uCity: { value: new THREE.Vector4(-1.2908448330057671, 0.008436894333371027, 0.7792622402459056, 0.007669903939428124) },
   uSun: { value: sunDir }, uOff: { value: new V3() }, uEyeUp: { value: new V3() }, uTime: { value: 0 }, uCrack: { value: 0 }
@@ -134,6 +136,9 @@ float vno(vec3 p){ vec3 i=floor(p), f=fract(p); f=f*f*(3.0-2.0*f); vec4 m=mix(h4
 vec3 pits(vec3 p){ vec3 i=floor(p), f=p-i; vec4 r=h4(i); if(r.x<0.35) return vec3(0.0); float rr=0.14+0.2*r.y; vec3 c=vec3(0.5)+(vec3(r.z,r.w,fract(r.y*7.3))-0.5)*(1.0-2.5*rr), d=f-c; float t=length(d)/rr; if(t>1.25) return vec3(0.0);
   return d/(t*rr+1e-4)*(t<1.0 ? 0.62*t*smoothstep(1.0,0.8,t) : -0.5*smoothstep(1.25,1.05,t)*smoothstep(1.0,1.05,t))*(0.4+0.6*r.w); }
 #endif
+uniform vec4 uTun[${NT}], uTunO[${NT}];
+// is this point (km, planet-centred) inside a hole through the ground? Drilled ones have a ragged lip
+bool bored(vec3 P){ for(int i=0;i<${NT};i++){ vec4 t=uTun[i], o=uTunO[i]; if(t.w<=0.0) break; vec3 q=P-o.xyz; float k=dot(q,t.xyz); if(k>o.w) continue; float d=length(q-t.xyz*k); if(d<t.w && (o.w>1e8 || d<t.w*(0.76+0.24*vno(P/t.w*2.6)))) return true; } return false; }
 vec4 tri(float layer, vec3 p, vec3 w){ return texture(tGround,vec3(p.yz,layer))*w.x+texture(tGround,vec3(p.zx,layer))*w.y+texture(tGround,vec3(p.xy,layer))*w.z; }
 // glowing cracks: one float (uCrack) dissolves the crust along a cell pattern
 float crackLine(vec3 d){ vec3 p=d*9.0; vec3 i=floor(p), f=fract(p); float d1=9.0, d2=9.0;
@@ -323,8 +328,8 @@ vec3 shadeGround(vec2 uv, vec3 N, vec3 up, vec3 localP, float h, float dist, vec
   return col;
 }`;
 const FRAG = LOG_PARS_F + GROUND_GLSL + `
-varying vec2 vUv; varying vec3 vN, vP, vDir; varying float vH, vDist, vCut, vBurn; uniform vec3 uEyeUp; uniform vec4 uTun[4];
-void main(){ vec3 Pp=vP+uEyeUp; for(int i=0;i<4;i++){ vec4 t=uTun[i]; if(t.w>0.0 && length(Pp-t.xyz*dot(Pp,t.xyz))<t.w) discard; } // open ground over a hole
+varying vec2 vUv; varying vec3 vN, vP, vDir; varying float vH, vDist, vCut, vBurn; uniform vec3 uEyeUp; 
+void main(){ vec3 Pp=vP+uEyeUp; if(bored(Pp)) discard; // open ground over a hole
 ` + LOG_F + `
   vec3 N=normalize(vN); vec3 up=normalize(vP+uEyeUp);
   gl_FragColor=vec4(shadeGround(vUv,N,up,vP,vH,vDist,-normalize(vDir),vCut,vBurn),1.0); gl_FragColor.a=1.0+gEm; }`;
@@ -439,33 +444,57 @@ function invalidate(dir, ang) {
 }
 /* a hole clean through the planet: the terrain is opened at both ends (see uTun) and a tube of rock joins them */
 const tubes = new THREE.Group(); group.add(tubes);
-const tubeMat = new THREE.ShaderMaterial({ side: THREE.DoubleSide, uniforms: { uSun: U.uSun, uTime: U.uTime, uHeat: { value: 1 }, tGround: U.tGround },
-  vertexShader: LOG_PARS_V + `varying vec3 vPl, vN; void main(){ vPl=mat3(modelMatrix)*position; vN=mat3(modelMatrix)*normal; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0); ` + LOG_V + `}`,
-  fragmentShader: LOG_PARS_F + `uniform vec3 uSun; uniform float uTime, uHeat; uniform highp sampler2DArray tGround; varying vec3 vPl, vN;
+const tubeMat = new THREE.ShaderMaterial({ side: THREE.DoubleSide, uniforms: { uSun: U.uSun, uTime: U.uTime, uHeat: { value: 1 }, uPurple: { value: 0 }, uReach: { value: 1e9 }, uAx: { value: new V3() }, tGround: { value: null } },
+  vertexShader: LOG_PARS_V + `varying vec3 vPl, vN; void main(){ vPl=position; vN=normal; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0); ` + LOG_V + `}`,
+  fragmentShader: LOG_PARS_F + `uniform vec3 uSun; uniform vec3 uAx; uniform float uTime, uHeat, uPurple, uReach; uniform highp sampler2DArray tGround; varying vec3 vPl, vN;
 float vno(vec3 p){ vec3 i=floor(p), f=fract(p); f=f*f*(3.0-2.0*f); float n=dot(i,vec3(1.0,57.0,113.0)); vec4 a=fract(sin(vec4(n,n+1.0,n+57.0,n+58.0))*43758.5453), b=fract(sin(vec4(n+113.0,n+114.0,n+170.0,n+171.0))*43758.5453); vec4 m=mix(a,b,f.z); vec2 q=mix(m.xy,m.zw,f.y); return mix(q.x,q.y,f.x); }
-void main(){ ` + LOG_F + ` float depth=1.0-length(vPl)/${R}.0; vec3 n=-normalize(vN)*(gl_FrontFacing?-1.0:1.0);
+void main(){ float ahead=uReach-dot(vPl,uAx); if(ahead<0.0) discard; ` + LOG_F + ` float depth=1.0-length(vPl)/${R}.0; vec3 n=-normalize(vN)*(gl_FrontFacing?-1.0:1.0);
   vec3 w=pow(abs(normalize(vN)),vec3(4.0)); w/=w.x+w.y+w.z; vec3 q=vPl/900.0; float tx=texture(tGround,vec3(q.yz,4.0)).a*w.x+texture(tGround,vec3(q.zx,4.0)).a*w.y+texture(tGround,vec3(q.xy,4.0)).a*w.z;
   float band=0.5+0.5*sin(depth*${R}.0*0.012+tx*4.0); vec3 rock=mix(vec3(0.20,0.15,0.11),vec3(0.075,0.062,0.058),band)*(0.5+1.1*tx);
   float coreK=smoothstep(0.455,0.475,depth), molten=smoothstep(0.38,0.44,depth)*(1.0-coreK); rock=mix(rock,vec3(0.30,0.29,0.28)*(0.6+0.8*tx),coreK);
   vec3 col=rock*(max(dot(n,uSun),0.0)*1.6+0.2)+vec3(1.7,0.42,0.06)*molten*(0.6+0.5*vno(vPl*0.02+uTime*0.2));
-  col+=vec3(1.6,0.42,0.06)*uHeat*(0.05+0.6*smoothstep(0.45,0.8,vno(vPl*0.006+vec3(0.0,0.0,uTime*0.15))))*(0.3+0.7*tx);   // fresh walls glow, in flowing streaks
+  col+=vec3(2.6,0.5,5.2)*uPurple*(exp(-ahead/500.0)*step(uReach,1e8)*2.0+0.35*smoothstep(0.35,0.75,vno(vPl*0.008+uTime*0.4)));   // the drill's own glow, brightest where it is cutting
+  col+=mix(vec3(1.6,0.42,0.06),vec3(1.1,0.22,1.7),clamp(uPurple*1.5,0.0,1.0))*uHeat*(0.05+0.6*smoothstep(0.45,0.8,vno(vPl*0.006+vec3(0.0,0.0,uTime*0.15))))*(0.3+0.7*tx);   // fresh walls glow, in flowing streaks
   gl_FragColor=vec4(col,1.0); }` });
-function addTunnel(c) {
-  const i = tubes.children.length; if (i >= 4) return;
-  const L = Math.sqrt(Math.max(1, (R - 0.05 * c.rho) ** 2 - c.rho * c.rho));
-  const m = new THREE.Mesh(new THREE.CylinderGeometry(c.rho, c.rho, 2 * L, 64, 40, true), tubeMat); m.quaternion.setFromUnitVectors(new V3(0, 1, 0), new V3(c.x, c.y, c.z)); m.frustumCulled = false; m.userData.c = c; tubes.add(m);
-  U.uTun.value[i].set(c.x, c.y, c.z, c.rho);
-  const d = new V3(c.x, c.y, c.z); Deform.add(d.clone().negate(), c.rho * 1.5, c.rho * 0.5, c.t0); // the far mouth breaks out in a crater
-  invalidate(d, (c.r * 2.7) / R); invalidate(d.negate(), (c.rho * 4) / R);
+/* the tube's own shape: a rough, broken wall, from ground to ground (or to the core), built round the line it was cut along */
+const AROUND = 56, ALONG = 44, _q0 = new V3(), _p0 = new V3();
+function shape(m) {
+  const c = m.userData.c, ax = new V3(c.x, c.y, c.z), o = new V3(c.ox || 0, c.oy || 0, c.oz || 0), e1 = new V3(ax.y, -ax.x, 0.1).cross(ax).normalize(), e2 = new V3().crossVectors(ax, e1), pos = m.geometry.attributes.position.array, core = c.core || 0;
+  const end = (q, sign) => { const q2 = q.lengthSq(); if (!c.drill) return sign * Math.sqrt(Math.max(1, (R - 0.05 * c.rho) ** 2 - q2)); let s = sign * Math.sqrt(Math.max(0, R * R - q2)); for (let i = 0; i < 4; i++) { _p0.copy(q).addScaledVector(ax, s).normalize(); const r = R + clamp(heightAt(_p0.x, _p0.y, _p0.z, c.rho * 0.1), -R * 0.4, 80); s = sign * Math.sqrt(Math.max(0, r * r - q2)); } return s; };
+  for (let a = 0; a <= AROUND; a++) { const th = a / AROUND * Math.PI * 2, C = Math.cos(th), S = Math.sin(th); _q0.copy(o).addScaledVector(e1, C * c.rho).addScaledVector(e2, S * c.rho); const s0 = end(_q0, -1), s1 = core ? -Math.sqrt(Math.max(0, core * core - _q0.lengthSq())) + 30 : end(_q0, 1);
+    for (let b = 0; b <= ALONG; b++) { const s = s0 + (s1 - s0) * b / ALONG, f = 2.1 / c.rho; _p0.copy(_q0).addScaledVector(ax, s); const n = vnoise(_p0.x * f + 5, _p0.y * f, _p0.z * f) * 0.7 + vnoise(_p0.x * f * 2.7, _p0.y * f * 2.7 + 9, _p0.z * f * 2.7) * 0.3, g = c.rho * 0.42 * n; _p0.addScaledVector(e1, C * g).addScaledVector(e2, S * g); const k = (a * (ALONG + 1) + b) * 3; pos[k] = _p0.x; pos[k + 1] = _p0.y; pos[k + 2] = _p0.z; } }
+  m.geometry.attributes.position.needsUpdate = true; m.geometry.computeVertexNormals(); c.ver = Deform.version;
 }
+let nextTun = 0, checkT = 0; const slots = new Array(NT).fill(null);
+function addTunnel(c) {
+  const i = nextTun++ % NT; if (slots[i]) { const old = slots[i]; Deform.tunnels = Deform.tunnels.filter(q => q !== old.userData.c); [old, old.userData.cap].forEach(q => { if (q) { tubes.remove(q); q.geometry.dispose(); } }); } // the oldest hole closes to make room
+  const idx = []; for (let a = 0; a < AROUND; a++) for (let b = 0; b < ALONG; b++) { const p = a * (ALONG + 1) + b, q = p + ALONG + 1; idx.push(p, q, p + 1, q, q + 1, p + 1); }
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(new Float32Array((AROUND + 1) * (ALONG + 1) * 3), 3)); g.setIndex(idx);
+  const mat = tubeMat.clone(); Object.assign(mat.uniforms, { uSun: U.uSun, uTime: U.uTime, tGround: U.tGround }); mat.uniforms.uAx.value.set(c.x, c.y, c.z);
+  const m = new THREE.Mesh(g, mat); m.frustumCulled = false; m.userData.c = c; slots[i] = m; tubes.add(m); shape(m);
+  U.uTun.value[i].set(c.x, c.y, c.z, c.rho); U.uTunO.value[i].set(c.ox || 0, c.oy || 0, c.oz || 0, c.drill ? c.s1 : 1e9); c.slot = i;
+  if (c.drill) return m;
+  const d = new V3(c.x, c.y, c.z); Deform.add(d.clone().negate(), c.rho * 1.5, c.rho * 0.5, c.t0); // the far mouth breaks out in a crater
+  invalidate(d, (c.r * 2.7) / R); invalidate(d.negate(), (c.rho * 4) / R); return m;
+}
+/** a patch of the core, seen at the bottom of a shaft that stops there. mat: the core's own material (core.js) */
+function capTunnel(m, mat) {
+  const c = m.userData.c, ax = new V3(c.x, c.y, c.z), o = new V3(c.ox, c.oy, c.oz), e1 = new V3(ax.y, -ax.x, 0.1).cross(ax).normalize(), e2 = new V3().crossVectors(ax, e1), pos = [], idx = [], K = 14, A = 40;
+  for (let r = 0; r <= K; r++) for (let a = 0; a <= A; a++) { const w = r / K * c.rho * 1.6, th = a / A * 6.2832; _q0.copy(o).addScaledVector(e1, Math.cos(th) * w).addScaledVector(e2, Math.sin(th) * w); const l = _q0.length(); if (l > c.core * 0.999) _q0.multiplyScalar(c.core * 0.999 / l); _q0.addScaledVector(ax, -Math.sqrt(Math.max(0, c.core * c.core - _q0.lengthSq()))); pos.push(_q0.x / c.core, _q0.y / c.core, _q0.z / c.core); }
+  for (let r = 0; r < K; r++) for (let a = 0; a < A; a++) { const p = r * (A + 1) + a, q = p + A + 1; idx.push(p, p + 1, q, q, p + 1, q + 1); }
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(pos.slice(), 3)); g.setIndex(idx); const cap = new THREE.Mesh(g, mat); cap.scale.setScalar(c.core); cap.frustumCulled = false; m.userData.cap = cap; tubes.add(cap);
+}
+/** how far along its line a shaft has got so far (while it is being drilled) */
+function reachTunnel(m, s) { const c = m.userData.c; if (slots[c.slot] !== m) return; U.uTunO.value[c.slot].w = s; m.material.uniforms.uReach.value = s; if (m.userData.cap) m.userData.cap.visible = s >= c.s1; }
 /** set which craters glow (called every frame by the game) */
 function setHeat(craters, now) {
-  tubes.position.copy(eye).negate(); tubes.updateMatrixWorld(true); tubeMat.uniforms.uHeat.value = tubes.children.length ? Math.max(0.2, ...tubes.children.map(m => Deform.heat(m.userData.c, now))) : 0;
+  tubes.position.copy(eye).negate(); for (const m of slots) if (m) { const c = m.userData.c, u = m.material.uniforms; u.uHeat.value = Math.max(0.2, Deform.heat(c, now)); u.uPurple.value = c.drill ? Math.exp(-(now - c.t0) / 5) : 0; }
+  if (now - checkT > 0.12 || now < checkT) { checkT = now; const m = slots.find(m => m && m.userData.c.drill && m.userData.c.ver !== Deform.version); if (m) shape(m); } // the ground at a mouth has moved: the tube follows it
   const hot = craters.map(c => ({ c, h: Deform.heat(c, now) })).filter(o => o.h > 0.004).sort((p, q) => q.h * q.c.r - p.h * p.c.r).slice(0, NCR);
   for (let i = 0; i < NCR; i++) { const o = hot[i]; if (o) { U.uCr.value[i].set(o.c.x, o.c.y, o.c.z, o.c.a); U.uCrH.value[i].x = o.h; } else U.uCrH.value[i].x = 0; }
 }
 /** put the planet back as it was */
-function restore() { Fire.reset(); B.Lava.clear(); B.Sea.clear(); Deform.clear(); tubes.clear(); U.uTun.value.forEach(v => v.set(0, 0, 0, 0)); resetScars(); roots.forEach(r => r.dispose()); queue = []; roots = FACES.map((_, f) => new Node(f, 0, -1, -1, null)); roots.forEach(r => r.build()); setHeat([], 0); }
+function restore() { Fire.reset(); B.Lava.clear(); B.Sea.clear(); Deform.clear(); tubes.children.forEach(m => m.geometry.dispose()); tubes.clear(); slots.fill(null); nextTun = 0; U.uTun.value.forEach(v => v.set(0, 0, 0, 0)); U.uTunO.value.forEach(v => v.set(0, 0, 0, 1e9)); resetScars(); roots.forEach(r => r.dispose()); queue = []; roots = FACES.map((_, f) => new Node(f, 0, -1, -1, null)); roots.forEach(r => r.build()); setHeat([], 0); }
 
 /* ---------- damage ---------- */
 /** molten (blue channel): this is a fissure, open to the melt below */
@@ -511,5 +540,5 @@ async function init(onProgress) {
   roots = FACES.map((_, f) => new Node(f, 0, -1, -1, null)); roots.forEach(r => r.build());
   return { cloud };
 }
-return { init, sampleGround, isSea, heightAt, setSurface, groundAt, altitude, U, GROUND_GLSL, group, stats, update, settle, invalidate, addTunnel, setHeat, restore, scarAt, coolScars, resetScars };
+return { init, sampleGround, isSea, heightAt, setSurface, groundAt, altitude, U, GROUND_GLSL, group, stats, update, settle, invalidate, addTunnel, capTunnel, reachTunnel, setHeat, restore, scarAt, coolScars, resetScars };
 }
