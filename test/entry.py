@@ -1,0 +1,10 @@
+# re-entry: the ship from behind, the side, the front and below, then a falling asteroid and a meteor seen close
+await ef('''(()=>{ const S=__ef.Ship, f=S.followCamera; window.__view=null; S.followCamera=function(dt,up){ f.call(S,dt,up); if(!window.__view) return; const [r,u,b]=window.__view, V=__ef.V3, p=new V().copy(S.pos).addScaledVector(S.r,r).addScaledVector(S.u,u).addScaledVector(S.f,b); S.camPos.copy(p); const z=new V().copy(p).sub(S.pos).normalize(), x=new V().crossVectors(S.u,z).normalize(), y=new V().crossVectors(z,x); const M=[x.x,x.y,x.z,y.x,y.y,y.z,z.x,z.y,z.z], t=M[0]+M[4]+M[8]; let q; if(t>0){const s=.5/Math.sqrt(t+1); q=[(M[5]-M[7])*s,(M[6]-M[2])*s,(M[1]-M[3])*s,.25/s];} else if(M[0]>M[4]&&M[0]>M[8]){const s=2*Math.sqrt(1+M[0]-M[4]-M[8]); q=[.25*s,(M[3]+M[1])/s,(M[6]+M[2])/s,(M[5]-M[7])/s];} else if(M[4]>M[8]){const s=2*Math.sqrt(1+M[4]-M[0]-M[8]); q=[(M[3]+M[1])/s,.25*s,(M[7]+M[5])/s,(M[6]-M[2])/s];} else {const s=2*Math.sqrt(1+M[8]-M[0]-M[4]); q=[(M[6]+M[2])/s,(M[7]+M[5])/s,.25*s,(M[1]-M[3])/s];} S.camQ.set(...q); }; })()''')
+await ef('__ef.place(38,-60,48)'); await ef('__ef.Ship.throttle=1;__ef.Ship.boost=true;__ef.Ship.speed=11')
+async def view(v,n):
+    await ef('window.__view='+v); await steps(4); await ef('__ef.settle()'); await shot(n)
+await steps(150); await ef('__ef.settle()'); await shot('r0'); print(await ef('JSON.stringify([__ef.Ship.heat,__ef.Ship.glow,__ef.Ship.belly,__ef.Ship.speed,__ef.Ship.alt])'))
+await view('[0.13,0.03,0.0]','r1'); await view('[0.09,0.05,0.11]','r2'); await view('[0.10,-0.07,-0.06]','r3')
+await ef("window.__view=null;__ef.setMode('destroy')"); await ef('__ef.Destroy.orbit.dist=6371*2.3'); await steps(10); await ef('__ef.settle()')
+D="(function(lat,lon){return new __ef.V3(Math.cos(lat*Math.PI/180)*Math.cos(lon*Math.PI/180),Math.cos(lat*Math.PI/180)*Math.sin(lon*Math.PI/180),Math.sin(lat*Math.PI/180))})"
+await ef("__ef.Destroy.Weapons.asteroid("+D+"(30,-75))"); await steps(61,1/30); await shot('r4'); await steps(6,1/30); await shot('r5')

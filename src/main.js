@@ -137,7 +137,7 @@ function step(dt) {
   // stars fade in daylight air; the flare and rays follow how much sun reaches the lens
   const alt = Math.max(0, eye.length() - R), air = Math.exp(-alt / 30) * state.atmoK, day = sstep(-0.1, 0.2, eye.clone().normalize().dot(sunDir));
   sky.material.uniforms.uK.value = 1 - 0.97 * air * day;
-  fx.sunAngR = SUN_R / eye.distanceTo(sunPos); fx.heat = Ship.heat;
+  fx.sunAngR = SUN_R / eye.distanceTo(sunPos); fx.heat = state.mode === 'flight' ? Ship.heat * 0.3 : 0;
   const facing = Math.max(0, _up.set(0, 0, -1).applyQuaternion(camera.quaternion).dot(_e2.subVectors(sunPos, eye).normalize()));
   fx.exposure = (1.0 - 0.25 * air * day) / (1 + Math.pow(fx.sunAngR * 11 * facing, 2)); // the eye adapts near the sun
   for (const w of WORLDS) { w.Lava.update(dt, renderer); w.Sea.update(dt, renderer); }
@@ -165,6 +165,7 @@ async function warmUp() {
     for (const o of kit.children) o.visible = false; for (const o of [...kit.children]) { o.visible = true; const t = renderer.getRenderTarget(); renderer.setRenderTarget(rt); renderer.render(sc, cam); renderer.setRenderTarget(t); o.visible = false; await nap(); }
     kit.children[0].visible = true; Shadow.warm(renderer, sc); w.end.warmDone(); await nap(); w.Lava.warm(renderer); await nap(); w.Sea.warm(renderer); await nap();
   }
+  await Ship.warm(renderer, cam, rt);
   rt.dispose();
 }
 async function start() {

@@ -1,9 +1,10 @@
 // The Obsidian Dagger (model from rig-motion-lab) and how it flies.
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { R, V3, eye, sunDir, state, clamp, lerp, sstep, LOG_PARS_V, LOG_V, LOG_PARS_F, LOG_F, GLOW } from './world.js';
+import { R, V3, eye, sunDir, state, clamp, lerp, sstep} from './world.js';
 import { EARTH, WORLDS, worldAt } from './worlds.js';
 import { makeThrust } from './thrust.js';
+import { makeEntry, heatHull } from './entry.js';
 
 export const scene = new THREE.Scene(); // drawn after the atmosphere, so the ship is never hazed over
 const sunLight = new THREE.DirectionalLight(0xfff2e0, 3.2), fill = new THREE.HemisphereLight(0x6f8fc0, 0x20242c, 0.9);
@@ -11,31 +12,20 @@ scene.add(sunLight, sunLight.target, fill);
 const holder = new THREE.Group(), tilt = new THREE.Group(); holder.add(tilt); scene.add(holder);
 const M = 0.001; // model metres -> km
 
-// re-entry plasma: an additive shell that follows the ship
-const heatMat = new THREE.ShaderMaterial({
-  uniforms: { uHeat: { value: 0 }, uTime: { value: 0 } }, transparent: true, depthWrite: false, ...GLOW, side: THREE.DoubleSide,
-  vertexShader: LOG_PARS_V + `varying vec3 vP, vN, vV; void main(){ vP=position; vN=normalMatrix*normal; vec4 mv=modelViewMatrix*vec4(position,1.0); vV=-mv.xyz; gl_Position=projectionMatrix*mv; ` + LOG_V + `}`,
-  fragmentShader: LOG_PARS_F + `varying vec3 vP, vN, vV; uniform float uHeat, uTime; void main(){ ` + LOG_F + `
-    float rim=pow(1.0-abs(dot(normalize(vN),normalize(vV))),1.2);
-    float fl=0.75+0.25*sin(uTime*31.0+vP.z*9.0+vP.x*13.0);
-    float nose=smoothstep(0.6,-1.0,vP.z);
-    gl_FragColor=vec4(mix(vec3(1.0,0.3,0.05),vec3(1.0,0.8,0.55),nose)*rim*rim*fl*uHeat*(0.15+nose)*1.4,1.0); }`
-});
-let jets, shell;
+let jets, entry, skin; // engines (thrust.js), re-entry fire and the glow of the hull (entry.js)
 
 export const Ship = {
   pos: new V3(), q: new THREE.Quaternion(), f: new V3(), u: new V3(), r: new V3(),
   speed: 0, throttle: 0, boost: false, alt: 0, heat: 0, landed: true,
   stick: { x: 0, y: 0 }, auto: null, // 'launch' | 'return' | null
-  at: EARTH, camPos: new V3(), camQ: new THREE.Quaternion(), push: 0, burn: 0.35, bank: 0, pitchVis: 0, ready: false,
+  at: EARTH, camPos: new V3(), camQ: new THREE.Quaternion(), push: 0, burn: 0.35, glow: 0, belly: 0, bank: 0, pitchVis: 0, ready: false,
 
   async init(onProgress) {
     const g = await new GLTFLoader().loadAsync('assets/dagger.glb'); onProgress();
     const model = g.scene; model.scale.setScalar(M); model.rotation.y = NOSE_TURN;
     model.traverse(o => { if (o.isMesh) { o.frustumCulled = false; if (o.material) { o.material.envMapIntensity = 0.6; } } });
     tilt.add(model); this.model = model;
-    jets = makeThrust(0.35); { const g = new THREE.Group(); g.scale.copy(model.scale); g.rotation.copy(model.rotation); g.add(jets); tilt.add(g); } // beside the model, not in it: the fleet's copies get their own
-    shell = new THREE.Mesh(new THREE.SphereGeometry(1, 20, 14), heatMat); shell.scale.set(0.04, 0.009, 0.046); shell.position.z = -0.004; tilt.add(shell);
+    jets = makeThrust(0.35); { const g = new THREE.Group(); g.scale.copy(model.scale); g.rotation.copy(model.rotation); entry = makeEntry('ship'); skin = heatHull(model); g.add(jets, entry.mesh); tilt.add(g); } // beside the model, not in it: the fleet's copies get their own
     this.reset(); this.ready = true;
   },
   reset() {
@@ -44,7 +34,7 @@ export const Ship = {
     // face roughly toward the sun so it is in view at the start
     const fwd = new V3().copy(sunDir).addScaledVector(up, -sunDir.dot(up)).normalize().applyAxisAngle(up, -0.5);
     this.q.setFromRotationMatrix(new THREE.Matrix4().lookAt(new V3(), fwd, up));
-    this.speed = 0; this.throttle = 0; this.landed = true; this.auto = null; this.heat = 0; this.axes(); this.snapCamera();
+    this.speed = 0; this.throttle = 0; this.landed = true; this.auto = null; this.heat = 0; this.glow = 0; this.axes(); this.snapCamera();
   },
   axes() { this.f.set(0, 0, -1).applyQuaternion(this.q); this.u.set(0, 1, 0).applyQuaternion(this.q); this.r.set(1, 0, 0).applyQuaternion(this.q); },
   /** top speed grows with altitude, so the same throttle works on the deck and between worlds (km/s) */
@@ -149,14 +139,15 @@ export const Ship = {
   },
   followCamera(dt, up) {
     holder.position.subVectors(this.pos, eye); holder.quaternion.copy(this.q);
-    tilt.rotation.set(this.pitchVis, 0, -this.bank * 0.7, 'YXZ');
+    this.belly += ((this.f.dot(up) < 0.12 ? 0.27 * Math.min(1, this.heat * 1.6) : 0) - this.belly) * (1 - Math.exp(-dt * 1.2)); // coming down through the fire it holds its nose up and takes the heat on its belly
+    tilt.rotation.set(this.pitchVis + this.belly, 0, -this.bank * 0.7, 'YXZ');
     const sp = clamp(this.speed / Math.max(this.vmax(Math.max(this.alt, 0)), 0.01), 0, 3);
-    heatMat.uniforms.uHeat.value = this.heat; heatMat.uniforms.uTime.value = state.t;
+    
     // engines: parked, idling, cruising, boosting (the lab's own steps), eased so they spool up and down
     this.burn += ((this.landed ? 0.35 : 0.85 + 0.75 * Math.min(1, this.push) + 0.6 * Math.max(0, this.push - 1)) - this.burn) * (1 - Math.exp(-dt * 4));
-    if (jets) { jets.power(this.burn); shell.visible = this.heat > 0.01; }
+    if (jets) { jets.power(this.burn); entry.set(this.heat); entry.bend(Math.tan(this.belly)); this.glow += (this.heat - this.glow) * (1 - Math.exp(-dt * (this.heat > this.glow ? 0.9 : 0.16))); skin(this.glow); } // the skin heats behind the air and stays hot after it
     // chase camera
-    const back = 0.19 + sp * 0.03, want = _a.copy(this.pos).addScaledVector(this.f, -back).addScaledVector(this.u, 0.05);
+    const back = 0.19 + sp * 0.03 + this.glow * 0.05, want = _a.copy(this.pos).addScaledVector(this.f, -back).addScaledVector(this.u, 0.05 + this.glow * 0.035); // a little further out in the fire, to see it
     const k = 1 - Math.exp(-dt * 9); this.camPos.lerp(want, this.landed || dt === 0 ? 1 : 1); // rigid follow keeps the ship steady at any speed
     this.camQ.slerp(_q.setFromRotationMatrix(_m.lookAt(want, _b.copy(this.pos).addScaledVector(this.f, 0.6), this.u)), k);
     const w = this.at, ca = w.state.phase === 'gone' ? 1 : w.altitude(this.camPos); if (ca < 0.004 && !(this.sh && this.sh.inside)) this.camPos.addScaledVector(up, 0.004 - ca);
@@ -171,6 +162,9 @@ export const Ship = {
   /** the ground may have changed under the ship (damage from destroy mode): sit on it, or stay clear of it */
   reground() { const up = _up.copy(this.pos).sub(this.at.C).normalize(), a = this.at.altitude(this.pos); if (this.landed || a < GEAR) this.pos.addScaledVector(up, GEAR - a); this.snapCamera(); },
   snapCamera() { this.axes(); this.camPos.copy(this.pos).addScaledVector(this.f, -0.19).addScaledVector(this.u, 0.05); this.camQ.setFromRotationMatrix(_m.lookAt(this.camPos, _b.copy(this.pos).addScaledVector(this.f, 0.6), this.u)); },
+  /** draw the fire of re-entry once, out of sight, so its shaders are ready before they are needed (main.js, warmUp) */
+  async warm(renderer, cam, rt) { const seen = holder.visible, was = renderer.getRenderTarget(); holder.visible = true; entry.set(1); renderer.setRenderTarget(rt); const built = renderer.compileAsync(scene, cam); entry.set(this.heat); holder.visible = seen; renderer.setRenderTarget(was); try { await built; } catch (e) { /* built when first needed */ }
+    const on = holder.visible; holder.visible = true; entry.set(1); const t = renderer.getRenderTarget(); renderer.setRenderTarget(rt); renderer.render(scene, cam); renderer.setRenderTarget(t); entry.set(this.heat); holder.visible = on; },
   setVisible(v) { holder.visible = v; },
   /** where am I? a short label for the HUD */
   regime() { const a = this.alt, sh = this.sh; if (sh && sh.inside) return sh.core && sh.c.s1 - sh.k < 200 ? 'At the core' : 'In a shaft'; if (this.at.airless) return this.landed ? 'Landed on the ' + this.at.title : a < 100 ? this.at.title + ', low pass' : a < 5000 ? this.at.title + ' orbit' : 'Deep space'; return this.landed ? 'Landed' : a < 12 ? 'Troposphere' : a < 50 ? 'Stratosphere' : a < 100 ? 'Mesosphere' : a < 160 ? 'Kármán line' : a < 2000 ? 'Low orbit' : a < 36000 ? 'High orbit' : 'Deep space'; }
