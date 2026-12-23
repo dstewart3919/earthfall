@@ -26,7 +26,22 @@ const Fire = {
     this.grow = new Float32Array(N); for (let j = 0; j < H; j++) for (let i = 0; i < W; i++) { const la = ((j + 0.5) / H - 0.5) * Math.PI, lo = ((i + 0.5) / W - 0.5) * 2 * Math.PI, x = Math.cos(la) * Math.cos(lo), y = Math.cos(la) * Math.sin(lo), z = Math.sin(la), n = 0.6 * vn(x * 7 + 20, y * 7 + 20, z * 7 + 20) + 0.4 * vn(x * 23 + 50, y * 23 + 50, z * 23 + 50); this.grow[j * W + i] = Math.max(0.02, (n - 0.3) * 3.2); }
     this.reset();
   },
-  reset() { this.melt.fill(0); this.shown.fill(0); this.eat = true; this.f.fill(0); this.ch.fill(0); this.fuel.set(this.fuel0); this.active = false; this.burning = 0; this.upload(); },
+  /** A hit melts its way outwards: the fire bleeds from the edge of the crater (r0) towards r1 (radians), quickly at first, slower and slower,
+      and stops. It runs ahead in tongues where the ground catches easily. fuel: how long each spot burns. sea: hot enough to burn over water */
+  fronts: [], thin: null, fed: -1e9,
+  bleed(dir, r0, r1, now, { fuel = 1.8, sea = false, tau = 8 } = {}) {
+    if (airless) { r1 = r0 + (r1 - r0) * 0.7; fuel *= 0.6; }
+    for (const q of this.fronts) if (Math.hypot(q.x - dir.x, q.y - dir.y, q.z - dir.z) < r0 * 0.6 && q.r1 > r1 * 0.8 && q.t < q.tau) return; // one is already running from here
+    const cells = [], cr = Math.cos(Math.min(Math.PI, r1 * 1.5)); if (!this.thin) this.thin = new Float32Array(N).fill(1);
+    for (let j = 0; j < H; j++) { const la = ((j + 0.5) / H - 0.5) * Math.PI, cl = Math.cos(la), sl = Math.sin(la); for (let i = 0; i < W; i++) { const lo = ((i + 0.5) / W - 0.5) * 2 * Math.PI, c = cl * Math.cos(lo) * dir.x + cl * Math.sin(lo) * dir.y + sl * dir.z; if (c < cr) continue; const k = j * W + i; if (!sea && this.fuel0[k] < 0.2) continue;
+      const a = Math.acos(clamp(c, -1, 1)), g = clamp(this.grow[k] / 1.3, 0, 1.6), e = r0 + (a - r0) * (1.42 - 0.52 * g); if (e < r1) cells.push([a < r0 ? 0 : e, k]); } }
+    cells.sort((p, q) => p[0] - q[0]); if (this.fronts.length >= 8) this.fronts.shift();
+    this.fronts.push({ x: dir.x, y: dir.y, z: dir.z, r0, r1, t: 0, tau, fuel, cells, n: 0 }); this.active = true; this.lastHit = now;
+  },
+  advance(dt, now) { for (let q = this.fronts.length - 1; q >= 0; q--) { const F = this.fronts[q]; F.t += dt; const r = F.r0 + (F.r1 - F.r0) * Math.min(1, (1 - Math.exp(-F.t / F.tau)) * 1.04); this.fed = now;
+      while (F.n < F.cells.length && F.cells[F.n][0] <= r) { const [e, k] = F.cells[F.n++], far = clamp((e - F.r0) / (F.r1 - F.r0), 0, 1); this.fuel[k] = Math.max(this.fuel[k], F.fuel * (1 - 0.35 * far)); if (this.f[k] < 0.45) this.f[k] = 0.45; if (e > F.r0 * 1.5) this.thin[k] = Math.min(this.thin[k], 0.22); } // far out it burns the skin, it does not eat the ground away
+      if (F.n >= F.cells.length || F.t > F.tau * 5) this.fronts.splice(q, 1); } },
+  reset() { this.fronts.length = 0; if (this.thin) this.thin.fill(1); this.fed = -1e9; this.melt.fill(0); this.shown.fill(0); this.eat = true; this.f.fill(0); this.ch.fill(0); this.fuel.set(this.fuel0); this.active = false; this.burning = 0; this.upload(); },
   ignite(dir, ang, amt, now) {
     const la = Math.asin(clamp(dir.z, -1, 1)), lo = Math.atan2(dir.y, dir.x), cr = Math.cos(ang);
     const j0 = Math.max(0, Math.floor(((la - ang) / Math.PI + 0.5) * H)), j1 = Math.min(H - 1, Math.floor(((la + ang) / Math.PI + 0.5) * H));
@@ -68,20 +83,20 @@ const Fire = {
     this.upload();
   },
   step(dt, now) {
-    const { f, nf, fuel, ch } = this, calm = Math.max(0, now - this.lastHit), sp = (airless ? 0.02 : SPREAD) * dt * Math.exp(-calm / CALM), die = calm > DIE_AFTER ? Math.min(1, (calm - DIE_AFTER) / 6) : 0;
+    this.advance(dt, now); const { f, nf, fuel, ch } = this, calm = Math.max(0, now - this.lastHit), rest = Math.max(0, now - Math.max(this.lastHit, this.fed) - 12), sp = (airless ? 0.02 : SPREAD) * dt * Math.exp(-calm / CALM), die = rest > DIE_AFTER ? Math.min(1, (rest - DIE_AFTER) / 14) : 0;
     nf.set(f); let burn = 0, tot = 0;
     for (let j = 0; j < H; j++) { const row = j * W, cw = this.cw[j], jm = this.jump[j];
       for (let i = 0; i < W; i++) { const k = row + i, fi = f[k]; tot += cw;
         if (fi < 0.12) { if (fi > 0) nf[k] -= fi * 0.6 * dt + 0.002; continue; }
         burn += cw; fuel[k] = Math.max(0, fuel[k] - dt * 0.07 * fi); ch[k] = Math.min(1, ch[k] + dt * 0.9 * fi);
-        if (this.eat) { const cap = (airless ? 14 : MELT_MAX) * (0.3 + 0.7 * this.fuel0[k]); if (this.melt[k] < cap) this.melt[k] = Math.min(cap, this.melt[k] + dt * MELT_RATE * fi); }
+        if (this.eat) { const cap = (airless ? 14 : MELT_MAX) * (0.3 + 0.7 * this.fuel0[k]) * (this.thin ? this.thin[k] : 1); if (this.melt[k] < cap) this.melt[k] = Math.min(cap, this.melt[k] + dt * MELT_RATE * fi); }
         nf[k] += (fuel[k] > 0.22 ? dt * 0.8 * (1 - die) : -dt * 0.3) - dt * 0.45 * die;
         if (this.fuel0[k] < 0.2) continue; // burning sea does not spread
         const s = sp * fi, L = row + ((i - jm + W) % W), Rr = row + ((i + jm) % W);
         const G = this.grow, e = 0.7 * s; if (fuel[L] > 0.2) nf[L] += s * G[L]; if (fuel[Rr] > 0.2) nf[Rr] += s * G[Rr];
         for (const d of [-W, W]) { if (d < 0 ? j === 0 : j === H - 1) continue; if (fuel[k + d] > 0.2) nf[k + d] += s * G[k + d]; if (fuel[L + d] > 0.2) nf[L + d] += e * G[L + d]; if (fuel[Rr + d] > 0.2) nf[Rr + d] += e * G[Rr + d]; } } }
     for (let k = 0; k < N; k++) f[k] = nf[k] < 0 ? 0 : nf[k] > 1 ? 1 : nf[k];
-    this.burning = burn / tot; if (burn === 0 && calm > DIE_AFTER + 8) this.active = false;
+    this.burning = burn / tot; if (burn === 0 && rest > DIE_AFTER + 8) this.active = false;
   },
   upload() { for (let k = 0; k < N; k++) { data[k * 2] = this.f[k] * 255; data[k * 2 + 1] = this.ch[k] * 255; } tex.needsUpdate = true; }
 };

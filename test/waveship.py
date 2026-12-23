@@ -1,0 +1,5 @@
+await ef('__ef.warm.then(()=>1)'); await steps(3)
+await ef("__ef.place(40.5,-77,30); __ef.face(__ef.Ship.pos.clone().add(new __ef.V3(-30,-40,12)))"); await steps(2); await ef('__ef.settle()')
+await ef("__ef.WORLDS[0].end.impactAt(new __ef.V3(Math.cos(.62)*Math.cos(-1.62),Math.cos(.62)*Math.sin(-1.62),Math.sin(.62)),400,.02,300)"); await steps(40); await ef('__ef.settle()'); await shot('n1'); await steps(60); await shot('n2')
+await ef("__ef.setMode('strike');__ef.look(__ef.WORLDS[1]); __ef.WORLDS[1].end.orbit.dist=6371*2.7"); await steps(3); await ef('__ef.settle()'); await ef("__ef.fire('cracker')"); await steps(160); await shot('n3'); await steps(600,1/30); await ef('__ef.settle()'); await steps(1); await shot('n4')
+await ef("document.getElementById('bRebuild').click()"); await steps(4); print('moon rebuilt',await ef('__ef.WORLDS[1].Fire.burning'),await ef('__ef.WORLDS[1].Waves.list.length'))

@@ -2,6 +2,7 @@
 import * as THREE from 'three';
 import { R, SUN_R, MOBILE, V3, eye, sunDir, sunPos, state, clamp, sstep, LOG_PARS_V, LOG_V, LOG_PARS_F, LOG_F } from './world.js';
 import { EARTH, WORLDS } from './worlds.js';
+import * as Shadow from './shadow.js';
 import { Weather } from './weather.js';
 import * as Sun from './sun.js';
 import { Post } from './post.js';
@@ -151,6 +152,19 @@ function frame(now) {
   if (slow > 40 && scale > 0.55) { scale *= 0.85; slow = 0; resize(); } else if (fast > 400 && scale < 1) { scale = Math.min(1, scale / 0.9); fast = 0; resize(); }
 }
 
+/* Shaders for everything that comes later (lava, waves, blasts, the pieces of a broken world) are built in the first seconds of play: on
+   the driver's own threads where the browser can, then drawn once at 8 x 8 pixels, one thing a frame, so none of them stalls the picture later. */
+async function warmUp() {
+  const nap = () => new Promise(f => setTimeout(f, 30)), rt = new THREE.WebGLRenderTarget(8, 8, { type: THREE.HalfFloatType }); rt.depthTexture = new THREE.DepthTexture(8, 8); rt.depthTexture.type = THREE.UnsignedIntType; // the same formats as the real picture, or the driver would build it all again
+  const cam = new THREE.PerspectiveCamera(50, 1, 0.01, camera.far); cam.position.z = 5; cam.updateMatrixWorld();
+  for (const w of WORLDS) {
+    const sc = new THREE.Scene(), kit = w.end.warmKit(); sc.add(kit, new THREE.DirectionalLight()); await nap();
+    const was = renderer.getRenderTarget(); renderer.setRenderTarget(rt); const built = renderer.compileAsync(sc, cam); renderer.setRenderTarget(was); try { await built; } catch (e) { /* it will be built when it is first needed, as before */ }
+    for (const o of kit.children) o.visible = false; for (const o of [...kit.children]) { o.visible = true; const t = renderer.getRenderTarget(); renderer.setRenderTarget(rt); renderer.render(sc, cam); renderer.setRenderTarget(t); o.visible = false; await nap(); }
+    kit.children[0].visible = true; Shadow.warm(renderer, sc); w.end.warmDone(); await nap(); w.Lava.warm(renderer); await nap(); w.Sea.warm(renderer); await nap();
+  }
+  rt.dispose();
+}
 async function start() {
   let done = 0; const total = 10, tick = () => { $('bar').firstElementChild.style.width = (++done / total) * 100 + '%'; };
   try {
@@ -186,6 +200,7 @@ async function start() {
     place(lat, lon, alt, w = EARTH) { const d = new V3(Math.cos(lat * Math.PI / 180) * Math.cos(lon * Math.PI / 180), Math.cos(lat * Math.PI / 180) * Math.sin(lon * Math.PI / 180), Math.sin(lat * Math.PI / 180)); Ship.pos.copy(d).multiplyScalar(w.R + w.groundAt(d) + alt).add(w.C); Ship.at = w; Ship.landed = false; Ship.speed = 0; Ship.snapCamera(); },
     step(n = 1, dt = 1 / 60) { for (let i = 0; i < n; i++) step(dt); }, render, settle: () => WORLDS.forEach(w => { w.track(); w.ground.settle(); }), Ship, state, Destroy, Earth, Post, fx, setMode, auto, sunPos, fire: (w, d) => here().end.Weapons[w](d || here().eye.clone().normalize()), fireFromShip, Deform,
     info: () => ({ alt: Ship.alt, spd: Ship.speed, regime: Ship.regime(), auto: Ship.auto, landed: Ship.landed, patches: here().ground.stats.patches, building: here().ground.stats.building, phase: here().state.phase, integ: here().state.integ, vis: Post.vis }) };
+  window.__ef.warm = new Promise(f => setTimeout(() => warmUp().catch(e => console.warn('warm-up', e)).then(f), 600));
   if (!MANUAL) requestAnimationFrame(frame);
 }
 start();

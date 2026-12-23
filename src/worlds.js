@@ -10,6 +10,7 @@ import { makeDeform } from './deform.js';
 import { makeFire } from './fire.js';
 import { Weather } from './weather.js';
 import { makeLava } from './lava.js';
+import { makeWaves } from './waves.js';
 import { makeSea } from './sea.js';
 import { makeTerrain } from './terrain.js';
 
@@ -22,7 +23,7 @@ function makeWorld(o) {
   B.toLocal = (p, out) => out.copy(p).sub(B.C).divideScalar(B.s); B.toWorld = (p, out) => out.copy(p).multiplyScalar(B.s).add(B.C);
   B.setEye = p => { B.eye.copy(p); if (!o.first) B.toWorld(p, eye); };
   B.track = () => { if (!o.first) B.toLocal(eye, B.eye); }; // call when the camera has moved
-  B.Lava = makeLava(B); B.Sea = makeSea(B); B.ground = makeTerrain(B, o); const _l = new V3();
+  B.Waves = makeWaves(); B.Lava = makeLava(B); B.Sea = makeSea(B); B.ground = makeTerrain(B, o); const _l = new V3();
   B.groundAt = up => B.ground.groundAt(up) * B.s; // true km above the sphere
   B.altitude = p => (B.state.phase === 'gone' ? p.distanceTo(B.C) : B.ground.altitude(B.toLocal(p, _l)) * B.s); // of a point in space, true km
   return B;

@@ -22,3 +22,5 @@ export function draw(renderer, scene, B) {
   const was = scene.overrideMaterial, bg = scene.background; scene.overrideMaterial = mat; scene.background = null; renderer.setRenderTarget(rt); renderer.clear(); renderer.render(scene, cam); scene.overrideMaterial = was; scene.background = bg;
 }
 const _c = new V3();
+/** build the shadow shader ahead of the first break-up */
+export function warm(renderer, scene) { const was = renderer.getRenderTarget(); scene.overrideMaterial = mat; renderer.setRenderTarget(rt); renderer.render(scene, cam); scene.overrideMaterial = null; renderer.setRenderTarget(was); }

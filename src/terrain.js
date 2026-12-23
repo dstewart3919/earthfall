@@ -7,6 +7,7 @@ import { W, WEATHER_GLSL } from './weather.js';
 import { LAVA_GLSL } from './lava.js';
 import { SEA_GLSL } from './sea.js';
 import { JAG_GLSL } from './jag.js';
+import { WAVE_GLSL, WAVE_V } from './waves.js';
 import { R, HEIGHT_EXAG, MOBILE, V3, sunDir, clamp, lerp, loadImage, imagePixels, LOG_PARS_V, LOG_V, LOG_PARS_F, LOG_F } from './world.js';
 
 export function makeTerrain(B, cfg) {
@@ -102,7 +103,7 @@ const NCR = 12;
 const scar = document.createElement('canvas'); scar.width = 1024; scar.height = 512;
 const scarCtx = scar.getContext('2d');
 const U = {
-  tDay: { value: null }, ...B.Lava.U, ...B.Sea.U, tNight: { value: null }, tWater: { value: null }, tCloudMap: { value: null }, ...W, tGround: { value: null }, tRock,
+  tDay: { value: null }, ...B.Waves.U, ...B.Lava.U, ...B.Sea.U, tNight: { value: null }, tWater: { value: null }, tCloudMap: { value: null }, ...W, tGround: { value: null }, tRock,
   tScar: { value: new THREE.CanvasTexture(scar) }, tCity: { value: null },
   // New York inset (NASA HLS, 30 m): centre longitude, half width (radians), centre and half height in Mercator y
   // the hottest craters, for glow and firelight: xyz = centre direction, w = angular radius | x = heat
@@ -118,7 +119,9 @@ const U = {
 const VERT = LOG_PARS_V + `
 attribute float aH, aCut, aBurn; varying vec2 vUv; varying vec3 vN, vP, vDir; varying float vH, vDist, vCut, vBurn; uniform vec3 uEyeUp;
 ${SEA_GLSL}
-void main(){ vUv=uv; vec3 position=position; if(uSeaOn>0.5 && aH<0.003 && aH>-0.5 && aCut<0.02) position+=normalize(position+uEyeUp)*texture2D(tSea,uv).r*6.0;   // big waves lift the sea itself
+${WAVE_V}
+void main(){ vUv=uv; vec3 position=position; if(uWvN>0) position+=normalize(position+uEyeUp)*waveLift(normalize(position+uEyeUp))*clamp(length((modelViewMatrix*vec4(position,1.0)).xyz)*${(1 / B.s).toFixed(6)}/2500.0,0.0,1.0);   // the swell of a shockwave, not under your nose
+  if(uSeaOn>0.5 && aH<0.003 && aH>-0.5 && aCut<0.02) position+=normalize(position+uEyeUp)*texture2D(tSea,uv).r*6.0;   // big waves lift the sea itself
   vN=normal; vP=position; vH=aH; vCut=aCut; vBurn=aBurn; vec4 mv=modelViewMatrix*vec4(position,1.0); vDist=length(mv.xyz)*${(1 / B.s).toFixed(6)};
   vDir=normalize((modelMatrix*vec4(position,1.0)).xyz - cameraPosition + vec3(0.0)); gl_Position=projectionMatrix*mv; ` + LOG_V + `}`;
 const GROUND_GLSL = (cfg.airless ? '#define AIRLESS\n' : '') + `
@@ -155,6 +158,7 @@ vec2 crackPlan(vec3 p){ float d1=9.0, d2=9.0; int best=0; vec3 a=vec3(0.0), b=ve
   for(int j=0;j<100;j++){ if(j>=uN2) break; if(int(uS2[j].w+0.5)!=best) continue; float d=distance(p,uS2[j].xyz); if(d<e1){ e2=e1; g=f; e1=d; f=uS2[j].xyz; } else if(d<e2){ e2=d; g=uS2[j].xyz; } }
   // true distance to the plane between the two nearest sites, so cracks are as thin where the sites crowd together as anywhere else
   return vec2((d2*d2-d1*d1)/max(distance(a,b),0.02), e2>8.0 ? 9.0 : (e2*e2-e1*e1)/max(distance(f,g),0.02)); }
+${WAVE_GLSL}
 ${LAVA_GLSL}
 float gShade=1.0;                    // shadow of other pieces of the planet, set by the pieces' own shader
 // Each layer of the fire is turned its own way, so the square grid the noise is made on never shows
@@ -303,6 +307,7 @@ vec3 shadeGround(vec2 uv, vec3 N, vec3 up, vec3 localP, float h, float dist, vec
   emit(col,mix(vec3(1.5,0.3,0.03),vec3(5.0,2.6,0.6),rkHot*crK)*rkHot*(0.12+1.1*crK)); col+=rkSpec*max(dot(n,uSun),0.0); // molten cracks between the plates, and glints
   emit(col,mix(vec3(1.3,0.22,0.03),vec3(2.2,1.0,0.25),clamp(hot,0.0,1.0))*hot*0.4);
   col+=alb*vec3(1.0,0.38,0.1)*min(fireLight,1.5)*0.3;                       // firelight on the ground around
+  if(uWvN>0) wavesOver(col,up,water,cs);
   { // spreading fire and the char it leaves (the simulation is a coarse grid; noise bends the lookup so fronts are ragged, never square)
     vec3 wd=normalize(up+(vec3(vno(up*40.0),vno(up*40.0+7.0),vno(up*40.0+13.0))-0.5)*0.035+(vec3(vno(up*600.0),vno(up*600.0+3.0),vno(up*600.0+9.0))-0.5)*0.0035+(vec3(vno(up*9000.0),vno(up*9000.0+3.0),vno(up*9000.0+9.0))-0.5)*0.0003);
     vec2 fuv=vec2(atan(wd.y,wd.x)/6.2831853+0.5,asin(clamp(wd.z,-1.0,1.0))/3.14159265+0.5); const vec2 fh=vec2(0.5/256.0,0.5/128.0);
@@ -312,10 +317,10 @@ vec3 shadeGround(vec2 uv, vec3 N, vec3 up, vec3 localP, float h, float dist, vec
       float fl=smoothstep(30.0,1200.0,dist)*2.0, k0=min(floor(fl),2.0), kf=smoothstep(0.2,0.8,fl-k0), fq=1000.0*pow(0.216,k0);
       float en=vno(up*300.0+3.0), cutF=0.1+0.06*en;
       float fire=clamp((fs.r-cutF)*1.25*(0.6+0.9*en),0.0,1.0), chr=clamp((fs.g-cutF*0.7)*1.15,0.0,1.0);
-      col=mix(col,col*0.07,chr*0.92*(1.0-0.75*farHotK)*(1.0-0.85*water*(1.0-uCrack))*(0.7+0.3*vno(up*300.0)));
+      col=mix(col,col*0.07,chr*0.92*(1.0-0.75*farHotK)*(1.0-0.45*water*(1.0-uCrack))*(0.7+0.3*vno(up*300.0)));
       if(fire>0.0){ vec3 fq3=up*(1.0-cut/${R}.0)*fq; float I=fire*flameI(fq3); if(kf>0.001) I=mix(I,fire*flameI(fq3*0.216),kf); // by position, so flames do not stretch down the walls of a hole
         vec3 fc=mix(vec3(0.9,0.09,0.01),vec3(1.0,0.42,0.05),smoothstep(0.12,0.5,I)); fc=mix(fc,vec3(1.0,0.82,0.3),smoothstep(0.6,1.1,I));
-        col=mix(col,col*0.25,fire*0.6); col+=fc*I*(1.0-water*0.8*(1.0-uCrack)); col+=alb*vec3(1.0,0.4,0.1)*fire*0.25; } } }
+        col=mix(col,col*0.25,fire*0.6); col+=fc*I*(1.0-water*0.2*(1.0-uCrack)); col+=alb*vec3(1.0,0.4,0.1)*fire*0.25; } } }
   // damage: scorched, glowing scars, and the cracks that open before the end
   vec4 sc=texture(tScar,uv);
   col=mix(col,col*0.12,clamp(sc.g*1.2,0.0,1.0)*(1.0-0.75*farHotK)*(1.0-water*(1.0-uCrack)));
@@ -500,7 +505,7 @@ function setHeat(craters, now) {
   for (let i = 0; i < NCR; i++) { const o = hot[i]; if (o) { U.uCr.value[i].set(o.c.x, o.c.y, o.c.z, o.c.a); U.uCrH.value[i].x = o.h; } else U.uCrH.value[i].x = 0; }
 }
 /** put the planet back as it was */
-function restore() { Fire.reset(); B.Lava.clear(); B.Sea.clear(); Deform.clear(); tubes.children.forEach(m => m.geometry.dispose()); tubes.clear(); slots.fill(null); nextTun = 0; U.uTun.value.forEach(v => v.set(0, 0, 0, 0)); U.uTunO.value.forEach(v => v.set(0, 0, 0, 1e9)); resetScars(); roots.forEach(r => r.dispose()); queue = []; roots = FACES.map((_, f) => new Node(f, 0, -1, -1, null)); roots.forEach(r => r.build()); setHeat([], 0); }
+function restore() { Fire.reset(); B.Waves.clear(); B.Lava.clear(); B.Sea.clear(); Deform.clear(); tubes.children.forEach(m => m.geometry.dispose()); tubes.clear(); slots.fill(null); nextTun = 0; U.uTun.value.forEach(v => v.set(0, 0, 0, 0)); U.uTunO.value.forEach(v => v.set(0, 0, 0, 1e9)); resetScars(); roots.forEach(r => r.dispose()); queue = []; roots = FACES.map((_, f) => new Node(f, 0, -1, -1, null)); roots.forEach(r => r.build()); setHeat([], 0); }
 
 /* ---------- damage ---------- */
 /** molten (blue channel): this is a fissure, open to the melt below */

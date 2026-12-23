@@ -1,0 +1,2 @@
+await ef('__ef.warm.then(()=>1)'); await steps(3); await ef("__ef.setMode('strike');__ef.look(__ef.WORLDS[1]); __ef.WORLDS[1].end.orbit.dist=6371*2.7"); await steps(3); await ef('__ef.settle()'); await ef("__ef.fire('cracker')"); await steps(90); await shot('n1'); await steps(42); await shot('n2'); await steps(30); await shot('n3')
+await ef("__ef.look(__ef.WORLDS[0])"); await steps(3); await ef('__ef.settle()'); await ef("__ef.fire('cracker')"); await steps(150); await shot('n4')

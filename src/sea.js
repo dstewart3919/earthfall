@@ -26,9 +26,9 @@ const quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2)), scene = new THREE.Sc
 
 export function makeSea(B) {
   const flat = new THREE.DataTexture(new Uint8Array(4), 1, 1); flat.needsUpdate = true; const U = { tSea: { value: flat }, uSeaOn: { value: 0 } };
-  if (B.airless) return { U, hit() {}, clear() {}, update() {} };
+  if (B.airless) return { U, warm() {}, hit() {}, clear() {}, update() {} };
   let T = null, cur = 0, acc = 0, live = 0, mat = null, wipe = false, broken = false; const waiting = [], hits = Array.from({ length: HITS }, () => new THREE.Vector4()), pow = new Array(HITS).fill(0), holes = Array.from({ length: HOLES }, () => new THREE.Vector4());
-  return { U, get map() { return T && T[cur]; },
+  return { U, warm(r) { if (T || broken) return; live = 0.02; this.update(STEP, r); this.clear(); }, get map() { return T && T[cur]; },
     /** something this big (km) came down on or near the sea */
     hit(dir, rKm, strength = 1) { const a = Math.max(0.03, Math.min(0.3, rKm / R * 1.1)); if (rKm < 60) return; waiting.push({ d: new V3().copy(dir), a, p: Math.min(1.7, (0.7 + a * 5) * strength) }); live = 150; },
     clear() { live = 0; waiting.length = 0; wipe = true; U.uSeaOn.value = 0; },

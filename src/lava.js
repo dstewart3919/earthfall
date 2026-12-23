@@ -90,6 +90,8 @@ export function makeLava(B) {
     if (w.row >= N) { w.row = 0; w.ver = w.want; w.bed.set(w.next); w.tex.needsUpdate = true; w.ready = true; } }
   const draw = (r, m, t) => { quad.material = m; r.setRenderTarget(t); r.render(scene, cam); };
   return { U, wins,
+    /** build the shaders ahead of the first lava */
+    warm(r) { if (M || broken) return; if (!r.extensions.has('EXT_color_buffer_float')) { broken = true; return; } make(); const was = r.getRenderTarget(), one = target(1, THREE.FloatType, THREE.NearestFilter, 4), two = target(2, THREE.FloatType, THREE.NearestFilter, 4); draw(r, M.flux, one); draw(r, M.upd, two); draw(r, M.disp, atlas); r.setRenderTarget(atlas); r.setClearColor(0, 0); r.clear(true, false, false); r.setRenderTarget(was); one.dispose(); two.dispose(); },
     /** something melted a hole here. rKm: its radius. flow: how much melt runs out of its walls */
     hit(dir, rKm, flow = 1) {
       if (broken) return; const a = rKm / R; let w = null, x = 0, y = 0;
