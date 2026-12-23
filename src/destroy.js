@@ -74,6 +74,8 @@ Fire.onMelt = (dir, ang) => { Deform.melted = true; Deform.maxCut = Math.max(Def
 function hurt(amount) { if (state.phase !== 'alive') return; state.integ = Math.max(0, state.integ - amount / HEALTH); if (state.integ < 1e-6) { state.integ = 0; state.phase = 'cracking'; crackT = 0; Fire.eat = false; if (!plan) planFracture(); } }
 /** a shockwave over the ground (waves.js): size is how far it runs, km. from: where it starts. k: how strong */
 function shock(dir, size, col = [1, 0.42, 0.1], k = 0.8, from = size * 0.1) { B.Waves.hit(dir, from / R, Math.min(3.0, size / R), k, col, 1); }
+/** the blast as it reaches the camera: a ripple across the whole screen, by how big the hit is and how near it is */
+function boom(dir, km, extra = 1) { const p = gnd(dir), near = Math.max(p.distanceTo(eye) - km, km * 0.5), hidden = p.dot(_a.copy(eye).sub(p)) < 0 ? 0.45 : 1; B.Waves.pulse(p, Math.min(1.05, Math.pow(km / near * 7.5, 0.6)) * (km / near < 0.004 ? 0 : 1) * extra * hidden); }
 function fireball(dir, size) {
   const m = new THREE.Mesh(new THREE.SphereGeometry(1, 24, 16), glow(6, 2.4, 0.6)); group.add(m); const p = gnd(dir).addScaledVector(dir, R * 0.005); let t = 0;
   items.push({ update(dt) { t += dt / 2.6; m.scale.setScalar(size * (0.3 + 1.2 * Math.sqrt(t))); rel(m, p); m.material.uniforms.uK.value = Math.pow(1 - t, 2) * 1.6; if (t >= 1) { group.remove(m); return false; } } });
@@ -93,7 +95,7 @@ function impactAt(dir, radiusKm, damage, depthKm = radiusKm * 0.2, gouge = false
   if (gouge) Fire.bleed(at, radiusKm * 1.3 / R, 1.5, state.t, { fuel: 4, sea: true, tau: 11 }); // the planet cracker sets half the planet alight, sea and all
   else if (radiusKm > 25) Fire.bleed(at, radiusKm * 1.3 / R, 0.05 + radiusKm * 3.6 / R, state.t, { fuel: 1.5 + radiusKm / 400, tau: 5 + radiusKm / 130 }); // from there it bleeds outwards, further the bigger the hit
   if (radiusKm > 30) { Earth.scarAt(dir, radiusKm, 1, 1); Earth.scarAt(dir, radiusKm * 2.2, 0.35, 0.5); } // the orbit-scale mark
-  fireball(dir, radiusKm * 1.3); shock(dir, gouge ? R * 3 : radiusKm * 9, undefined, gouge ? 1.3 : clamp(0.45 + radiusKm / 700, 0, 1.1), radiusKm * 0.8); Weather.hit(dir, radiusKm);
+  fireball(dir, radiusKm * 1.3); shock(dir, gouge ? R * 3 : radiusKm * 9, undefined, gouge ? 1.3 : clamp(0.45 + radiusKm / 700, 0, 1.1), radiusKm * 0.8); Weather.hit(dir, radiusKm); boom(dir, radiusKm);
   if (radiusKm > 30 && state.phase === 'alive') { const D = rubble(), n = Math.min(MOBILE ? 14 : 26, 6 + radiusKm / 25); // blocks of crust thrown out of the hole
     for (let k = 0; k < n; k++) { const d = _b.randomDirection().addScaledVector(dir, 1.1).normalize(); D.spawn(_a.copy(dir).multiplyScalar(R + 20 + Math.max(-R * 0.9, Earth.groundAt(dir))).addScaledVector(d, radiusKm * 0.5), _e.copy(d).multiplyScalar(rand(90, 330)), Math.min(210, radiusKm * rand(0.07, 0.24)), 1); } }
   const near = clamp(1 - (eye.distanceTo(_a.copy(dir).multiplyScalar(R)) - radiusKm) / (radiusKm * 40 + 200), 0, 1); // how much the camera feels it
@@ -228,7 +230,7 @@ const Weapons = {
     items.push({ update(dt) { t += dt; const k = Math.min(1, t / 1.2) * Math.min(1, (7.6 - t) / 0.6), g = Deform.sample(dir.x, dir.y, dir.z, _hs).cut; at.copy(dir).multiplyScalar(R - g * 0.6 + 80);
       rel(hole, at); hole.scale.setScalar(Math.max(1, 300 * k)); rel(ring, at); ring.scale.setScalar(Math.max(1, 520 * k * (1 + 0.06 * Math.sin(t * 22)))); ring.material.uniforms.uK.value = 0.9;
       if (!shielded(dir)) { Deform.mold(dir, 900, 340 * dt, state.t); hurt(0.05 * dt); Weather.hit(dir, 1100, -1, true); } state.shake = Math.max(state.shake, 0.06); acc += dt; if (acc > 0.2) { acc = 0; Earth.invalidate(dir, (900 * 1.7) / R); Earth.scarAt(dir, 700, 0.3, 0.6); if (Math.random() < 0.6) rubble().spawn(_a.copy(dir).multiplyScalar(R + 500).addScaledVector(_b.randomDirection(), 900), _e.copy(dir).multiplyScalar(-260), rand(40, 110), 0.6); }
-      if (t > 7.6) { group.remove(hole, ring); shock(dir, 2600, [1, 0.6, 0.3]); return false; } } });
+      if (t > 7.6) { group.remove(hole, ring); shock(dir, 2600, [1, 0.6, 0.3]); boom(dir, 1000); return false; } } });
   },
   /** a healing missile: for eight seconds the ground round it closes up, fires go out and the planet gets a little strength back */
   heal(dir) {
@@ -243,10 +245,10 @@ const Weapons = {
     const side = new V3().randomDirection().cross(dir).normalize(), from = dir.clone().multiplyScalar(R * 3).addScaledVector(side, R * 1.2), to = gnd(dir).addScaledVector(dir, -R * 0.06); let t = 0, acc = 0, lit = false;
     items.push({ update(dt) { t += dt; const k = Math.min(1, t / 3.2), p = _a.copy(from).lerp(to, k * k), sink = Math.max(0, 1 - Math.max(0, t - 3.2) / 4); rel(m, p); rel(h, p); m.scale.setScalar(Math.max(1, 520 * sink)); h.scale.setScalar(Math.max(1, 800 * sink * (1 + 0.04 * Math.sin(t * 19)))); h.material.uniforms.uK.value = 0.6;
       if (t > 2.6) { acc += dt; const ok = !shielded(dir); if (ok) { Deform.mold(dir, 1000, 330 * dt, state.t); hurt(0.09 * dt); if (!lit) { lit = true; Weather.hit(dir, 1000); } } state.shake = Math.max(state.shake, 0.08); if (acc > 0.2) { acc = 0; if (ok) { Earth.invalidate(dir, (1000 * 1.7) / R); Fire.ignite(dir, 0.3, 0.5, state.t); Earth.scarAt(dir, 900, 0.5, 0.4); } else shieldHit(dir); } }
-      if (t > 7.2) { group.remove(m, h); shock(dir, 3000); return false; } } });
+      if (t > 7.2) { group.remove(m, h); shock(dir, 3000); boom(dir, 1000); return false; } } });
   },
   /** plasma: no crater, a smooth round scoop */
-  plasma(dir) { this.missile(dir, { col: [0.8, 2.6, 6], size: 170, hit: dir => { if (state.phase === 'gone') return; if (shielded(dir)) return shieldHit(dir); Deform.mold(dir, 620, 420, state.t); Weather.hit(dir, 620); Earth.invalidate(dir, (620 * 1.8) / R); Fire.ignite(dir, 0.1, 1, state.t); hurt(0.09); shock(dir, 2200, [0.3, 0.7, 1]);
+  plasma(dir) { this.missile(dir, { col: [0.8, 2.6, 6], size: 170, hit: dir => { if (state.phase === 'gone') return; if (shielded(dir)) return shieldHit(dir); Deform.mold(dir, 620, 420, state.t); Weather.hit(dir, 620); boom(dir, 500); Earth.invalidate(dir, (620 * 1.8) / R); Fire.ignite(dir, 0.1, 1, state.t); hurt(0.09); shock(dir, 2200, [0.3, 0.7, 1]);
     for (let i = 0; i < 6; i++) bolt(gnd(dir), gnd(jitter(dir, 0.25)), 14, [1, 2.4, 6], 0.7); } }); },
   /** ten seconds of lightning over a region; each strike bites out a small hollow */
   ion(dir) { for (let i = 0; i < 34; i++) later(i * 0.3 * rand(0.8, 1.1), () => { const d = jitter(dir, 0.24), stop = shielded(d); bolt(jitter(d, 0.05).multiplyScalar(R * 1.17), stop ? d.clone().multiplyScalar(SHIELD_R) : gnd(d), 11, [2.6, 1.6, 6], 0.45); if (stop) return shieldHit(d);
@@ -281,7 +283,7 @@ const Weapons = {
     const entry = at(s0), CHARGE = 0.9, CUT = 0.8; let t = 0, tube = null, done = false, spark = 0;
     const mouth = (n, out) => { // the ground breaks away round each end
       const sea = Earth.isSea(n); tube.userData.c.mouths.push({ x: n.x, y: n.y, z: n.z, a: RHO / R, r: RHO, sea }); if (sea) B.Sea.hit(n, RHO); else { Deform.add(n, RHO * 1.7, RHO * 0.4, state.t, false, true).clear = true; Lava.hit(n, RHO * 1.7, 0.5); }
-      Earth.invalidate(n, RHO * 6 / R); Earth.scarAt(n, RHO * 1.7, 0.8, 0.8); Fire.ignite(n, 0.075, 1, state.t); Fire.bleed(n, 0.07, 0.24, state.t, { fuel: 2 }); shock(n, RHO * 11, [0.6, 0.12, 1.1]); Weather.hit(n, RHO * 1.3);
+      Earth.invalidate(n, RHO * 6 / R); Earth.scarAt(n, RHO * 1.7, 0.8, 0.8); Fire.ignite(n, 0.075, 1, state.t); Fire.bleed(n, 0.07, 0.24, state.t, { fuel: 2 }); shock(n, RHO * 11, [0.6, 0.12, 1.1]); Weather.hit(n, RHO * 1.3); boom(n, RHO);
       const D = state.phase === 'alive' ? rubble() : null; if (D) for (let k = 0; k < (MOBILE ? 9 : 16); k++) { const q = new V3().randomDirection().addScaledVector(n, 1.2).normalize(); D.spawn(_a.copy(n).multiplyScalar(R + 30).addScaledVector(q, RHO * 0.7), _e.copy(q).multiplyScalar(rand(out ? 160 : 90, out ? 460 : 300)), rand(25, 95), 1); } };
     items.push({ update: dt => { t += dt; if (state.phase === 'gone' && !tube) { beams.forEach(m => group.remove(m)); return false; }
       if (t < CHARGE) { lay(beams[0], from, hit, 10 + 22 * t, 0.5 + 0.35 * Math.sin(t * 45)); beams[1].visible = false; return; }
@@ -323,7 +325,7 @@ const shockMat = () => new THREE.ShaderMaterial({ uniforms: { uK: { value: 1 } }
 const ball = new THREE.SphereGeometry(1, 48, 32);
 let blast = [];
 function startBlast() {
-  endBlast();
+  endBlast(); _a.set(0, 0, 0); B.Waves.pulse(_a, 1.5); B.Waves.pulse(_a, 1.0, 0.5); // the end of a world: two ripples, one after the other
   for (const [r0, r1, life, scale, k, delay] of [[0.5, 2.3, 3.2, 2.2, 0.55, 0], [0.7, 3.4, 5, 1.6, 0.35, 0.15], [0.9, 5.2, 7.5, 1.1, 0.2, 0.3], [0.3, 1.5, 12, 3, 0.3, 0.5]]) { const m = new THREE.Mesh(ball, fireMat()); m.material.uniforms.uScale.value = scale; m.rotation.set(Math.random() * 6, Math.random() * 6, 0); blast.push({ m, r0, r1, life, k, t: -delay }); }
   for (const [r1, life] of [[9, 2], [14, 3.4]]) blast.push({ m: new THREE.Mesh(ball, shockMat()), r0: 0.9, r1, life, k: 1, t: 0, shock: true });
   blast.forEach(b => { b.m.visible = false; b.m.frustumCulled = false; b.m.renderOrder = 5; group.add(b.m); });

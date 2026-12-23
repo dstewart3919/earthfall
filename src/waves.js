@@ -5,7 +5,7 @@
    - the last pass of the picture (WARP_GLSL, used by post.js) bends the view along the front, and in the air above it. */
 import * as THREE from 'three';
 import { R, V3, clamp } from './world.js';
-const N = 6;
+const N = 6, NP = 4;
 export const WAVE_V = `uniform vec4 uWv[${N}], uWvP[${N}]; uniform int uWvN;
 float waveLift(vec3 up){ float h=0.0; for(int i=0;i<${N};i++){ if(i>=uWvN) break; float d=(acos(clamp(dot(up,uWv[i].xyz),-1.0,1.0))-uWv[i].w)/uWvP[i].x; h+=uWvP[i].w*exp(-d*d*1.4)-uWvP[i].w*0.35*exp(-(d+2.2)*(d+2.2)*0.6); } return h; }`;
 export const WAVE_GLSL = `uniform vec4 uWv[${N}], uWvP[${N}]; uniform vec3 uWvC[${N}]; uniform int uWvN;   // direction + how far out it is; width, strength, heat, height
@@ -31,14 +31,27 @@ vec2 warp(vec2 uv, out float crest){ crest=0.0; vec2 off=vec2(0.0); vec3 rd=norm
     float a=(d*exp(-d*d)*2.0+0.6*(d+1.6)*exp(-(d+1.6)*(d+1.6)*1.5))*min(P.y,1.2); off-=vec2(dot(D,uCamX)*cx,dot(D,uCamY)*cy)*a*k*0.30; crest+=exp(-d*d*3.0)*P.y; }
   return clamp(off,vec2(-0.09),vec2(0.09)); }`;
 
+/* The blast reaching the camera: a ripple that crosses the whole picture from where the hit is on screen (post.js puts it there). It only bends
+   the view, with a thin edge of light; it never brightens the screen as a whole. uPu: centre on screen, radius, width (in picture heights); uPuK: strength.
+   The bend stays under what would fold the picture over itself. */
+export const PULSE_GLSL = `uniform vec4 uPu[${NP}]; uniform float uPuK[${NP}]; uniform int uPuN;
+vec2 pulse(vec2 uv, float aspect, inout float crest, out float edge){ edge=0.0; vec2 off=vec2(0.0); for(int i=0;i<${NP};i++){ if(i>=uPuN) break; vec4 P=uPu[i]; vec2 v=(uv-P.xy)*vec2(aspect,1.0); float l=length(v), an=atan(v.y,v.x), d=(l-P.z)/P.w+0.08*sin(an*3.0+P.z*2.0)+0.05*sin(an*7.0-P.z*5.0); if(abs(d)>4.0) continue;
+    float a=d*exp(-d*d)*1.9+0.55*(d+1.9)*exp(-(d+1.9)*(d+1.9)*1.3); off-=v/max(l,1e-3)*vec2(1.0/aspect,1.0)*a*P.w*0.34*uPuK[i]*smoothstep(0.0,1.6*P.w,l); crest+=uPuK[i]*(exp(-d*d*5.0)*1.3-exp(-(d+1.1)*(d+1.1)*2.0)*1.6); edge+=uPuK[i]*(exp(-d*d*170.0)+0.10*exp(-d*d*5.0))*(0.65+0.35*sin(an*2.0+P.z*3.0)); }
+  vec2 b=min(uv,1.0-uv); return off*vec2(smoothstep(0.0,0.2,b.x),smoothstep(0.0,0.1,b.y)); }`;  /* the bend dies away at the rim of the screen, so nothing from outside the picture is needed */
+
 export function makeWaves() {
   const list = [], U = { uWv: { value: Array.from({ length: N }, () => new THREE.Vector4()) }, uWvP: { value: Array.from({ length: N }, () => new THREE.Vector4()) }, uWvC: { value: Array.from({ length: N }, () => new V3()) }, uWvN: { value: 0 } };
   const left = w => w.k * w.reach * Math.exp(-w.t / w.tau);
-  return { U, list,
+  const pulses = [], now = p => (p.t < 0 ? p.k : p.k * Math.pow(1 - p.t / p.life, 1.3));
+  return { U, list, pulses,
+    /** send a ripple across the screen. at: a point in the world's units. k: 0..1 for hits, more for the end of a world. delay: seconds */
+    pulse(at, k, delay = 0) { if (k < 0.05) return; if (pulses.length >= NP) { let m = 0; pulses.forEach((p, i) => { if (now(p) < now(pulses[m])) m = i; }); if (now(pulses[m]) > k) return; pulses.splice(m, 1); }
+      pulses.push({ p: new V3().copy(at), k, t: -delay, life: 1.0 + 0.6 * Math.min(k, 1.6), w: 0.06 + 0.085 * Math.min(k, 1.6) }); },
     /** dir: where. a0: angle it starts at. reach: how much further it runs (radians). k: strength. heat: how hot near the crater */
     hit(dir, a0, reach, k = 1, col = [1, 0.42, 0.1], heat = 1) { if (list.length >= N) { let m = 0; list.forEach((w, i) => { if (left(w) < left(list[m])) m = i; }); if (left(list[m]) > k * reach) return; list.splice(m, 1); }
       list.push({ d: new V3().copy(dir), a0, reach, k, col, heat, t: 0, tau: 1.3 + reach * 1.25, w: clamp(0.008 + reach * 0.0095, 0.006, 0.034) }); },
-    clear() { list.length = 0; U.uWvN.value = 0; },
-    update(dt) { for (let i = list.length - 1; i >= 0; i--) { list[i].t += dt; if (list[i].t > list[i].tau * 3.4) list.splice(i, 1); }
+    clear() { list.length = pulses.length = 0; U.uWvN.value = 0; },
+    update(dt) { for (let i = pulses.length - 1; i >= 0; i--) if ((pulses[i].t += dt) > pulses[i].life) pulses.splice(i, 1);
+      for (let i = list.length - 1; i >= 0; i--) { list[i].t += dt; if (list[i].t > list[i].tau * 3.4) list.splice(i, 1); }
       list.forEach((w, i) => { const g = 1 - Math.exp(-w.t / w.tau), out = g / (1 - Math.exp(-3.4)), S = w.k * Math.min(1, w.t * 5) * Math.pow(Math.max(0, 1 - out), 0.75) ; U.uWv.value[i].set(w.d.x, w.d.y, w.d.z, w.a0 + w.reach * g); U.uWvP.value[i].set(w.w * (0.75 + 0.9 * out), S, w.heat * S * Math.exp(-g * 3.2) * 2.2, Math.min(75, w.reach * 60) * S); U.uWvC.value[i].set(...w.col); }); U.uWvN.value = list.length; } };
 }
