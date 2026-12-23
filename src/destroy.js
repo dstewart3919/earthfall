@@ -4,6 +4,7 @@
 import * as THREE from 'three';
 import { R, MOBILE, V3, sunDir, clamp, rand, LOG_PARS_V, LOG_V, LOG_PARS_F, LOG_F, GLOW, LATE } from './world.js';
 import { Ship } from './ship.js';
+import { makeThrust } from './thrust.js';
 import { clone as cloneModel } from 'three/addons/utils/SkeletonUtils.js';
 import { makeCore } from './core.js';
 import { makeCutter } from './cutter.js';
@@ -146,7 +147,7 @@ function bolt(a, b, w, col, life) { const g = new THREE.Group(), n = 9, pts = []
   group.add(g); let t = 0; items.push({ update(dt) { t += dt / life; rel(g, a); mat.uniforms.uK.value = (1 - t) * (0.6 + 0.4 * Math.random()); if (t >= 1) { group.remove(g); return false; } } }); }
 const cyl = new THREE.CylinderGeometry(1, 1, 1, 6, 1, true);
 // a ship of the fleet: the Dagger model on its own node, sized in km
-function craft(km) { if (!Ship.model) return null; const n = new THREE.Group(), m = cloneModel(Ship.model); m.traverse(o => { o.frustumCulled = false; }); m.updateMatrixWorld(true); const box = new THREE.Box3().setFromObject(m), s = box.getSize(new V3()); n.add(m); m.position.set(0, 0, 0); n.scale.setScalar(km / Math.max(s.x, s.y, s.z)); group.add(n); return n; }
+function craft(km) { if (!Ship.model) return null; const n = new THREE.Group(), m = cloneModel(Ship.model); m.traverse(o => { o.frustumCulled = false; }); m.updateMatrixWorld(true); const box = new THREE.Box3().setFromObject(m), s = box.getSize(new V3()); n.add(m); m.position.set(0, 0, 0); n.scale.setScalar(km / Math.max(s.x, s.y, s.z)); m.add(makeThrust(1.6)); group.add(n); return n; }
 const _hs = { cut: 0, rim: 0, burn: 0, r: 0 };
 /* The planet cracker blows out a huge ragged crater and splits the crust round it. The fissures are not decoration: the break-up
    is planned when the first cracker charges, and they run along the planned break lines (where the nearest two fracture sites are equally
