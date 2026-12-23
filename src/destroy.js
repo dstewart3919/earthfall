@@ -6,6 +6,8 @@ import { R, MOBILE, V3, sunDir, clamp, rand, LOG_PARS_V, LOG_V, LOG_PARS_F, LOG_
 import { Ship } from './ship.js';
 import { makeThrust } from './thrust.js';
 import { makeEntry } from './entry.js';
+import { Lamp, hit as felt } from './skyfall.js';
+import * as Trails from './trails.js';
 import { clone as cloneModel } from 'three/addons/utils/SkeletonUtils.js';
 import { makeCore } from './core.js';
 import { makeCutter } from './cutter.js';
@@ -105,7 +107,7 @@ function fireball(dir, size) { Billow.hit(gnd(dir), dir, size, clamp(0.55 + size
 function impactAt(dir, radiusKm, damage, depthKm = radiusKm * 0.2, gouge = false) {
   if (shielded(dir)) { shieldHit(dir); return; }
   if (state.phase === 'gone') return;
-  hitDir.copy(dir); let at = dir;
+  hitDir.copy(dir); let at = dir; felt(B, dir, radiusKm * 0.5);
   if (gouge) { const floor = Deform.sample(dir.x, dir.y, dir.z, _hs).cut; // ground already torn open: this one rips out a bite beside the last, wider rather than deeper
     if (floor > 250) { at = side(dir, radiusKm * rand(0.45, 0.8) / R); radiusKm *= rand(0.7, 1.05); depthKm *= clamp(1 - floor / 5200, 0.05, 1); } }
   const c = Deform.add(at, radiusKm, depthKm, state.t, false, gouge); if (!gouge && !c.through && Deform.sample(dir.x, dir.y, dir.z, _hs).cut > R * 0.95) Deform.dig(c, R * 2, state.t); c.sea = Earth.isSea(dir); // the last of the way: it comes out the other side
@@ -214,12 +216,12 @@ const Weapons = {
   asteroid(dir, fromPoint, sizeKm, damage = 0.07) {
     const m = new THREE.Mesh(rockGeo(), rockMat.clone()); m.material.uniforms.tRock = tRock; m.material.uniforms.uSun = Earth.U.uSun; m.material.uniforms.uKind.value = [5, 5, 7, 6, 4, 1, 2, 0][(Math.random() * 8) | 0]; m.frustumCulled = false;
     const size = sizeKm || rand(160, 260), vis = size < 10 ? 0.08 : size; m.scale.setScalar(vis); group.add(m); // a meteor is drawn bigger than life so it can be seen
-    const fire = makeEntry('ball'); group.add(fire.mesh);
+    const fire = makeEntry('ball'); group.add(fire.mesh); const km = size * B.s, trail = B.air ? Trails.open(size < 10 ? { w: 0.05, grow: 0.04, life: 30, step: 0.04 } : { w: km * 0.3, grow: km * 0.05, life: 14, step: 0.04 }) : null, wp = new V3();
     const side = new V3().randomDirection().cross(dir).normalize(), from = fromPoint ? fromPoint.clone() : dir.clone().multiplyScalar(R * 2.6).addScaledVector(side, R * 1.4), to = dir.clone().multiplyScalar(R + Earth.groundAt(dir)); let t = 0; const spin = new V3().randomDirection();
     items.push({ update(dt) { t += dt / 2.4; const p = _a.copy(from).lerp(to, t * t); rel(m, p); m.rotateOnAxis(spin, dt * 2); const v = _b.copy(to).sub(from).normalize();
-      const hot = clamp((1.75 - p.length() / R) * 2.1, sizeKm && sizeKm < 10 ? 0.8 : 0, 1) * (B.airless ? 0 : 1); /* the air is drawn thicker than life, so the fire has time to build */ m.material.uniforms.uHot.value = hot; m.material.uniforms.uVel.value.copy(v); ablaze(fire, p, v, Math.max(vis * 1.05, p.distanceTo(eye) * 0.004), hot); 
+      const hot = clamp((1.75 - p.length() / R) * 2.1, sizeKm && sizeKm < 10 ? 0.8 : 0, 1) * (B.air ? 1 : 0); /* the air is drawn thicker than life, so the fire has time to build */ m.material.uniforms.uHot.value = hot; m.material.uniforms.uVel.value.copy(v); ablaze(fire, p, v, Math.max(vis * 1.05, p.distanceTo(eye) * 0.004), hot); if (hot > 0.02) { B.toWorld(p, wp); if (trail) trail.add(wp, hot * 1.2); Lamp.sky(wp, (size < 10 ? 260 : 100 * km * km) * hot, size < 10 ? 2.5 : km * 1.5); } 
       const H = struck(p, size < 10 ? size : size * 0.9, v, size) || (state.phase !== 'gone' && touch(p, size < 10 ? size * 0.3 : size)); // it lands where it meets the ground, not where it was aimed
-      if (H || t > 1.7) { group.remove(m); m.material.dispose(); fire.free(); if (H === true) return false; impactAt(H || dir, size * (size > 30 ? 3.0 : 2.2), damage, size > 30 ? size * 0.85 : undefined); return false; } } });
+      if (H || t > 1.7) { group.remove(m); m.material.dispose(); fire.free(); if (trail) trail.end(); if (H === true) return false; impactAt(H || dir, size * (size > 30 ? 3.0 : 2.2), damage, size > 30 ? size * 0.85 : undefined); return false; } } });
   },
   /** hold to burn, drag to carve: call every frame with the point under the finger */
   laser(dir, dt, camera, kind = 'laser') {
@@ -242,7 +244,7 @@ const Weapons = {
   missile(dir, o = {}) {
     const m = new THREE.Mesh(ball, glow(...(o.col || [5, 2.2, 0.6]))); m.frustumCulled = false; group.add(m); m.material.uniforms.uK.value = 1; const fire = makeEntry('ball'); group.add(fire.mesh);
     const side = new V3().randomDirection().cross(dir).normalize(), from = eye.clone().multiplyScalar(0.92).addScaledVector(side, R * 0.5), to = dir.clone().multiplyScalar(R + Earth.groundAt(dir)); let t = -(o.delay || 0);
-    items.push({ update(dt) { t += dt / 1.3; m.visible = t > 0; if (t <= 0) return; const p = _a.copy(from).lerp(to, t * t), sz = o.size || 40; rel(m, p); m.scale.setScalar(Math.max(o.size || 40, p.distanceTo(eye) * 0.006)); ablaze(fire, p, _b.copy(to).sub(from).normalize(), m.scale.x * 0.85, clamp((1.75 - p.length() / R) * 2.1, 0, 1) * (B.airless ? 0 : 1));
+    items.push({ update(dt) { t += dt / 1.3; m.visible = t > 0; if (t <= 0) return; const p = _a.copy(from).lerp(to, t * t), sz = o.size || 40; rel(m, p); m.scale.setScalar(Math.max(o.size || 40, p.distanceTo(eye) * 0.006)); ablaze(fire, p, _b.copy(to).sub(from).normalize(), m.scale.x * 0.85, clamp((1.75 - p.length() / R) * 2.1, 0, 1) * (B.air ? 1 : 0));
       const H = struck(p, sz, _b.copy(to).sub(from).normalize(), (o.r || 260) * 0.5) || (state.phase !== 'gone' && touch(p, sz * 0.5));
       if (H || t > 1.7) { group.remove(m); fire.free(); if (H !== true) (o.hit || (d => impactAt(d, o.r || 260, o.dmg || 0.04, o.depth || 90)))(H || dir); return false; } } });
   },

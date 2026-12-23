@@ -1,0 +1,7 @@
+# play a flight's worth of sound without speakers: how loud each part is, and that nothing clips
+import json
+r=await ef('''(async()=>{const T=26,C=new OfflineAudioContext(1,T*22050,22050),S=__ef.makeSound(C),z={fly:1,burn:.3,landed:true,air:1,wind:0,heat:0,beam:null,fire:0,crack:0,jump:null,push:0};
+const P=[[0,'parked',{}],[2,'cruise',{burn:1.6,landed:false,wind:.6}],[4,'boost in space',{burn:2.8,landed:false,air:0}],[6,'re-entry',{burn:1.2,landed:false,air:.1,heat:1}],[8,'near hit',{burn:.5,landed:false}],[11,'laser',{fly:0,air:0,beam:1}],[13,'charge',{burn:3,landed:false,air:0,jump:'charge',push:.8}],[15,'tunnel',{burn:3,landed:false,air:0,jump:'tunnel',push:1}],[17,'out',{burn:1,landed:false,air:0,jump:'out',push:.3}],[19,'cracking',{fly:0,air:0,fire:.6,crack:1}],[22,'burst',{fly:0,air:0}]];
+for(const [t,n,s] of P){ C.suspend(t+.01).then(()=>{S.update({...z,...s}); if(n==='near hit')S.boom(.9,2.6,.1); if(n==='burst')for(const [l,q,d,k] of [[1,5.5,.3,0],[.7,4,.55,.5],[.6,5,.6,1.3]])S.boom(l,q,d,k); C.resume();}); }
+const b=(await C.startRendering()).getChannelData(0),o=[]; P.forEach(([t,n],i)=>{const e=i+1<P.length?P[i+1][0]:T;let s=0,m=0,N=0,h=0,p=0;for(let k=(t+.4)*22050|0;k<e*22050;k++){s+=b[k]*b[k];m=Math.max(m,Math.abs(b[k]));h+=Math.abs(b[k]-p);p=b[k];N++;}o.push([n,+(20*Math.log10(Math.sqrt(s/N)+1e-9)).toFixed(1),+m.toFixed(2),+(h/N/Math.sqrt(s/N)).toFixed(2)])}); window.__pcm=b; return JSON.stringify(o)})()''')
+for q in json.loads(r): print('%-16s rms %6.1f dB  peak %.2f  brightness %.2f'%tuple(q))

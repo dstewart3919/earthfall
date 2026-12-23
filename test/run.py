@@ -29,6 +29,7 @@ async def main():
                 else: await r.abort()
             await pg.route('https://**', route)
             await pg.add_init_script('window.__efManual=true;window.__wsManual=true')
+            if os.environ.get('SEED'): await pg.add_init_script('{let s=%s;Math.random=()=>{s=(s*1664525+1013904223)%%4294967296;return s/4294967296}}' % os.environ['SEED'])
             await pg.goto('http://127.0.0.1:8793/index.html')
             try: await pg.wait_for_function('window.__ef', timeout=120000)
             except Exception as e: print('never started:', e); print(await pg.inner_text('#loadMsg')); return
