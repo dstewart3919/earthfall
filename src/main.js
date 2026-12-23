@@ -2,6 +2,7 @@
 import * as THREE from 'three';
 import { R, SUN_R, MOBILE, V3, eye, sunDir, sunPos, state, clamp, sstep, LOG_PARS_V, LOG_V, LOG_PARS_F, LOG_F } from './world.js';
 import * as Earth from './earth.js';
+import { Weather } from './weather.js';
 import * as Sun from './sun.js';
 import { Post } from './post.js';
 import { Ship, scene as front } from './ship.js';
@@ -32,7 +33,7 @@ void main(){ ` + LOG_F + ` vec3 d=normalize(vD); vec3 c=stars(d,90.0,0.80)+stars
 sky.renderOrder = -10; sky.frustumCulled = false;
 world.add(sky, Sun.group, Earth.group, Destroy.group);
 
-const fx = { cloudRot: 0, sunAngR: 0.04, rays: 1, flare: 1, heat: 0, exposure: 1 };
+const fx = { sunAngR: 0.04, rays: 1, flare: 1, heat: 0, exposure: 1 };
 let scale = 1;
 function resize() {
   const dpr = Math.min(devicePixelRatio || 1, MOBILE ? 1.25 : 1.5) * scale, w = innerWidth, h = innerHeight;
@@ -111,7 +112,7 @@ function hud(dt) {
 
 /* ---------- frame ---------- */
 function step(dt) {
-  state.t += dt; fx.cloudRot = state.t * 0.00035;
+  state.t += dt; Weather.update(dt);
   // one world: the ship keeps flying and rocks keep falling whichever camera is in use
   if (state.mode === 'flight') readInput(dt);
   Ship.update(dt);
@@ -122,7 +123,7 @@ function step(dt) {
   Destroy.update(dt, camera);
   if (state.shake > 0.001) camera.quaternion.multiply(_q.setFromEuler(_e.set((Math.random() - 0.5) * 0.012 * state.shake, (Math.random() - 0.5) * 0.012 * state.shake, 0)));
   camera.position.set(0, 0, 0); camera.updateMatrixWorld(true);
-  Earth.U.uCloudRot.value = fx.cloudRot; Earth.update(MOBILE ? 4 : 6); Tiles.update();
+  Earth.update(MOBILE ? 4 : 6); Tiles.update();
   Sun.update(dt, renderer.domElement.height);
   // stars fade in daylight air; the flare and rays follow how much sun reaches the lens
   const alt = Math.max(0, eye.length() - R), air = Math.exp(-alt / 30) * state.atmoK, day = sstep(-0.1, 0.2, eye.clone().normalize().dot(sunDir));

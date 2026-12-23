@@ -1,5 +1,7 @@
 // Rendering pipeline: scene -> atmosphere + clouds -> ship -> god rays + bloom -> lens flare + tone mapping.
 import * as THREE from 'three';
+import { W, WEATHER_GLSL } from './weather.js';
+import { tex as fireTex } from './fire.js';
 import { R, ATMO_TOP, MOBILE, V3, eye, sunDir, sunPos, state, noiseVolume } from './world.js';
 
 const tri = new THREE.BufferGeometry();
@@ -16,16 +18,17 @@ const rt = (w, h, depth) => { const t = new THREE.WebGLRenderTarget(w, h, { type
 const NS = MOBILE ? 8 : 12, NL = MOBILE ? 3 : 4, NC = MOBILE ? 14 : 22;
 const ATMO_FS = `
 precision highp float; precision highp sampler3D;
-uniform sampler2D tColor, tDepth, tCloud; uniform sampler3D tNoise;
-uniform vec3 uEye, uSun, uCamX, uCamY, uCamZ; uniform float uLogFar, uTime, uAtmoK, uCloudRot, uGone; varying vec2 vUv;
+uniform sampler2D tColor, tDepth, tFire;
+${WEATHER_GLSL}
+uniform vec3 uEye, uSun, uCamX, uCamY, uCamZ; uniform float uLogFar, uTime, uAtmoK, uGone; varying vec2 vUv;
 const float R=${R}.0, RA=${R + ATMO_TOP}.0, RC0=${R + 2.5}, RC1=${R + 9.5};
 const vec3 bR=vec3(5.8e-3,13.5e-3,33.1e-3); const float bM=4.0e-3;
 vec2 rsi(vec3 o, vec3 d, float r){ float b=dot(o,d), c=dot(o,o)-r*r, h=b*b-c; if(h<0.0) return vec2(1e9,-1e9); h=sqrt(h); return vec2(-b-h,-b+h); }
 float hash(vec2 p){ return fract(sin(dot(p,vec2(12.9898,78.233)))*43758.5453); }
-float cov(vec3 p){ vec3 n=normalize(p); float lon=atan(n.y,n.x)+uCloudRot; return texture(tCloud,vec2(lon/6.2831853+0.5,asin(clamp(n.z,-1.0,1.0))/3.14159265+0.5)).r; }
-float density(vec3 p, float c){ float h=(length(p)-RC0)/(RC1-RC0); float prof=smoothstep(0.0,0.25,h)*smoothstep(1.0,0.45,h);
-  float n=texture(tNoise,p*0.013+vec3(uTime*0.0015)).r*0.6+texture(tNoise,p*0.071).r*0.4;
-  return clamp((c*1.15+prof*0.2-0.62-n*0.55)*4.0,0.0,1.0)*prof; }
+// c0, c1: bottom and top of the cloud layer where this ray meets it (the layer is raised over a hit)
+float density(vec3 p, float c, float c0, float c1){ float h=(length(p)-c0)/(c1-c0); float prof=smoothstep(0.0,0.25,h)*smoothstep(1.0,0.45,h);
+  float n=texture(tNoise,p*0.013+vec3(uWt*0.02,0.0,uWt*0.013)).r*0.6+texture(tNoise,p*0.071+vec3(0.0,uWt*0.05,0.0)).r*0.4;   // the billows themselves churn
+  float far=smoothstep(60.0,900.0,length(uEye)-R); return clamp((c*1.15+prof*0.2-mix(0.42,0.27,far)-n*mix(0.62,0.5,far))*mix(3.4,1.5,far),0.0,1.0)*prof; }   // softer, thinner edges from high up
 void main(){
   vec3 col=texture(tColor,vUv).rgb; float dz=texture(tDepth,vUv).r;
   vec3 rd=normalize(uCamZ+(vUv.x*2.0-1.0)*uCamX+(vUv.y*2.0-1.0)*uCamY);
@@ -33,31 +36,43 @@ void main(){
   if(uAtmoK<0.001){ gl_FragColor=vec4(col,1.0); return; }
   float jit=fract(52.9829189*fract(dot(gl_FragCoord.xy,vec2(0.06711056,0.00583715)))+fract(uTime*7.0)*0.0);
   // ---- clouds: a shell of weather between 2.5 and 9.5 km, marched where the ray crosses it
-  vec2 o=rsi(uEye,rd,RC1), in_=rsi(uEye,rd,RC0);
+  float eR=length(uEye), tca=-dot(uEye,rd);
+  vec2 g0=rsi(uEye,rd,RC1); vec3 hp=normalize(uEye+rd*(g0.x>0.0 && g0.x<1e8 ? g0.x : g0.y>0.0 && g0.y<1e8 ? min(g0.y,tScene) : max(tca,0.0))); Wx w=wxAt(hp);
+  if(w.lift>3.0 && eR>RC1+w.lift){ g0=rsi(uEye,rd,RC1+w.lift); if(g0.x>0.0 && g0.x<1e8){ hp=normalize(uEye+rd*g0.x); w=wxAt(hp); } }                 // meet the raised layer where it really is
+  float c0=RC0+w.lift*0.8, c1=RC1+w.lift+w.pile*w.pile*min(26.0,uWmax*0.2);                                                              // piled-up cloud towers
+  vec3 wv=wind(hp); vec2 o=rsi(uEye,rd,c1), in_=rsi(uEye,rd,c0);
+  vec2 fuv=vec2(atan(hp.y,hp.x)/6.2831853+0.5,asin(clamp(hp.z,-1.0,1.0))/3.14159265+0.5); vec2 ff=texture(tFire,fuv).rg; float burnt=clamp(ff.r*1.3,0.0,1.0), ash=clamp(ff.g,0.0,1.0);
+  vec2 gd=rsi(uEye,rd,R); float thin=(1.0-0.8*burnt)*(gd.x>0.0 && tScene<1e8 && tScene>gd.x+70.0 ? 0.25 : 1.0);                         // fire burns the cloud off, and none hangs over a deep hole
   float tA=max(o.x,0.0), tB=o.y; if(in_.x>0.0) tB=min(tB,in_.x); else if(in_.y>0.0 && in_.x<=0.0 && in_.y<1e8) tA=max(tA,in_.y);
-  tB=min(min(tB,tScene),tA+320.0);
+  tB=min(min(tB,tScene),tA+max(320.0,(c1-c0)*5.0));
   float cAlpha=0.0, tCloudHit=tScene; vec3 cCol=vec3(0.0);
   if(tB>tA && o.y>0.0){
-    float dt=(tB-tA)/float(${NC}); float T=1.0; float tw=0.0, ws=0.0;
-    for(int i=0;i<${NC};i++){ float t=tA+(float(i)+jit)*dt; vec3 p=uEye+rd*t; float c=cov(p); if(c<0.3) continue;
-      float d=density(p,c); if(d<0.01) continue;
+    // from high up a cloud is too thin to shade itself in the march, so its sunny and shaded sides come from the slope of the cover
+    float farC=smoothstep(60.0,900.0,eR-R), soft=mix(1.3,0.75,farC), relief=1.0, here=0.0; bool high=farC>0.99; vec2 pre=cloudPre(hp,w);     // from orbit the layer is a skin: its cover is read once, and a few steps are enough
+    if(farC>0.01){ vec3 st=uSun-hp*dot(uSun,hp); st/=max(length(st),0.2); here=cloudQuick(hp,wv,w,pre); if(!high || here>0.1) relief=mix(1.0,clamp(1.0-(cloudQuick(normalize(hp+st*0.012),wv,w,pre)-here)*1.3-(cloudQuick(normalize(hp+st*0.035),wv,w,pre)-here)*0.6-here*0.12,0.42,1.25),farC); }
+    float thick=(c1-c0)/7.0, ns=high ? 6.0 : float(${NC}), dt=(tB-tA)/ns; float T=1.0; float tw=0.0, ws=0.0;
+    for(int i=0;i<${NC};i++){ if(float(i)>=ns || (high && here*thin<0.1)) break; float t=tA+(float(i)+jit)*dt; vec3 p=uEye+rd*t; float c=(high ? here : cloudQuick(normalize(p),wv,w,pre))*thin; if(c<0.1) continue;
+      float d=density(p,c,c0,c1); if(d<0.01) continue;
       vec3 up=normalize(p); float mu=dot(up,uSun);
-      float sh=exp(-1.6*(density(p+uSun*1.0,c)+density(p+uSun*2.6,c)));
+      float sh=high ? 0.62 : exp(-1.6*(density(p+uSun*1.0*thick,c,c0,c1)+density(p+uSun*2.6*thick,c,c0,c1)));
       float day=smoothstep(-0.1,0.12,mu); vec3 sun=mix(vec3(1.0,0.4,0.16),vec3(1.0,0.97,0.93),smoothstep(-0.02,0.3,mu));
       vec3 lit=sun*(0.2+sh*1.1)*1.5*day+vec3(0.22,0.3,0.42)*0.6*day+vec3(0.004,0.006,0.012);
-      float a=1.0-exp(-d*dt*1.3); cCol+=T*a*lit; tw+=T*a*t; ws+=T*a; T*=1.0-a; if(T<0.03) break; }
+      lit=mix(lit,lit*vec3(0.34,0.29,0.26),ash*0.75)+vec3(0.9,0.28,0.05)*burnt*0.25; lit*=relief; float a=1.0-exp(-d*dt*soft/thick); cCol+=T*a*lit; tw+=T*a*t; ws+=T*a; T*=1.0-a; if(T<0.03) break; }
     cAlpha=(1.0-T)*uAtmoK; if(ws>0.0) tCloudHit=tw/ws; col=col*(1.0-cAlpha)+cCol*uAtmoK; }
   float tEnd=mix(tScene,min(tCloudHit,tScene),cAlpha);
   // ---- atmosphere: single scattering (Rayleigh + Mie) along the view ray, lit through the air toward the sun
-  vec2 a=rsi(uEye,rd,RA); float t0=max(a.x,0.0), t1=min(a.y,tEnd);
+  // over a hit the air is thrown up: it is stretched by s, so its glow domes out past the limb, and rings as it settles
+  float s=1.0; if(uWmax>1.0){ vec2 gg=rsi(uEye,rd,R+30.0); vec3 pc=normalize(uEye+rd*(gg.x>0.0 && gg.x<1e8 ? gg.x : max(tca,0.0))); s=1.0+wxAt(pc).lift/11.0; }
+  float Hr=8.0*s, Hm=1.2*s, thinA=pow(s,-0.72), RAx=min(R+(RA-R)*s,R+1100.0);
+  vec2 a=rsi(uEye,rd,RAx); float t0=max(a.x,0.0), t1=min(a.y,tEnd);
   vec2 gr=rsi(uEye,rd,R-1.5); if(gr.x>0.0) t1=min(t1,gr.x); else if(gr.y>0.0 && gr.y<1e8) t0=max(t0,gr.y);     // the air stops at the old surface, so a deep pit is not sampled as if it were full of haze
   if(t1>t0){
     float dt=(t1-t0)/float(${NS}); vec3 sR=vec3(0.0), sM=vec3(0.0); float oR=0.0, oM=0.0;
     for(int i=0;i<${NS};i++){ vec3 p=uEye+rd*(t0+(float(i)+0.5)*dt); float h=max(length(p)-R,-2.0);
       float air=step(-1.5,length(p)-R);                     // no air inside the planet: pits and through-holes are seen clearly
-      float dR=exp(-h/8.0)*dt*air, dM=exp(-h/1.2)*dt*air; oR+=dR; oM+=dM;
-      vec2 l=rsi(p,uSun,RA); float ldt=l.y/float(${NL}), lR=0.0, lM=0.0;
-      for(int j=0;j<${NL};j++){ vec3 q=p+uSun*(float(j)+0.5)*ldt; float hq=max(length(q)-R,-30.0); lR+=exp(-hq/8.0)*ldt; lM+=exp(-hq/1.2)*ldt; }
+      float dR=exp(-h/Hr)*dt*air*thinA, dM=exp(-h/Hm)*dt*air*thinA; oR+=dR; oM+=dM;
+      vec2 l=rsi(p,uSun,RAx); float ldt=l.y/float(${NL}), lR=0.0, lM=0.0;
+      for(int j=0;j<${NL};j++){ vec3 q=p+uSun*(float(j)+0.5)*ldt; float hq=max(length(q)-R,-30.0); lR+=exp(-hq/Hr)*ldt*thinA; lM+=exp(-hq/Hm)*ldt*thinA; }
       vec3 att=exp(-(bR*(oR+lR)+bM*1.1*(oM+lM))); sR+=dR*att; sM+=dM*att; }
     float mu=dot(rd,uSun), g=0.76;
     float pR=0.0596831*(1.0+mu*mu), pM=0.1193662*((1.0-g*g)*(1.0+mu*mu))/((2.0+g*g)*pow(1.0+g*g-2.0*g*mu,1.5));
@@ -111,8 +126,8 @@ void main(){
 export const Post = {
   init(r, cloudTex) {
     renderer = r;
-    this.uA = { tColor: { value: null }, tDepth: { value: null }, tCloud: { value: cloudTex }, tNoise: { value: noiseVolume(32) }, uEye: { value: new V3() }, uSun: { value: sunDir },
-      uCamX: { value: new V3() }, uCamY: { value: new V3() }, uCamZ: { value: new V3() }, uLogFar: { value: 1 }, uTime: { value: 0 }, uAtmoK: { value: 1 }, uCloudRot: { value: 0 }, uGone: { value: 0 } };
+    this.uA = { tColor: { value: null }, tDepth: { value: null }, tCloudMap: { value: cloudTex }, tFire: { value: fireTex }, ...W, uEye: { value: new V3() }, uSun: { value: sunDir },
+      uCamX: { value: new V3() }, uCamY: { value: new V3() }, uCamZ: { value: new V3() }, uLogFar: { value: 1 }, uTime: { value: 0 }, uAtmoK: { value: 1 }  , uGone: { value: 0 } };
     this.atmo = mat(ATMO_FS, this.uA);
     this.down = mat(DOWN_FS, { t: { value: null }, px: { value: new THREE.Vector2() }, thr: { value: 0 } });
     this.up = mat(UP_FS, { t: { value: null }, tAdd: { value: null }, px: { value: new THREE.Vector2() } });
@@ -137,7 +152,7 @@ export const Post = {
     // atmosphere and clouds
     const t = Math.tan((camera.fov * Math.PI) / 360), e = camera.matrixWorld.elements;
     A.uCamX.value.set(e[0], e[1], e[2]).multiplyScalar(t * camera.aspect); A.uCamY.value.set(e[4], e[5], e[6]).multiplyScalar(t); A.uCamZ.value.set(-e[8], -e[9], -e[10]);
-    A.tColor.value = this.scene.texture; A.tDepth.value = this.scene.depthTexture; A.uEye.value.copy(eye); A.uLogFar.value = camera.far; A.uTime.value = state.t; A.uAtmoK.value = state.atmoK; A.uCloudRot.value = fx.cloudRot;
+    A.tColor.value = this.scene.texture; A.tDepth.value = this.scene.depthTexture; A.uEye.value.copy(eye); A.uLogFar.value = camera.far; A.uTime.value = state.t; A.uAtmoK.value = state.atmoK;
     pass(this.atmo, this.lit);
     // the ship and its effects, on top
     r.autoClear = false; r.setRenderTarget(this.lit); r.clearDepth(); r.render(front, camera); r.autoClear = true;

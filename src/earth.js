@@ -3,6 +3,7 @@
 // with close-up ground materials made in the parallax texture tool.
 import * as THREE from 'three';
 import { ROCK_GLSL, tRock } from './pom.js';
+import { W, WEATHER_GLSL } from './weather.js';
 import { Deform } from './deform.js';
 import { Fire, tex as fireTex } from './fire.js';
 import { R, HEIGHT_EXAG, MOBILE, V3, eye, sunDir, state, clamp, lerp, loadImage, imagePixels, LOG_PARS_V, LOG_V, LOG_PARS_F, LOG_F } from './world.js';
@@ -80,7 +81,7 @@ const NCR = 12;
 const scar = document.createElement('canvas'); scar.width = 1024; scar.height = 512;
 const scarCtx = scar.getContext('2d');
 export const U = {
-  tDay: { value: null }, tNight: { value: null }, tWater: { value: null }, tCloud: { value: null }, tGround: { value: null }, tRock,
+  tDay: { value: null }, tNight: { value: null }, tWater: { value: null }, tCloudMap: { value: null }, ...W, tGround: { value: null }, tRock,
   tScar: { value: new THREE.CanvasTexture(scar) }, tCity: { value: null },
   // New York inset (NASA HLS, 30 m): centre longitude, half width (radians), centre and half height in Mercator y
   // the hottest craters, for glow and firelight: xyz = centre direction, w = angular radius | x = heat
@@ -90,16 +91,17 @@ export const U = {
   uTun: { value: Array.from({ length: 4 }, () => new THREE.Vector4()) }, // through-holes: axis, radius (km)
   uCr: { value: Array.from({ length: NCR }, () => new THREE.Vector4()) }, uCrH: { value: Array.from({ length: NCR }, () => new THREE.Vector4()) },
   uCity: { value: new THREE.Vector4(-1.2908448330057671, 0.008436894333371027, 0.7792622402459056, 0.007669903939428124) },
-  uSun: { value: sunDir }, uOff: { value: new V3() }, uEyeUp: { value: new V3() }, uTime: { value: 0 }, uCrack: { value: 0 }, uCloudRot: { value: 0 }
+  uSun: { value: sunDir }, uOff: { value: new V3() }, uEyeUp: { value: new V3() }, uTime: { value: 0 }, uCrack: { value: 0 }
 };
 const VERT = LOG_PARS_V + `
 attribute float aH, aCut, aBurn; varying vec2 vUv; varying vec3 vN, vP, vDir; varying float vH, vDist, vCut, vBurn;
 void main(){ vUv=uv; vN=normal; vP=position; vH=aH; vCut=aCut; vBurn=aBurn; vec4 mv=modelViewMatrix*vec4(position,1.0); vDist=length(mv.xyz);
   vDir=normalize((modelMatrix*vec4(position,1.0)).xyz - cameraPosition + vec3(0.0)); gl_Position=projectionMatrix*mv; ` + LOG_V + `}`;
 export const GROUND_GLSL = `
-uniform sampler2D tDay, tNight, tWater, tCloud, tScar, tCity, tFire; uniform vec4 uCity; uniform vec4 uCr[${NCR}], uCrH[${NCR}]; uniform highp sampler2DArray tGround;
+uniform sampler2D tDay, tNight, tWater, tScar, tCity, tFire; uniform vec4 uCity; uniform vec4 uCr[${NCR}], uCrH[${NCR}]; uniform highp sampler2DArray tGround;
 ${ROCK_GLSL}
-uniform vec3 uSun, uOff; uniform float uTime, uCrack, uCloudRot;
+${WEATHER_GLSL}
+uniform vec3 uSun, uOff; uniform float uTime, uCrack;
 float hash21(vec2 p){ p=fract(p*vec2(123.34,456.21)); p+=dot(p,p+45.32); return fract(p.x*p.y); }
 float vno(vec3 p){ vec3 i=floor(p), f=fract(p); f=f*f*(3.0-2.0*f); float n=dot(i,vec3(1.0,57.0,113.0));
   vec4 a=fract(sin(vec4(n,n+1.0,n+57.0,n+58.0))*43758.5453), b=fract(sin(vec4(n+113.0,n+114.0,n+170.0,n+171.0))*43758.5453);
@@ -176,8 +178,7 @@ vec3 shadeGround(vec2 uv, vec3 N, vec3 up, vec3 localP, float h, float dist, vec
   float farHotK=smoothstep(0.0,0.3,farHot);                         // open rock does not go black with char
   float ndl=dot(n,uSun), day=smoothstep(-0.12,0.22,ndl);
   // cloud shadow
-  vec3 sp=up+uSun*0.0012; float clon=atan(sp.y,sp.x)+uCloudRot;
-  float cs=1.0-0.55*smoothstep(0.35,0.8,texture(tCloud,vec2(clon/6.2831853+0.5,asin(clamp(sp.z,-1.0,1.0))/3.14159265+0.5)).r);
+  vec3 sp=normalize(up+uSun*0.0012); Wx wx=wxAt(sp); float cs=1.0-0.55*smoothstep(0.32,0.75,cloudCover(sp,wind(sp),wx));
   vec3 sunCol=mix(vec3(1.0,0.42,0.18),vec3(1.0,0.96,0.9),smoothstep(0.0,0.35,dot(up,uSun)));
   vec3 col=alb*(sunCol*max(ndl,0.0)*1.9*cs*smoothstep(-0.02,0.1,dot(up,uSun))+vec3(0.10,0.14,0.22)*day);
   if(water>0.5){
@@ -402,7 +403,7 @@ export async function init(onProgress) {
   const [day, night, water, cloud, elevIm, groundIm] = await Promise.all([tex('assets/earth_day.jpg'), tex('assets/earth_night.webp'), tex('assets/earth_water.webp'), tex('assets/earth_clouds.webp'),
     loadImage('assets/earth_elev.png').then(i => (onProgress(), i)), loadImage('assets/ground.webp').then(i => (onProgress(), i))]);
   cloud.generateMipmaps = false; cloud.minFilter = THREE.LinearFilter;
-  U.tDay.value = day; U.tNight.value = night; U.tWater.value = water; U.tCloud.value = cloud;
+  U.tDay.value = day; U.tNight.value = night; U.tWater.value = water; U.tCloudMap.value = cloud;
   EW = elevIm.naturalWidth; EH = elevIm.naturalHeight; const px = imagePixels(elevIm); E = new Uint8Array(EW * EH); for (let i = 0; i < E.length; i++) E[i] = px[i * 4];
   const gp = imagePixels(groundIm), layers = groundIm.naturalHeight / groundIm.naturalWidth, gs = groundIm.naturalWidth;
   const ga = new THREE.DataArrayTexture(new Uint8Array(gp.buffer), gs, gs, layers); ga.format = THREE.RGBAFormat; ga.wrapS = ga.wrapT = THREE.RepeatWrapping;

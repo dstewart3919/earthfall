@@ -6,6 +6,7 @@ import { R, MOBILE, V3, eye, sunDir, state, clamp, rand, LOG_PARS_V, LOG_V, LOG_
 import * as Earth from './earth.js';
 import { Deform } from './deform.js';
 import { Fire } from './fire.js';
+import { Weather } from './weather.js';
 import { Ship } from './ship.js';
 import { clone as cloneModel } from 'three/addons/utils/SkeletonUtils.js';
 import * as Core from './core.js';
@@ -86,7 +87,7 @@ export function impactAt(dir, radiusKm, damage, depthKm = radiusKm * 0.2) {
   Earth.invalidate(dir, (radiusKm * 3.7) / R);
   Fire.ignite(dir, Math.max(0.03, (radiusKm * 2.2) / R), 1, state.t); // the surroundings catch fire
   if (radiusKm > 30) { Earth.scarAt(dir, radiusKm, 1, 1); Earth.scarAt(dir, radiusKm * 2.2, 0.35, 0.5); } // the orbit-scale mark
-  fireball(dir, radiusKm * 1.3); shock(dir, radiusKm * 6);
+  fireball(dir, radiusKm * 1.3); shock(dir, radiusKm * 6); Weather.hit(dir, radiusKm);
   if (radiusKm > 30 && state.phase === 'alive') { const D = rubble(), n = Math.min(MOBILE ? 14 : 26, 6 + radiusKm / 25); // blocks of crust thrown out of the hole
     for (let k = 0; k < n; k++) { const d = _b.randomDirection().addScaledVector(dir, 1.1).normalize(); D.spawn(_a.copy(dir).multiplyScalar(R + 20 + Math.max(-R * 0.9, Earth.groundAt(dir))).addScaledVector(d, radiusKm * 0.5), _e.copy(d).multiplyScalar(rand(90, 330)), Math.min(210, radiusKm * rand(0.07, 0.24)), 1); } }
   const near = clamp(1 - (eye.distanceTo(_a.copy(dir).multiplyScalar(R)) - radiusKm) / (radiusKm * 40 + 200), 0, 1); // how much the camera feels it
@@ -148,7 +149,7 @@ export const Weapons = {
     if (K.dig) { const c = Deform.bore(dir, K.r, K.dig * dt, state.t); if (c.through && !c.tube) { c.tube = true; Earth.addTunnel(c); } }
     Deform.mold(dir, K.r * 2.6, K.mold * dt, state.t); Earth.invalidate(dir, (K.r * 4.4) / R); // dragged, it cuts a trench
     if (K.cold) Fire.quench(dir, 0.12, Math.min(1, dt * 0.4)); else { Fire.ignite(dir, K.fire, 3 * dt, state.t); Earth.scarAt(dir, K.r * 1.1, 0.5, 0.25); }
-    hurt(K.hurt * dt); state.shake = Math.max(state.shake, 0.08);
+    Weather.hit(dir, K.r * 1.3, 1, true); hurt(K.hurt * dt); state.shake = Math.max(state.shake, 0.08);
   },
   /* ----- the rest of Worldshatter's arsenal, on the one Earth ----- */
   missile(dir, o = {}) {
@@ -167,11 +168,11 @@ export const Weapons = {
   antimatter(dir) { this.missile(dir, { col: [4, 3.4, 5], size: 70, hit: dir => impactAt(dir, 750, 0.3, 650) }); },
   /** it sits on the surface and swallows the ground round it for seven seconds */
   blackhole(dir) {
-    const hole = new THREE.Mesh(ball, new THREE.MeshBasicMaterial({ color: 0 })), ring = new THREE.Mesh(ball, glow(3.5, 1.4, 0.3)); hole.frustumCulled = ring.frustumCulled = false; hole.renderOrder = 6; group.add(ring, hole);
+    const hole = new THREE.Mesh(ball, new THREE.MeshBasicMaterial({ color: 0, transparent: true })), ring = new THREE.Mesh(ball, glow(3.5, 1.4, 0.3)); hole.frustumCulled = ring.frustumCulled = false; hole.renderOrder = 6; group.add(ring, hole);
     let t = 0, acc = 0; const at = new V3();
     items.push({ update(dt) { t += dt; const k = Math.min(1, t / 1.2) * Math.min(1, (7.6 - t) / 0.6), g = Deform.sample(dir.x, dir.y, dir.z, _hs).cut; at.copy(dir).multiplyScalar(R - g * 0.6 + 80);
       rel(hole, at); hole.scale.setScalar(Math.max(1, 300 * k)); rel(ring, at); ring.scale.setScalar(Math.max(1, 520 * k * (1 + 0.06 * Math.sin(t * 22)))); ring.material.uniforms.uK.value = 0.9;
-      if (!shielded(dir)) { Deform.mold(dir, 900, 340 * dt, state.t); hurt(0.05 * dt); } state.shake = Math.max(state.shake, 0.06); acc += dt; if (acc > 0.2) { acc = 0; Earth.invalidate(dir, (900 * 1.7) / R); Earth.scarAt(dir, 700, 0.3, 0.6); if (Math.random() < 0.6) rubble().spawn(_a.copy(dir).multiplyScalar(R + 500).addScaledVector(_b.randomDirection(), 900), _e.copy(dir).multiplyScalar(-260), rand(40, 110), 0.6); }
+      if (!shielded(dir)) { Deform.mold(dir, 900, 340 * dt, state.t); hurt(0.05 * dt); Weather.hit(dir, 1100, -1, true); } state.shake = Math.max(state.shake, 0.06); acc += dt; if (acc > 0.2) { acc = 0; Earth.invalidate(dir, (900 * 1.7) / R); Earth.scarAt(dir, 700, 0.3, 0.6); if (Math.random() < 0.6) rubble().spawn(_a.copy(dir).multiplyScalar(R + 500).addScaledVector(_b.randomDirection(), 900), _e.copy(dir).multiplyScalar(-260), rand(40, 110), 0.6); }
       if (t > 7.6) { group.remove(hole, ring); shock(dir, 2600, [1, 0.6, 0.3]); return false; } } });
   },
   /** a healing missile: for eight seconds the ground round it closes up, fires go out and the planet gets a little strength back */
@@ -184,17 +185,17 @@ export const Weapons = {
   /** a small sun: it melts its way in, so it leaves a wide smooth basin and a continent on fire */
   star(dir) {
     const m = new THREE.Mesh(ball, glow(5, 3.4, 1.4)), h = new THREE.Mesh(ball, glow(1.6, 0.7, 0.15)); m.frustumCulled = h.frustumCulled = false; group.add(h, m);
-    const side = new V3().randomDirection().cross(dir).normalize(), from = dir.clone().multiplyScalar(R * 3).addScaledVector(side, R * 1.2), to = gnd(dir).addScaledVector(dir, -R * 0.06); let t = 0, acc = 0;
+    const side = new V3().randomDirection().cross(dir).normalize(), from = dir.clone().multiplyScalar(R * 3).addScaledVector(side, R * 1.2), to = gnd(dir).addScaledVector(dir, -R * 0.06); let t = 0, acc = 0, lit = false;
     items.push({ update(dt) { t += dt; const k = Math.min(1, t / 3.2), p = _a.copy(from).lerp(to, k * k), sink = Math.max(0, 1 - Math.max(0, t - 3.2) / 4); rel(m, p); rel(h, p); m.scale.setScalar(Math.max(1, 520 * sink)); h.scale.setScalar(Math.max(1, 800 * sink * (1 + 0.04 * Math.sin(t * 19)))); h.material.uniforms.uK.value = 0.6;
-      if (t > 2.6) { acc += dt; const ok = !shielded(dir); if (ok) { Deform.mold(dir, 1000, 330 * dt, state.t); hurt(0.09 * dt); } state.shake = Math.max(state.shake, 0.08); if (acc > 0.2) { acc = 0; if (ok) { Earth.invalidate(dir, (1000 * 1.7) / R); Fire.ignite(dir, 0.3, 0.5, state.t); Earth.scarAt(dir, 900, 0.5, 0.4); } else shieldHit(dir); } }
+      if (t > 2.6) { acc += dt; const ok = !shielded(dir); if (ok) { Deform.mold(dir, 1000, 330 * dt, state.t); hurt(0.09 * dt); if (!lit) { lit = true; Weather.hit(dir, 1000); } } state.shake = Math.max(state.shake, 0.08); if (acc > 0.2) { acc = 0; if (ok) { Earth.invalidate(dir, (1000 * 1.7) / R); Fire.ignite(dir, 0.3, 0.5, state.t); Earth.scarAt(dir, 900, 0.5, 0.4); } else shieldHit(dir); } }
       if (t > 7.2) { group.remove(m, h); shock(dir, 3000); return false; } } });
   },
   /** plasma: no crater, a smooth round scoop */
-  plasma(dir) { this.missile(dir, { col: [0.8, 2.6, 6], size: 170, hit: dir => { if (state.phase === 'gone') return; if (shielded(dir)) return shieldHit(dir); Deform.mold(dir, 620, 420, state.t); Earth.invalidate(dir, (620 * 1.8) / R); Fire.ignite(dir, 0.1, 1, state.t); hurt(0.09); shock(dir, 2200, [0.3, 0.7, 1]);
+  plasma(dir) { this.missile(dir, { col: [0.8, 2.6, 6], size: 170, hit: dir => { if (state.phase === 'gone') return; if (shielded(dir)) return shieldHit(dir); Deform.mold(dir, 620, 420, state.t); Weather.hit(dir, 620); Earth.invalidate(dir, (620 * 1.8) / R); Fire.ignite(dir, 0.1, 1, state.t); hurt(0.09); shock(dir, 2200, [0.3, 0.7, 1]);
     for (let i = 0; i < 6; i++) bolt(gnd(dir), gnd(jitter(dir, 0.25)), 14, [1, 2.4, 6], 0.7); } }); },
   /** ten seconds of lightning over a region; each strike bites out a small hollow */
   ion(dir) { for (let i = 0; i < 34; i++) later(i * 0.3 * rand(0.8, 1.1), () => { const d = jitter(dir, 0.24), stop = shielded(d); bolt(jitter(d, 0.05).multiplyScalar(R * 1.17), stop ? d.clone().multiplyScalar(SHIELD_R) : gnd(d), 11, [2.6, 1.6, 6], 0.45); if (stop) return shieldHit(d);
-    Deform.mold(d, 190, 75, state.t); Earth.invalidate(d, 340 / R); Fire.ignite(d, 0.04, 0.8, state.t); hurt(0.004); }); },
+    Deform.mold(d, 190, 75, state.t); Weather.hit(d, 190); Earth.invalidate(d, 340 / R); Fire.ignite(d, 0.04, 0.8, state.t); hurt(0.004); }); },
   /** five Daggers in a V run across the target, bombing as they go */
   wing(dir) {
     const ax = new V3().randomDirection().cross(dir).normalize(), fwd = ax.clone().cross(dir).normalize();
@@ -208,7 +209,7 @@ export const Weapons = {
     const n = craft(1500); if (!n) return; const ax = new V3().randomDirection().cross(dir).normalize(), beam = new THREE.Mesh(cyl, glow(1, 4, 5)); beam.frustumCulled = false; beam.visible = false; group.add(beam); let t = 0;
     items.push({ update(dt) { t += dt; const a = t < 3 ? -1.1 * (1 - sst(t / 3)) : t > 10 ? 1.1 * Math.pow((t - 10) / 3, 2) : 0, d = _a.copy(dir).applyAxisAngle(ax, a), p = _b.copy(d).multiplyScalar(R * 1.42), v = _c.copy(ax).cross(d).normalize(); rel(n, p); n.quaternion.setFromRotationMatrix(_m4.lookAt(_d.set(0, 0, 0), v, d));
       beam.visible = t > 3.6 && t < 9.8; if (beam.visible) { const stop = shielded(dir), lo = stop ? SHIELD_R : R + Earth.groundAt(dir), w = 60 + 10 * Math.sin(t * 40); rel(beam, _e.copy(dir).multiplyScalar((lo + R * 1.4) / 2)); beam.quaternion.setFromUnitVectors(_d.set(0, 1, 0), dir); beam.scale.set(w, R * 1.4 - lo, w);
-        if (stop) { if (Math.random() < dt * 6) shieldHit(dir); } else { const c = Deform.bore(dir, 260, 900 * dt, state.t); if (c.through && !c.tube) { c.tube = true; Earth.addTunnel(c); } Deform.mold(dir, 650, 170 * dt, state.t); Earth.invalidate(dir, 1150 / R); Fire.ignite(dir, 0.11, 3 * dt, state.t); hurt(0.05 * dt); state.shake = Math.max(state.shake, 0.06); } }
+        if (stop) { if (Math.random() < dt * 6) shieldHit(dir); } else { const c = Deform.bore(dir, 260, 900 * dt, state.t); if (c.through && !c.tube) { c.tube = true; Earth.addTunnel(c); } Deform.mold(dir, 650, 170 * dt, state.t); Weather.hit(dir, 480, 1, true); Earth.invalidate(dir, 1150 / R); Fire.ignite(dir, 0.11, 3 * dt, state.t); hurt(0.05 * dt); state.shake = Math.max(state.shake, 0.06); } }
       if (t > 13) { group.remove(n, beam); return false; } } });
   },
   shield() { if (!shields.some(s => !s.dir)) raiseShield(null, Math.PI, 25, [0.5, 1.5, 2.4]); },
@@ -432,7 +433,10 @@ export function update(dt, camera) {
 /** the planet was destroyed in destroy mode: leave its wreckage for the flight view */
 export function blowUp() { if (state.phase === 'gone') return; state.integ = 0; state.phase = 'cracking'; crackT = 5.7; }
 export const stats = () => ({ pieces: chunks ? chunks.length : 0, tris: chunks ? chunks.reduce((n, c) => n + c.nv / 3, 0) : 0, debris: debris ? debris.live : 0 });
+const fixtures = new Set(group.children); // what is always there; everything else in the group belongs to a weapon or an effect
 export function rebuild() {
+  items.length = 0; shields.length = 0; Weapons.beam = null; // whatever is still falling, burning or flying is called off
   if (chunks) { chunks.forEach(c => { group.remove(c.m); c.m.geometry.dispose(); }); chunks = null; } if (core) { Core.stop(group); core = null; } if (debris) { debris.dispose(); debris = null; } if (crumbs) { crumbs.dispose(); dust.dispose(); crumbs = dust = null; }
-  endBlast(); plan = null; Earth.U.uN1.value = 0; state.integ = 1; state.phase = 'alive'; state.crack = 0; state.atmoK = 1; Earth.restore();
+  endBlast(); plan = null; Earth.U.uN1.value = 0; state.integ = 1; state.phase = 'alive'; state.crack = 0; state.atmoK = 1; Weather.clear(); Earth.restore();
+  for (const c of [...group.children]) if (!fixtures.has(c)) group.remove(c);
 }
