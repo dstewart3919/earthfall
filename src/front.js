@@ -1,13 +1,13 @@
 /* The blast of a dying star, on its way. It takes time: about 14 seconds to the Earth, 20 to Mars, 50 to Jupiter, over three minutes to Neptune (really it would be days and months).
      before    you see it coming as a ring that bends the stars behind it (post.js draws it: ring)
-     here      as it goes through you the whole picture is thrown about, three times
+     here      as it goes through you, if you are at a world, the picture ripples once, without a sound
      a world   its air is torn off and streams away behind it, the side that faces the star catches fire, clouds on a giant are blown into waves, and it loses a quarter of its strength
    Rebuilding the star gives the worlds their air back; the burns stay until they are rebuilt themselves. True km. */
 import * as THREE from 'three';
 import { V3, eye, state as game, SUN_AT, clamp, sstep, LATE, GLOW, LOG_PARS_V, LOG_V, LOG_PARS_F, LOG_F } from './world.js';
 import { WORLDS, hereabouts } from './worlds.js';
 import * as Sun from './sun.js';
-export const Front = { r: 0, on: false, k: 0, at: SUN_AT }, events = { pass() {}, reach() {} };
+export const Front = { r: 0, on: false, k: 0, at: SUN_AT }, events = { reach() {} };
 export const group = new THREE.Group(); let struck = new Map(), passed = false; const running = [], _a = new V3(), _b = new V3(), _c = new V3(), _m = new THREE.Matrix4();
 const REACH = g => 1.5e8 * Math.pow(Math.max(0, g) / 14, 1.3);
 const wakes = [0, 1].map(() => { const m = new THREE.Mesh(new THREE.PlaneGeometry(1, 2), new THREE.ShaderMaterial({ transparent: true, depthWrite: false, depthTest: false, side: THREE.DoubleSide, ...GLOW, uniforms: { ...LATE.U, tS: Sun.skin, uK: { value: 0 }, uT: { value: 0 }, uC: { value: new V3(1, 1, 1) }, uG: { value: 0 } }, vertexShader: LOG_PARS_V + `varying vec2 q; void main(){ q=vec2(position.x+0.5,position.y); gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0); ` + LOG_V + `}`,
@@ -21,5 +21,5 @@ export function update(dt, g, here) { for (let i = running.length - 1; i >= 0; i
   if (g < 0) { if (Front.on) { Front.on = false; for (const w of struck.keys()) if (w.state.phase === 'alive') w.state.atmoK = 1; struck = new Map(); running.length = 0; for (const k of wakes) { k.w = null; k.m.visible = false; } } Front.k = 0; return; }
   if (!Front.on) { Front.on = true; passed = false; Front.r = 0; } const was = Front.r; Front.r = REACH(g); Front.k = Math.min(1, g / 1.2) * (1 - sstep(3.5e9, 5.5e9, Front.r));
   for (const w of WORLDS) { if (w.star || w.far || !hereabouts(w) || struck.has(w) || !w.awake || w.state.phase !== 'alive') continue; const d = w.C.distanceTo(SUN_AT); if (Front.r >= d) reach(w, here, Front.r > d * 1.6 && was > d); }
-  const d = eye.distanceTo(SUN_AT); if (!passed && Front.r >= d) { passed = true; if (was > 0 && Front.r < d * 1.5 && !here.far) { const p = here.toLocal(SUN_AT, new V3()); here.Waves.pulse(p, 1.6); here.Waves.pulse(p, 1.2, 0.42); here.Waves.pulse(p, 0.8, 1.0); game.shake = 2.2; events.pass(); } } else if (passed && Front.r < d) passed = false;
+  const d = eye.distanceTo(SUN_AT); if (!passed && Front.r >= d) { passed = true; if (was > 0 && Front.r < d * 1.5 && !here.far) { if (!here.star) { here.Waves.pulse(here.toLocal(SUN_AT, new V3()), 1.1); game.shake = Math.max(game.shake, 0.6); } } /* one silent ripple, and only if you are at a world. Watching the wreck itself, nothing more goes off once the star is gone (user) */ } else if (passed && Front.r < d) passed = false;
   for (const k of wakes) { if (!k.w) continue; k.t += dt; const w = k.w, D = w.C.distanceTo(eye), U = k.m.material.uniforms; if (k.t > 16 || w.state.phase !== 'alive') { k.w = null; k.m.visible = false; continue; } k.m.visible = D < 3.8e8; _a.copy(w.C).sub(SUN_AT).normalize(); _b.copy(w.C).sub(eye); _c.crossVectors(_a, _b).normalize(); const L = w.R * 13; k.m.position.copy(_b).addScaledVector(_a, L * 0.5 - w.R * 0.35); k.m.quaternion.setFromRotationMatrix(_m.makeBasis(_a, _c, _b.crossVectors(_a, _c))); k.m.scale.set(L, w.R * 2.6, 1); U.uT.value = game.t % 500; U.uG.value = Math.min(1.2, k.t / 2.6); U.uK.value = sstep(0, 0.6, k.t) * (1 - sstep(6, 16, k.t)) * (w.air ? 1 : 0.4); } void clamp; }

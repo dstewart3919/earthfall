@@ -1,0 +1,3 @@
+await steps(3); await ef("__ef.setMode('strike')"); await steps(5); await ef("document.querySelector('[data-w=slice]').click()"); await steps(2)
+await ef("window.EV=[];for(const n of ['pointerdown','pointermove','pointerup','pointercancel'])document.addEventListener(n,e=>EV.push(n+' '+e.target.id+e.target.tagName+' '+e.clientX+','+e.clientY),true)")
+await pg.mouse.move(60,350); await pg.mouse.down(); await pg.mouse.move(200,430,steps=4); print(await ef("EV.join('; ')+document.getElementById('cutline').outerHTML")); await pg.mouse.move(340,470,steps=4); await pg.mouse.up(); print(await ef("[EV.slice(-2),__ef.state.phase,document.getElementById('tip').textContent]"))

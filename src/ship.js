@@ -5,6 +5,7 @@ import { R, V3, eye, sunDir, sunDir as sunNow, state, clamp, lerp, sstep, LOG_PA
 import { EARTH, WORLDS, worldAt } from './worlds.js';
 import { Light, sunShare } from './light.js';
 import { makeThrust } from './thrust.js';
+import * as Mach from './mach.js';
 import { makeEntry, heatHull } from './entry.js';
 import { Jump } from './jump.js';
 import { makeCockpit } from './cockpit.js';
@@ -30,14 +31,14 @@ export const Ship = {
   pos: new V3(), q: new THREE.Quaternion(), f: new V3(), u: new V3(), r: new V3(),
   speed: 0, throttle: 0, boost: false, alt: 0, heat: 0, landed: true,
   stick: { x: 0, y: 0 }, auto: null, // 'launch' | 'return' | null
-  at: EARTH, camPos: new V3(), camQ: new THREE.Quaternion(), push: 0, trail: null, fell: 0, boom: 0, inside: false, lookX: 0, lookY: 0, lookT: 9, /* inside: the pilot's seat. lookX, lookY: looking around, radians; lookT: seconds since the last drag */ burn: 0.35, glow: 0, belly: 0, bank: 0, pitchVis: 0, ready: false,
+  at: EARTH, camPos: new V3(), camQ: new THREE.Quaternion(), push: 0, trail: null, fell: 0, boom: 0, inside: false, lookX: 0, lookY: 0, lookT: 9, /* inside: the pilot's seat. lookX, lookY: looking around, radians; lookT: seconds since the last drag */ burn: 0.35, swell: 1, hard: false, glow: 0, belly: 0, bank: 0, pitchVis: 0, ready: false,
 
   async init(onProgress) {
     const g = await new GLTFLoader().loadAsync('assets/dagger.glb'); onProgress();
     const model = g.scene; model.scale.setScalar(M); model.rotation.y = NOSE_TURN;
     model.traverse(o => { if (o.isMesh) { o.frustumCulled = false; if (o.material) { o.material.envMapIntensity = 0.6; } } });
     tilt.add(model); this.model = model;
-    jets = makeThrust(0.35); { const g = new THREE.Group(); g.scale.copy(model.scale); g.rotation.copy(model.rotation); entry = makeEntry('ship'); skin = heatHull(model); g.add(jets, entry.mesh); ext = new THREE.Group(); ext.add(model, g, ring); tilt.add(ext); pit = makeCockpit(); holder.add(pit.root); } // beside the model, not in it: the fleet's copies get their own
+    jets = makeThrust(0.35); { const g = new THREE.Group(); g.scale.copy(model.scale); g.rotation.copy(model.rotation); entry = makeEntry('ship'); skin = heatHull(model); g.add(jets, entry.mesh); ext = new THREE.Group(); Mach.mask(model); ext.add(model, g, ring, Mach.group); tilt.add(ext); pit = makeCockpit(); holder.add(pit.root); } // beside the model, not in it: the fleet's copies get their own
     this.reset(); this.ready = true;
   },
   reset() {
@@ -94,7 +95,7 @@ export const Ship = {
     }
     if (this.auto) ({ yaw, pitch, thr, boost } = this.autopilot(up, dt));
     if (this.landed) { if (thr > 0.05) this.landed = false; else { this.speed = 0; if (!gone && Math.abs(this.alt - gear(this.at)) > 0.0005) { this.pos.addScaledVector(up, gear(this.at) - this.alt); this.alt = gear(this.at); } /* the ground can move under a parked ship */ this.axes(); this.followCamera(dt, up); return; } }
-    this.push = thr * (boost ? 3 : 1);
+    this.push = thr * (boost ? 3 : 1); this.hard = !!boost && thr > 0.05;
     // steer
     const rate = lerp(0.9, 0.5, sstep(50, 2000, this.alt));
     this.q.multiply(_q.setFromAxisAngle(_Y, yaw * rate * dt)).multiply(_q.setFromAxisAngle(_X, pitch * rate * 0.85 * dt));
@@ -183,7 +184,8 @@ arrive(w, spot) { const sunDir = w.star || w.far ? sunNow : w.outw(w.sun, new V3
     this.burn += ((this.landed ? 0.3 : 0.42 + 1.25 * Math.min(1, this.push) + 0.6 * Math.max(0, this.push - 1)) - this.burn) * (1 - Math.exp(-dt * 6)); // the flame is the throttle: a glow at zero, full length at full, longest on boost
     if (this.alt < 1.2 && holder.visible) Lamp.ship(_c.copy(this.pos).addScaledVector(this.f, -0.05).addScaledVector(this.u, 0.004), 0.0011 * this.burn * this.burn); else Lamp.ship(this.pos, 0);
     ringT += dt; ring.visible = ringT < 1.5; if (ring.visible) { const q = ringT / 1.5; ring.scale.setScalar(0.03 + 0.55 * Math.pow(q, 0.7)); ring.position.set(0, 0, -0.03 + 0.12 * q); ring.material.uniforms.uK.value = q; }
-    if (jets) { jets.power(this.burn); entry.set(this.heat); entry.bend(Math.tan(this.belly)); this.glow += (this.heat - this.glow) * (1 - Math.exp(-dt * (this.heat > this.glow ? 0.9 : 0.16))); skin(this.glow); } // the skin heats behind the air and stays hot after it
+    this.swell += ((this.hard && !this.landed ? 2 : 1) - this.swell) * (1 - Math.exp(-dt * 5)); // on boost the flame's particles are twice the size
+    if (jets) { jets.power(this.burn, this.swell); entry.set(this.heat); entry.bend(Math.tan(this.belly)); this.glow += (this.heat - this.glow) * (1 - Math.exp(-dt * (this.heat > this.glow ? 0.9 : 0.16))); skin(this.glow); } // the skin heats behind the air and stays hot after it
     // looking around: after a while it drifts back to straight ahead
     this.lookT += dt; if (this.lookT > 3.5 || Jump.phase === 'charge') { const k = Math.exp(-dt * 2.2); this.lookX *= k; this.lookY *= k; if (Math.abs(this.lookX) + Math.abs(this.lookY) < 0.002) this.lookX = this.lookY = 0; }
     const w = this.at, seat = this.inside; pit.root.visible = seat && holder.visible; ext.visible = !seat;
@@ -212,8 +214,10 @@ arrive(w, spot) { const sunDir = w.star || w.far ? sunNow : w.outw(w.sun, new V3
   reground() { const up = upAt(this.at, this.pos, _up), a = this.at.altitude(this.pos); if (this.landed || a < gear(this.at)) this.pos.addScaledVector(up, gear(this.at) - a); this.snapCamera(); },
   snapCamera() { this.axes(); if (this.inside && pit) { this.followCamera(0, upAt(this.at, this.pos, _up)); return; } this.camPos.copy(this.pos).addScaledVector(this.f, -0.19).addScaledVector(this.u, 0.05); this.camQ.setFromRotationMatrix(_m.lookAt(this.camPos, _b.copy(this.pos).addScaledVector(this.f, 0.6), this.u)); },
   /** draw the fire of re-entry once, out of sight, so its shaders are ready before they are needed (main.js, warmUp) */
-  async warm(renderer, cam, rt) { const seen = holder.visible, was = renderer.getRenderTarget(); holder.visible = true; entry.set(1); renderer.setRenderTarget(rt); const built = renderer.compileAsync(scene, cam); entry.set(this.heat); holder.visible = seen; renderer.setRenderTarget(was); try { await built; } catch (e) { /* built when first needed */ }
+  async warm(renderer, cam, rt) { const seen = holder.visible, was = renderer.getRenderTarget(); holder.visible = true; entry.set(1); renderer.setRenderTarget(rt); const built = Promise.all([renderer.compileAsync(scene, cam), renderer.compileAsync(Mach.bends, cam)]); entry.set(this.heat); holder.visible = seen; renderer.setRenderTarget(was); try { await built; } catch (e) { /* built when first needed */ }
     const on = holder.visible; holder.visible = true; entry.set(1); const t = renderer.getRenderTarget(); renderer.setRenderTarget(rt); renderer.render(scene, cam); renderer.setRenderTarget(t); entry.set(this.heat); holder.visible = on; },
+  /** put the bending cones where the ship is, just before the picture is drawn */
+  bendAt(camera) { ext.updateWorldMatrix(true, false); Mach.place(ext, camera); },
   /** a ring of vapour leaves the ship as it falls back under the speed of sound */
   vapour() { ringT = 0; },
   /** the cockpit's screens (main.js knows what they should say) */

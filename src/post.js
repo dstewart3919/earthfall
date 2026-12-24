@@ -15,6 +15,7 @@ import { CLOUD_FS, CLOUD_UP } from './clouds.js';
 import { U as STORM, BOLT_GLSL, now as storm } from './storms.js';
 import * as Heat from './heatwave.js';
 import * as Sun from './sun.js';
+import * as Mach from './mach.js';
 import { R, ATMO_TOP, MOBILE, V3, eye, sunDir, sunPos, state, clamp, LATE } from './world.js';
 
 const tri = new THREE.BufferGeometry();
@@ -161,7 +162,7 @@ vec2 mir(vec2 p){ return 1.0-abs(1.0-abs(p)); }   // past the edge of the pictur
 float ring(vec2 p, float r, float w){ return smoothstep(w,0.0,abs(length(p)-r)); }
 void main(){
   vec2 q=vUv; vec3 c; float crest=0.0, edge=0.0;
-  if(uWvN>0 || uPuN>0 || uBend>0.0){ vec2 o=uBend>0.0 ? texture2D(tBend,vUv).rg : vec2(0.0); if(uPuN>0) o+=pulse(vUv,uAspect,crest,edge); if(uWvN>0){ float cr; o+=warp(vUv,cr); crest+=cr; } q=mir(vUv+o); c=vec3(texture2D(tColor,mir(vUv+o*0.94)).r,texture2D(tColor,q).g,texture2D(tColor,mir(vUv+o*1.06)).b)*max(1.0+0.16*crest,0.55)+vec3(0.075,0.095,0.12)*edge; }   // a shockwave bends the light: the colours part a little along its front
+  if(uWvN>0 || uPuN>0 || uBend>0.0){ vec2 o=vec2(0.0); if(uBend>0.0){ o=texture2D(tBend,vUv).rg; if(uBend>1.0) o*=1.0-smoothstep(0.02,0.35,max(texture2D(tBend,vUv+o).b,texture2D(tBend,vUv+o*0.55).b)); } if(uPuN>0) o+=pulse(vUv,uAspect,crest,edge); if(uWvN>0){ float cr; o+=warp(vUv,cr); crest+=cr; } q=mir(vUv+o); c=vec3(texture2D(tColor,mir(vUv+o*0.94)).r,texture2D(tColor,q).g,texture2D(tColor,mir(vUv+o*1.06)).b)*max(1.0+0.16*crest,0.55)+vec3(0.075,0.095,0.12)*edge; }   // a shockwave bends the light: the colours part a little along its front
   else c=texture2D(tColor,vUv).rgb;
   c+=texture2D(tBloom,q).rgb*0.3+texture2D(tRays,vUv).rgb+texture2D(tShafts,q).rgb;
   // sparkles: only the very brightest points (glints off metal and volcanic glass, white-hot rock) throw a small four-point star
@@ -288,7 +289,7 @@ export const Post = {
     pass(this.rays, this.raysRT);
     this.shafts(camera, fx, at);
     const F = this.uF; F.tShafts.value = this.sh[this.shaftOn ? 1 : 2].texture; F.tColor.value = this.lit.texture; F.tBloom.value = C[1].texture; F.tBright.value = C[0].texture; F.uPx.value.set(1 / C[0].width, 1 / C[0].height); F.tRays.value = this.raysRT.texture; F.uAspect.value = camera.aspect; F.uSunVis.value = this.vis * fx.flare; F.uTime.value = state.t; F.uHeat.value = fx.heat; F.uExposure.value = fx.exposure; const lit = at.state.phase !== 'alive' || at.Fire.burning > 0 || at.Deform.list.length ? 1 : 0; const now = state.t, gone_ = Math.max(0, now - (this.hazeT ?? -100)); this.hazeT = now; this.hazeK = (this.hazeK || 0) + (lit - (this.hazeK || 0)) * (1 - Math.exp(-gone_ * 1.5)); F.uHaze.value = this.hazeK > 0.01 ? this.hazeK : 0; F.tHot.value = C[Math.min(n - 2, 2) * 2 + 1].texture; if (fx.noHeat) Heat.U.uHwN.value = 0; else Heat.update(camera, at); this.ripples(camera, at); F.uEye.value = at.eye; for (const k of ['uWv', 'uWvP', 'uWvN']) F[k].value = at.Waves.U[k].value;
-    { const e = camera.matrixWorld.elements, t = Math.tan((camera.fov * Math.PI) / 360); F.uCamX.value.set(e[0], e[1], e[2]).multiplyScalar(t * camera.aspect); F.uCamY.value.set(e[4], e[5], e[6]).multiplyScalar(t); F.uCamZ.value.set(-e[8], -e[9], -e[10]); if (!at.first) for (const k of CAMS) F[k].value.applyQuaternion(at.Qi); } { const on = F.uHaze.value > 0 || F.uHwN.value > 0; F.uBend.value = on ? 1 : 0; if (on) { F.tBend.value = null; pass(this.bend, this.bendRT); F.tBend.value = this.bendRT.texture; } } pass(this.final, this.ldr); this.fxaa.uniforms.t.value = this.ldr.texture; this.fxaa.uniforms.px.value.set(1 / this.w, 1 / this.h); pass(this.fxaa, null);
+    { const e = camera.matrixWorld.elements, t = Math.tan((camera.fov * Math.PI) / 360); F.uCamX.value.set(e[0], e[1], e[2]).multiplyScalar(t * camera.aspect); F.uCamY.value.set(e[4], e[5], e[6]).multiplyScalar(t); F.uCamZ.value.set(-e[8], -e[9], -e[10]); if (!at.first) for (const k of CAMS) F[k].value.applyQuaternion(at.Qi); } { const mach = Mach.Mach.on && !deep && this.bendShip, on = F.uHaze.value > 0 || F.uHwN.value > 0 || mach; F.uBend.value = mach ? 2 : on ? 1 : 0; if (on) { F.tBend.value = null; pass(this.bend, this.bendRT); if (mach) { this.bendShip(camera); r.autoClear = false; r.setRenderTarget(this.bendRT); r.render(Mach.bends, camera); r.autoClear = true; } F.tBend.value = this.bendRT.texture; } } pass(this.final, this.ldr); this.fxaa.uniforms.t.value = this.ldr.texture; this.fxaa.uniforms.px.value.set(1 / this.w, 1 / this.h); pass(this.fxaa, null);
   }
 };
 const CAMS = ['uCamX', 'uCamY', 'uCamZ'];

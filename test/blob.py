@@ -1,0 +1,4 @@
+await steps(3); await ef("__ef.setMode('strike')"); await ef("__ef.look(__ef.WORLDS[10])"); await steps(20); await ef("document.querySelectorAll('body>div').forEach(e=>e.style.visibility='hidden')")
+await ef("__ef.WORLDS[10].end.Weapons.antimatter(__ef.WORLDS[10].eye.clone().normalize().applyAxisAngle(new __ef.V3(0,0,1),-.9))&&0"); await steps(110,1/30); await shot('o0')
+print(await ef("(()=>{const m=__ef.Star.debug.splash.mesh;const p=__ef.renderer.properties.get(m.material);return [!!p.currentProgram,m.material.uniforms.uSceneP.value.toArray(),Array.from(m.geometry.attributes.aV.array.slice(0,8)),m.parent&&m.parent.visible,Object.keys(p)]})()"))
+await ef("(()=>{const m=__ef.Star.debug.splash.mesh.material;m.fragmentShader=m.fragmentShader.replace(/if\\(uSceneP.z<0.5[^;]*;/,'gl_FragColor=vec4(0.0,3.0,0.0,1.0); return;');m.needsUpdate=true})()"); await shot('o1')
