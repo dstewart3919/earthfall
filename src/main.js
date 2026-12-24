@@ -3,7 +3,7 @@ import { noiseInfo } from './noise.js';
 import { squashInfo, _test as squashTest } from './squash.js';
 import * as THREE from 'three';
 import { R, MOBILE, V3, eye, sunDir, sunPos, state, clamp, sstep, LOG_PARS_V, LOG_V, LOG_PARS_F, LOG_F } from './world.js';
-import { EARTH, MOON, COMET, WORLDS, placeSun, up as made, setup as setupWorlds } from './worlds.js';
+import { EARTH, MOON, COMET, SUN, NEBULA, WORLDS, placeSun, up as made, setup as setupWorlds } from './worlds.js';
 import * as Orbs from './orbs.js';
 import * as Shadow from './shadow.js';
 import { Weather } from './weather.js';
@@ -21,6 +21,12 @@ import { Sound, makeSound } from './sound.js';
 import * as Ice from './ringrocks.js';
 import * as Storms from './storms.js';
 import * as Comet from './comet.js';
+import * as Terra from './terra.js';
+import * as Star from './star.js';
+import * as Neb from './nebula.js';
+import { Light } from './light.js';
+import { Clock, step as turnClock, nextEclipse, nextSun, runTo, hour, share } from './clock.js';
+import { MOONWARD } from './terrain.js';
 
 let aim = EARTH; // the world that strike view looks at
 const here = () => (state.mode === 'flight' ? Ship.at : aim);
@@ -46,7 +52,7 @@ void main(){ ` + LOG_F + ` vec3 d=normalize(vD); const mat3 T=mat3(0.55,-0.31,0.
   vec3 mw=textureLod(tMw,vec2(atan(g.y,g.x)/6.2831853+0.5,asin(clamp(g.z,-1.0,1.0))/3.14159265+0.5),0.0).rgb; float band=exp(-g.z*g.z*14.0);
   vec3 c=stars(d,46.0,0.93,2.2)+stars(d,95.0,0.90,0.8)*0.8+stars(d,210.0,1.0-0.03-0.22*band,0.3)*0.55; c+=pow(mw,vec3(1.5))*vec3(0.62,0.58,0.58)*0.36+vec3(0.013,0.012,0.017)*band; gl_FragColor=vec4(c*uK,1.0); }` }));
 sky.renderOrder = -10; sky.frustumCulled = false;
-world.add(sky, Sun.group, Trails.mesh, Skyfall.group, Wash.mesh, Orbs.group, Ice.group, Storms.group, Comet.group);
+world.add(sky, Sun.group, Trails.mesh, Skyfall.group, Wash.mesh, Orbs.group, Ice.group, Storms.group, Comet.group, SUN.end.group, Neb.group);
 
 const fx = { sunAngR: 0.04, rays: 1, flare: 1, heat: 0, exposure: 1 };
 let scale = 1, fov = 58;
@@ -78,12 +84,15 @@ function bindStick() {
 const clear = w => (w.air ? 130 : 25);
 /** the comet, sent into a world: make that world first, then let go */
 async function steer(w) { if (!w.awake) { tip('Setting course for ' + w.the + '…'); try { await w.raise(); } catch (e) { tip('Could not load ' + w.the + '. Check the connection and try again.'); return; } } if (state.mode !== 'flight' || Jump.on) return; Jump.wait = null; if (Comet.steer(w, Ship)) { syncAuto(); tip('The comet is on course for ' + w.the + '. You let go just before it hits.'); } else tip('There is nothing left of ' + w.the + ' to hit.'); }
+Star.events.fall = p => Sound.boom(0.35 + 0.45 * p, 3.5, 0.5, 0.1); Star.events.burst = () => { for (const [l, q, d, t] of [[1, 7, 0.2, 0], [0.8, 6, 0.45, 0.7], [0.6, 7, 0.6, 1.8]]) Sound.boom(l, q, d, t); const w = here(); w.Waves.pulse(w.toLocal(_up.copy(sunPos), _e2).clone(), 1.3); };
+Star.events.eat = w => tip(w.title + ' is gone.');
 Comet.events.hit = (w, dir) => { if (w.star) { Sun.erupt(dir, 1.6); state.shake = 1; Sound.boom(0.9, 4, 0.6, 1); } };
 Nav.more.line = () => (Comet.steering() ? Comet.steering().title + ' ' + Nav.fmtKm(Nav.far(Comet.steering())) : Comet.riding(Ship) ? Comet.line() : '');
-function go(kind, w, spot = null) { if (state.mode !== 'flight' || Jump.on) return; Jump.spot = spot; if (kind === 'fly') { Jump.wait = null; if (Ship.auto !== w.name) auto(w.name); return; }
+function go(kind, w, spot = null) { if (state.mode !== 'flight' || Jump.on) return; if (w.far) { tip('Setting course for ' + w.the + '…'); Neb.load().then(() => { if (state.mode === 'flight' && !Jump.on) leap(kind, w, spot); }, () => tip('Could not load ' + w.the + '. Check the connection and try again.')); return; } leap(kind, w, spot); }
+function leap(kind, w, spot) { Jump.spot = spot; if (kind === 'fly') { Jump.wait = null; if (Ship.auto !== w.name) auto(w.name); return; }
   if (Ship.landed || Ship.alt < clear(Ship.at)) { Jump.wait = w; if (Ship.auto !== 'launch') auto('launch'); tip('Climbing clear of ' + Ship.at.the + ', then jumping to ' + w.the + '.'); } else Jump.start(w, Ship.at); }
-function auto(kind) { if (state.mode !== 'flight' || Jump.on) return; if (kind !== 'launch') Jump.wait = null; Ship.auto = Ship.auto === kind ? null : kind; if (Ship.auto) Ship.landed = false; syncAuto(); }
-function syncAuto() { const nearIt = state.mode === 'flight' && Ship.at === COMET && COMET.state.phase === 'alive' && !Jump.on && !Jump.wait && !Comet.steering() && Ship.alt < 5000; if ($('bSteer').hidden === nearIt) $('bSteer').hidden = !nearIt; { const no = state.mode !== 'flight' || !!Ship.at.star; if ($('bFire').hidden !== no) $('bFire').hidden = no; if (Ship.at.star && !Ship.auto) Ship.at.home.copy(Ship.pos).sub(Ship.at.C).normalize(); /* over the sun it comes down where it is */ } $('bWorld').classList.toggle('on', state.mode === 'flight' && !!(Ship.goal() || Jump.wait || Jump.on)); $('hud').classList.toggle('jumping', Jump.on); $('bLaunch').classList.toggle('on', Ship.auto === 'launch'); $('bReturn').classList.toggle('on', Ship.auto === 'return' || Ship.auto === 'land'); }
+function auto(kind) { if (state.mode !== 'flight' || Jump.on) return; if (Ship.at.far) { tip('There is nothing to land on here. Jump back from the Fly to… panel.'); return; } if (kind !== 'launch') Jump.wait = null; Ship.auto = Ship.auto === kind ? null : kind; if (Ship.auto) Ship.landed = false; syncAuto(); }
+function syncAuto() { const nearIt = state.mode === 'flight' && Ship.at === COMET && COMET.state.phase === 'alive' && !Jump.on && !Jump.wait && !Comet.steering() && Ship.alt < 5000; if ($('bSteer').hidden === nearIt) $('bSteer').hidden = !nearIt; { const no = state.mode !== 'flight' || !!Ship.at.star || !!Ship.at.far; if ($('bFire').hidden !== no) $('bFire').hidden = no; if (Ship.at.star && !Ship.auto) Ship.at.home.copy(Ship.pos).sub(Ship.at.C).normalize(); /* over the sun it comes down where it is */ } $('bWorld').classList.toggle('on', state.mode === 'flight' && !!(Ship.goal() || Jump.wait || Jump.on)); $('hud').classList.toggle('jumping', Jump.on); $('bLaunch').classList.toggle('on', Ship.auto === 'launch'); $('bReturn').classList.toggle('on', Ship.auto === 'return' || Ship.auto === 'land'); }
 function readInput(dt) {
   const k = keys, x = (k.d || k.arrowright ? 1 : 0) - (k.a || k.arrowleft ? 1 : 0), y = (k.s || k.arrowdown ? 1 : 0) - (k.w || k.arrowup ? 1 : 0);
   if (x || y || k.shift || k.control) { Ship.auto = Ship.auto && !(x || y) ? Ship.auto : null; }
@@ -118,26 +127,34 @@ function fireFromShip() {
   const from = o.clone().addScaledVector(Ship.u, 0.02 / s).addScaledVector(f, 0.1 / s), far = from.distanceTo(target) * s > 2500;
   if (far) D.Weapons.asteroid(target.normalize(), from, 60 / s); else D.Weapons.asteroid(target.normalize(), from, (1.2 + Math.random() * 0.8) / s, 0.004);
 }
+/* ----- making worlds over ----- */
+function terraShow() { const w = aim, T = w.want; $('terraName').textContent = 'Terraform ' + w.title; for (const i of $('terra').querySelectorAll('input')) i.value = Math.round(T[i.dataset.k] * 100); $('terra').querySelector('[data-m=live]').textContent = w === EARTH ? 'Heal it' : 'Bring it to life'; $('lifeRow').hidden = w === EARTH; $('seaName').textContent = w === EARTH ? 'Sea rise' : 'Sea'; }
+/* ----- time ----- */
+function timeText() { const w = here(), up = state.mode === 'flight' ? w.eye.clone().normalize() : w.eye.clone().normalize(), h = hour(w.outw(up)), m = Math.floor(h * 60); $('tNow').textContent = String(Math.floor(m / 60)).padStart(2, '0') + ':' + String(m % 60).padStart(2, '0'); $('tDay').textContent = 'Day ' + (Math.floor(Clock.t) + 1) + ', ' + (state.mode === 'flight' ? 'where you are' : 'below you'); for (const b of $('tRate').children) b.classList.toggle('on', +b.dataset.r === Clock.rate); }
+function timeTo(what) { if (Clock.to) return; const w = here(), up = w.outw(w.eye.clone().normalize());
+  if (what === 'eclipse') { if (w !== EARTH) { tip('Eclipses are seen from the Earth. Go back there and try again.'); return; } const e = nextEclipse(up); if (!e) { tip('The sun never gets high enough here for an eclipse. Try nearer the equator.'); return; } const lead = 0.052; Clock.rate = 1; runTo(e.t - lead, 5, () => { Clock.rate = 300; timeText(); }); Clock.to.nod = e.nod; Clock.to.nod0 = Clock.nod; tip('Here it comes. The Moon crosses the sun in about 15 seconds. ' + (state.mode === 'flight' ? 'Look at the sun, or go to Strike view to see the shadow cross the ground.' : 'Watch its shadow cross the ground.')); }
+  else { runTo(nextSun(up, what === 'noon' ? 2 : what === 'night' ? -2 : 0.02, what === 'rise'), 4, null); if (Clock.rate > 1) Clock.rate = 1; }
+  timeText(); }
 function setMode(m) {
   if (Jump.on) return;
   state.mode = m; const fl = m === 'flight';
   for (const id of ['bView', 'auto', 'stick', 'thr', 'boost', 'read', 'bFire']) $(id).hidden = !fl;
   $('weap').hidden = $('integ').hidden = fl; if (!fl) { const b = $('wrow').querySelector('.on'), w = $('wrow'); w.scrollLeft = b.offsetLeft - w.offsetLeft - (w.clientWidth - b.offsetWidth) / 2; } $('bMode').textContent = fl ? 'Strike view' : 'Flight view';
-  if (!fl) { look(Ship.at.star ? EARTH : Ship.at); } $('dest').hidden = true; names();
+  if (!fl) { look(Ship.at.far ? EARTH : Ship.at); } $('dest').hidden = $('time').hidden = $('terra').hidden = true; $('bTime').classList.toggle('low', !fl); $('hud').classList.toggle('strike', !fl); names();
   tip(fl ? (MOBILE ? 'Left stick steers. Slide the throttle up to take off, or tap Launch to orbit. Fire drops a rock where you point. Drag to look around.' : 'W/S pitch, A/D turn, Shift/Ctrl throttle, Space boost, F fire, C cockpit, drag to look around. L launches to orbit, R returns and lands.') : 'Same world, seen from orbit. Drag to turn, pinch to zoom, tap ' + aim.the + ' to fire. The green dot is your ship.');
 }
 /** point strike view at a world, from over the ship if the ship is there */
 async function look(w) { if (!w.awake) { tip('Loading ' + w.the + '…'); try { await w.raise(); } catch (e) { tip('Could not load ' + w.the + '. Check the connection and try again.'); return; } if (state.mode === 'flight') return; w.ground.settle(); }
-  made().forEach(q => q.end.Weapons.laser(null)); aim = w; if (Ship.at === w) w.end.startOrbitFrom(w.toLocal(Ship.pos, new V3())); else if (!w.seen) { w.end.startOrbitFrom(w.C.lengthSq() ? w.C.clone().negate().applyAxisAngle(new V3(0, 0, 1), -0.5) : EARTH.home); w.end.orbit.dist = R * 3.4; } w.seen = true; names(); }
-function names() { const w = here(); $('bWorld').textContent = state.mode === 'flight' ? 'Fly to…' : 'Other worlds'; $('bWorld').classList.toggle('low', state.mode !== 'flight'); $('integ').firstChild.nodeValue = w.title + ' integrity'; $('bRebuild').textContent = 'Rebuild ' + w.title; }
+  made().forEach(q => q.end.Weapons.laser(null)); SUN.end.Weapons.laser(null); aim = w; for (const b of $('wrow').children) b.hidden = !!w.star && !Star.works(b.dataset.w); if (w.star && !Star.works(weapon)) { weapon = 'asteroid'; for (const b of $('wrow').children) b.classList.toggle('on', b.dataset.w === weapon); } if (Ship.at === w) w.end.startOrbitFrom(w.toLocal(Ship.pos, new V3())); else if (!w.seen) { w.end.startOrbitFrom(w.C.lengthSq() ? w.C.clone().negate().applyAxisAngle(new V3(0, 0, 1), -0.5) : EARTH.home); if (!w.star) w.end.orbit.dist = R * 3.4; } w.seen = true; $('terra').hidden = true; names(); }
+function names() { const w = here(); $('bWorld').textContent = state.mode === 'flight' ? 'Fly to…' : 'Other worlds'; $('bWorld').classList.toggle('low', state.mode !== 'flight'); $('integ').firstChild.nodeValue = w.title + ' integrity'; $('bRebuild').textContent = 'Rebuild ' + w.title; $('bTerra').hidden = state.mode === 'flight' || !Terra.can(w); }
 let tipT = 0; function tip(s) { const t = $('tip'); t.textContent = s; t.style.opacity = 1; clearTimeout(tipT); tipT = setTimeout(() => (t.style.opacity = 0), 9000); }
 function fmtAlt(a) { if (a >= 1e6) return (a / 1e6).toFixed(a < 1e7 ? 2 : 1) + 'M km'; return a < 1 ? Math.max(0, Math.round(a * 1000)) + ' m' : a < 100 ? a.toFixed(1) + ' km' : Math.round(a).toLocaleString() + ' km'; }
 function fmtSpd(v) { if (v > 30000) return (v / 299792 * 100).toFixed(0) + '% light speed'; return v < 1 ? Math.round(v * 3600).toLocaleString() + ' km/h' : v < 1000 ? v.toFixed(1) + ' km/s' : Math.round(v).toLocaleString() + ' km/s'; }
 let hudAcc = 0, shown = null;
 function hud(dt) {
-  hudAcc += dt; if (hudAcc < 0.1) return; hudAcc = 0; syncAuto(); const w = here(); if (w !== shown) { shown = w; names(); }
+  hudAcc += dt; if (hudAcc < 0.1) return; hudAcc = 0; syncAuto(); if (!$('time').hidden) timeText(); const w = here(); if (w !== shown) { shown = w; names(); }
   $('integ').firstElementChild.firstElementChild.style.width = w.state.integ * 100 + '%'; $('bRebuild').hidden = w.state.phase === 'alive' && !w.Deform.list.length;
-  if (state.mode === 'flight') { $('read').classList.toggle('long', Ship.alt > 99999 || Ship.speed > 9999); $('alt').textContent = Ship.sh && Ship.sh.inside ? '-' + fmtAlt(-Ship.sh.x * Ship.at.s) : fmtAlt(Ship.alt); /* in a shaft: how deep */ $('spd').textContent = fmtSpd(Ship.speed); $('far').textContent = Nav.line(); if (Jump.phase === 'tunnel') $('alt').textContent = '–'; if (Jump.on) $('spd').textContent = Jump.phase === 'charge' ? fmtSpd(Ship.speed) : Jump.phase === 'tunnel' ? 'Hyperspace' : fmtSpd(Ship.speed); $('regime').textContent = Jump.on ? (Jump.phase === 'charge' ? 'Jump drive: charging' : Jump.phase === 'tunnel' ? 'Jumping to ' + Jump.to.the : 'Arriving at ' + Jump.to.the) : Jump.wait ? 'Climbing, then jumping' : Ship.goal() ? 'Autopilot: flying to ' + Ship.goal().the : Comet.steering() ? 'On the way to ' + Comet.steering().the : Ship.auto ? (Ship.auto === 'launch' ? 'Autopilot: climbing to orbit' : Ship.auto === 'land' ? 'Autopilot: landing' : 'Autopilot: returning home') : Ship.regime(); $('thr').lastElementChild.style.height = Ship.throttle * 100 + '%'; }
+  if (state.mode === 'flight') { $('read').classList.toggle('long', Ship.alt > 99999 || Ship.speed > 9999); $('alt').textContent = Ship.sh && Ship.sh.inside ? '-' + fmtAlt(-Ship.sh.x * Ship.at.s) : fmtAlt(Ship.alt); /* in a shaft: how deep */ $('spd').textContent = fmtSpd(Ship.speed); $('far').textContent = Nav.line(); if (Jump.phase === 'tunnel' || Ship.at.far) $('alt').textContent = '–'; if (Jump.on) $('spd').textContent = Jump.phase === 'charge' ? fmtSpd(Ship.speed) : Jump.phase === 'tunnel' ? 'Hyperspace' : fmtSpd(Ship.speed); $('regime').textContent = Jump.on ? (Jump.phase === 'charge' ? 'Jump drive: charging' : Jump.phase === 'tunnel' ? 'Jumping to ' + Jump.to.the : 'Arriving at ' + Jump.to.the) : Jump.wait ? 'Climbing, then jumping' : Ship.goal() ? 'Autopilot: flying to ' + Ship.goal().the : Comet.steering() ? 'On the way to ' + Comet.steering().the : Ship.auto ? (Ship.auto === 'launch' ? 'Autopilot: climbing to orbit' : Ship.auto === 'land' ? 'Autopilot: landing' : 'Autopilot: returning home') : Ship.regime(); $('thr').lastElementChild.style.height = Ship.throttle * 100 + '%'; }
 }
 
 /* ---------- frame ---------- */
@@ -147,28 +164,32 @@ function step(dt) {
   if (state.mode === 'flight') readInput(dt);
   if (Jump.wait) { if (Ship.auto !== 'launch' && Ship.alt < clear(Ship.at)) Jump.wait = null; else if (Ship.alt >= clear(Ship.at)) { const w = Jump.wait; Ship.auto = null; Jump.start(w, Ship.at); } } // taking the stick calls it off
   if (Jump.on) { Jump.update(dt, (w, spot) => { Ship.arrive(w, spot); state.shake = 0; }, () => Ship.at.awake && Ship.at.ground.ready()); if (Jump.phase === 'charge') state.shake = Math.max(state.shake, 0.55 * Jump.push); else if (Jump.phase === 'tunnel') state.shake = Math.max(state.shake, 0.10 + 0.6 * Math.exp(-Jump.t * 3)); else if (Jump.phase === 'out' && !Jump.rang) { Jump.rang = true; state.shake = 0.8; const w = Ship.at; w.Waves.pulse(w.toLocal(_up.copy(Ship.pos).addScaledVector(Ship.f, 2), _e2).clone(), 0.9); } if (Jump.phase !== 'out') Jump.rang = false; }
+  { const dT = turnClock(dt, Ship, state.mode === 'flight' ? null : { w: aim, orbit: aim.end.orbit }, Comet); MOONWARD.copy(MOON.C).normalize(); sky.rotation.z = Clock.skyAngle; if (Math.abs(dT) > 2e-4) Weather.hurry(dT, dt); }
   Comet.carry(dt, Ship, Jump.on && Jump.phase !== 'out'); Ship.update(dt); { const p = Comet.watch(); if (p) Ship.turnTo(p, dt, 1.2, false); }
   if (state.mode === 'flight') { eye.copy(Ship.camPos); camera.quaternion.copy(Ship.camQ); }
   else { const D = aim.end; D.cameraUpdate(camera); camera.updateMatrixWorld(); if (HOLD(weapon) && aim.state.phase === 'gone') { const q = holding && [...ptrs.values()][0]; D.beamPiece(q ? D.pickPiece(aim.eye, screenDir(q.x, q.y)) : null, dt, camera, weapon); }
     else if (HOLD(weapon)) D.Weapons.laser(holding ? pointerDir : null, dt, camera, weapon); else D.Weapons.laser(null); }
   Ship.anchor();
-  for (const w of WORLDS) w.track(); for (const w of made()) { w.end.showShip(Ship.pos, state.mode !== 'flight' && w === aim && Ship.at === w); w.end.update(dt, camera); } // both worlds go on, whichever you are looking at
+  for (const w of WORLDS) w.track(); for (const w of made()) { w.end.showShip(Ship.pos, state.mode !== 'flight' && w === aim && Ship.at === w); w.end.update(dt, camera); } Star.update(dt, camera, Ship); // both worlds go on, whichever you are looking at
   if (state.shake > 0.001) camera.quaternion.multiply(_q.setFromEuler(_e.set((Math.random() - 0.5) * 0.012 * state.shake, (Math.random() - 0.5) * 0.012 * state.shake, 0)));
   { const want = fov + (state.mode === 'flight' ? 30 * Jump.push * Jump.push : 0); if (Math.abs(camera.fov - want) > 0.01) { camera.fov = want; camera.updateProjectionMatrix(); } } // the view stretches as the drive pulls
-  camera.position.set(0, 0, 0); camera.updateMatrixWorld(true); for (const w of made()) Nav.place(w); Orbs.update(Nav.swell); { const g = Ship.at, near = Jump.to || Ship.goal() || g; for (const w of [g, near]) if (!w.awake && !w.coming && w !== failed) w.raise().catch(() => { failed = w; setTimeout(() => (failed = null), 8000); }); } // a world is made when you set off for it
+  camera.position.set(0, 0, 0); camera.updateMatrixWorld(true); for (const w of made()) Nav.place(w); Orbs.update(Nav.swell, Ship.at.far && state.mode === 'flight'); { const g = Ship.at, near = Jump.to || Ship.goal() || g; for (const w of [g, near]) if (!w.awake && !w.coming && w !== failed) w.raise().catch(() => { failed = w; setTimeout(() => (failed = null), 8000); }); } // a world is made when you set off for it
+  Terra.update(dt, here(), w => { if (Ship.at === w && state.mode === 'flight' && !Ship.landed) return; if (Ship.at === w) Ship.reground(); });
   { const h = here(); for (const w of made()) if (w.ground.group.visible || w === h) w.ground.update(w === h ? (Jump.full ? 14 : MOBILE ? 4 : 6) : 0.5); } Tiles.update();
   { const fl = state.mode === 'flight', w = Ship.at, look = _e2.set(0, 0, -1).applyQuaternion(camera.quaternion); Skyfall.update(dt, w, Ship.alt, look, fl && !Jump.on); Skyfall.hits(dt, (k, km, d) => { if (fl && !Jump.on) { state.shake = Math.max(state.shake, 1.1 * k); } const out = !fl, loud = out ? clamp(0.25 + km / 500, 0.25, 0.9) : clamp(k * 1.3, 0.05, 1); if (!Jump.on) Sound.boom(loud, clamp(1.2 + Math.log10(1 + km * 4) * 1.3, 1.2, 5), out ? 0.62 : clamp(Math.log10(1 + d) * 0.38, 0.05, 0.85)); }, !fl);
     if (w.awake) Storms.update(dt, w, Ship, fl); if (w.state.phase !== 'gone') Ice.update(dt); else Ice.group.visible = false; if (Ship.struck) { const s = Ship.struck; Ship.struck = 0; state.shake = Math.max(state.shake, 0.9); Sound.boom(clamp(0.25 + s * 2, 0.25, 0.8), 0.8, 0.35); }
     Wash.update(dt, Ship, fl ? Ship.burn : 0, Ship.alt, 0.006); Trails.update(innerHeight * 0.5 / Math.tan(camera.fov * Math.PI / 360));
     if (Ship.boom) { Ship.boom = 0; if (fl) { Sound.sonic(); Ship.vapour(); state.shake = Math.max(state.shake, 0.6); w.Waves.pulse(w.toLocal(Ship.pos, _up).clone(), 0.5); } } }
-  { const w = here(), a = Math.max(0, (w.eye.length() - R) * w.s), air = w.air ? Math.min(1, Math.exp(-a / 30) * w.state.atmoK * 1.3) : 0; Comet.update(dt, camera, renderer.domElement.height * 0.5 / Math.tan(camera.fov * Math.PI / 360), air * sstep(-0.22, 0.15, w.eye.clone().normalize().dot(sunDir))); }
-  placeSun(); Sun.update(dt, renderer.domElement.height);
+  { const w = here(), a = Math.max(0, (w.eye.length() - R) * w.s), air = w.air ? Math.min(1, Math.exp(-a / 30) * w.state.atmoK * (w.airK ?? 1) * 1.3) : 0; Comet.update(dt, camera, renderer.domElement.height * 0.5 / Math.tan(camera.fov * Math.PI / 360), air * sstep(-0.22, 0.15, w.eye.clone().normalize().dot(sunDir))); }
+  { const away = here().far; Comet.group.visible = !away; Neb.update(here(), renderer.domElement.height * 0.5 / Math.tan(camera.fov * Math.PI / 360)); if (!away && Jump.to && Jump.to.far) Neb.load().catch(() => {}); }
+  placeSun(here()); Sun.update(dt, renderer.domElement.height);
   // stars fade in daylight air; the flare and rays follow how much sun reaches the lens
-  const sw = here(), alt = Math.max(0, (sw.eye.length() - R) * sw.s), air = sw.air ? Math.exp(-alt / 30) * sw.state.atmoK : 0, day = sstep(-0.1, 0.2, sw.eye.clone().normalize().dot(sunDir));
-  sky.material.uniforms.uK.value = 1 - 0.985 * Math.min(1, air * 1.4) * sstep(-0.32, 0.02, sw.eye.clone().normalize().dot(sunDir)); sky.material.uniforms.uT.value = state.t % 1000; sky.material.uniforms.uTw.value = air;
-  fx.sunAngR = Sun.size; fx.flare = fx.rays = 1 - sstep(0.10, 0.32, Sun.size); fx.heat = state.mode === 'flight' ? Ship.heat * 0.3 : 0;
+  for (const w of WORLDS) w.track(); const lit = Math.max(Light.col.x, Light.col.y, Light.col.z), seen = share(here(), eye); /* how much sunlight there is here: less in an eclipse, none once the sun is dead */
+  const sw = here(), alt = Math.max(0, (sw.eye.length() - R) * sw.s), air = sw.air ? Math.exp(-alt / 30) * sw.state.atmoK * (sw.airK ?? 1) : 0, bright = Math.min(1, lit) * (0.04 + 0.96 * seen), day = sstep(-0.1, 0.2, sw.eye.clone().normalize().dot(sw.sun)) * bright;
+  sky.material.uniforms.uK.value = 1 - 0.985 * Math.min(1, air * 1.4) * sstep(-0.32, 0.02, sw.eye.clone().normalize().dot(sw.sun)) * sstep(0.02, 0.5, bright); sky.material.uniforms.uT.value = state.t % 1000; sky.material.uniforms.uTw.value = air;
+  fx.sunAngR = Sun.size; fx.flare = fx.rays = (1 - sstep(0.10, 0.32, Sun.size)) * (SUN.state.phase === 'gone' ? Math.exp(-Star.debug.t / 2) : 1) * (sw.far ? 0.5 : 1); fx.heat = state.mode === 'flight' ? Ship.heat * 0.3 : 0;
   const facing = Math.max(0, _up.set(0, 0, -1).applyQuaternion(camera.quaternion).dot(_e2.subVectors(sunPos, eye).normalize()));
-  fx.exposure = (1.0 - 0.25 * air * day + 0.9 * (1 - day) * Math.exp(-alt / 200) * (sw.air ? 1 : sw.star ? 0 : 0.4)) * (state.mode === 'flight' ? 1 - 0.42 * Storms.now.wind : 1) / (1 + Math.pow(Math.min(fx.sunAngR, 0.06) * 11 * facing, 2)); fx.exposure += (1 - fx.exposure) * Sun.near; sky.material.uniforms.uK.value *= 1 - 0.86 * Sun.near; // the eye adapts near the sun, and the stars go out
+  fx.exposure = (1.0 - 0.25 * air * day + 0.9 * (1 - day) * Math.exp(-alt / 200) * (sw.air ? 1 : sw.star || sw.far ? 0 : 0.4)) * (state.mode === 'flight' ? 1 - 0.42 * Storms.now.wind : 1) / (1 + Math.pow(Math.min(fx.sunAngR, 0.06) * 11 * facing, 2)); fx.exposure += (1 - fx.exposure) * Sun.near; sky.material.uniforms.uK.value *= 1 - 0.86 * Sun.near; // the eye adapts near the sun, and the stars go out
   for (const w of made()) { w.Lava.update(dt, renderer); w.Sea.update(dt, renderer); }
   if (state.mode === 'flight' && Ship.inside) { const w = Nav.target(); Ship.dash(dt, { alt: fmtAlt(Ship.alt), spd: Jump.phase === 'tunnel' ? 'Hyper' : fmtSpd(Ship.speed), regime: Ship.regime(), target: w ? w.title : '', dist: w ? Nav.fmtKm(Nav.far(w)) : '', burn: Ship.burn, heat: Ship.glow, ship: Ship, jump: Jump.on }); }
   hud(dt); Nav.draw(camera, dt); hear();
@@ -177,7 +198,7 @@ function step(dt) {
 let heard = 'alive', heardAt = null;
 function hear() { const w = here(), fl = state.mode === 'flight', a = fl && w.air && w.state.phase !== 'gone' ? Math.exp(-Math.max(0, Ship.alt) / (w === EARTH ? 14 : 9)) * (w === EARTH ? 1 : 0.55) : 0, ph = w.state.phase, B = { laser: 1, powerful: 0.8, mega: 0.6, cryo: 1.7, arc: 1.3 };
   if (w !== heardAt) { heardAt = w; heard = ph; } if (ph !== heard) { if (ph === 'gone') for (const [l, s, d, t] of [[1, 5.5, 0.3, 0], [0.7, 4, 0.55, 0.5], [0.6, 5, 0.6, 1.3], [0.45, 5, 0.7, 2.6]]) Sound.boom(l, s, d, t); heard = ph; }
-  Sound.update({ fly: fl ? 1 : 0, burn: Ship.burn, landed: Ship.landed, air: fl ? a : 0, wind: Math.max(a * clamp(Ship.speed / 1.2, 0, 1), fl ? Storms.now.wind * 1.3 : 0), heat: fl ? Ship.heat : 0, beam: !fl && holding && pointerDir && HOLD(weapon) ? B[weapon] : null, fire: w.star ? 0.75 * (1 - sstep(1e4, 2.5e6, Ship.alt)) : ph === 'alive' ? clamp(w.Fire.burning * 2, 0, 0.5) * (fl ? 0.4 : 1) : ph === 'cracking' ? 0.6 : 0, crack: ph === 'cracking' ? 0.25 + 0.75 * w.state.crack : 0, jump: Jump.phase, push: Jump.push }); }
+  Sound.update({ fly: fl ? 1 : 0, burn: Ship.burn, landed: Ship.landed, air: fl ? a : 0, wind: Math.max(a * clamp(Ship.speed / 1.2, 0, 1), fl ? Storms.now.wind * 1.3 : 0), heat: fl ? Ship.heat : 0, beam: !fl && holding && pointerDir && HOLD(weapon) ? B[weapon] : null, fire: w.far ? 0 : w.star && ph === 'gone' ? 0 : w.star ? 0.75 * (1 - sstep(1e4, 2.5e6, Ship.alt)) : ph === 'alive' ? clamp(w.Fire.burning * 2, 0, 0.5) * (fl ? 0.4 : 1) : ph === 'cracking' ? 0.6 : 0, crack: ph === 'cracking' ? 0.25 + 0.75 * w.state.crack : 0, jump: Jump.phase, push: Jump.push }); }
 Storms.events.thunder = d => Sound.boom(clamp(9 / d, 0.10, 0.6), 3.6, clamp(d / 90, 0.25, 0.75), Math.min(7, d / 12));
 Skyfall.events.bang = d => Sound.boom(clamp(26 / d, 0.08, 0.6), 3.4, 0.6, Math.min(6, d / 22));
 const _up = new V3(), _e2 = new V3(), _q = new THREE.Quaternion(), _e = new THREE.Euler();
@@ -233,7 +254,9 @@ async function start() {
   $('bFire').onclick = () => { fireFromShip(); Sound.whoosh(0.22, 1.0); };
   { const b = $('bSound'), show = () => { b.classList.toggle('mute', Sound.muted); b.setAttribute('aria-label', Sound.muted ? 'Sound is off' : 'Sound is on'); b.setAttribute('aria-pressed', String(!Sound.muted)); }; b.onclick = () => { Sound.toggle(); show(); }; show(); }
   $('weap').addEventListener('click', e => { const w = e.target.dataset.w; if (!w) return; weapon = w; for (const b of $('weap').querySelectorAll('[data-w]')) b.classList.toggle('on', b === e.target); });
-  $('bRebuild').onclick = () => { const w = here(); w.end.rebuild(); if (Ship.at === w) Ship.reground(); };
+  $('bRebuild').onclick = () => { const w = here(); w.end.rebuild(); Terra.reset(w); if (Ship.at === w) Ship.reground(); };
+  $('bTime').onclick = () => { const t = $('time'); t.hidden = !t.hidden; $('dest').hidden = true; $('bTime').setAttribute('aria-expanded', String(!t.hidden)); timeText(); }; $('tClose').onclick = () => { $('time').hidden = true; }; $('tRate').onclick = e => { if (e.target.dataset.r !== undefined) { Clock.rate = +e.target.dataset.r; timeText(); } }; $('time').addEventListener('click', e => { if (e.target.dataset.t) { timeTo(e.target.dataset.t); $('time').hidden = true; } });
+  $('bTerra').onclick = () => { const t = $('terra'); t.hidden = !t.hidden; $('time').hidden = $('dest').hidden = true; if (!t.hidden) terraShow(); }; $('terraClose').onclick = () => { $('terra').hidden = true; }; $('terra').addEventListener('input', e => { if (e.target.dataset.k) aim.want[e.target.dataset.k] = e.target.value / 100; }); $('terra').addEventListener('click', e => { const m = e.target.dataset.m; if (m) { Terra.make(aim, m); terraShow(); } });
   $('bSteer').onclick = () => Nav.panel($('dest').hidden, (k, w) => steer(w), COMET, true, true);
   $('bWorld').onclick = () => { if (state.mode === 'flight' && (Ship.goal() || Jump.wait)) { Jump.wait = null; auto(Ship.auto); } else Nav.panel($('dest').hidden, state.mode === 'flight' ? go : (k, w) => look(w), state.mode === 'flight' ? Ship.at : aim, state.mode === 'flight'); };
   $('destClose').onclick = () => Nav.panel(false); Nav.init(THREE.Quaternion);
@@ -255,7 +278,7 @@ async function start() {
   setMode('flight'); eye.copy(Ship.camPos); WORLDS.forEach(w => w.track()); EARTH.ground.settle();
   $('hud').hidden = false; $('load').style.opacity = 0; setTimeout(() => ($('load').hidden = true), 900);
   const Destroy = EARTH.end, Earth = EARTH.ground, Deform = EARTH.Deform;
-  window.__ef = { Sun, Comet, steer, noiseInfo, squashInfo, squashTest, Post, renderer, V3, THREE, eye, camera, WORLDS, look, here, face(target) { Ship.q.setFromRotationMatrix(new THREE.Matrix4().lookAt(Ship.pos, target, Ship.pos.clone().sub(Ship.at.C).normalize())); Ship.snapCamera(); },
+  window.__ef = { Star, Neb, Terra, Clock, timeTo, Light, share, Sun, Comet, steer, noiseInfo, squashInfo, squashTest, Post, renderer, V3, THREE, eye, camera, WORLDS, look, here, face(target) { Ship.q.setFromRotationMatrix(new THREE.Matrix4().lookAt(Ship.pos, target, Ship.pos.clone().sub(Ship.at.C).normalize())); Ship.snapCamera(); },
     place(lat, lon, alt, w = EARTH) { const d = new V3(Math.cos(lat * Math.PI / 180) * Math.cos(lon * Math.PI / 180), Math.cos(lat * Math.PI / 180) * Math.sin(lon * Math.PI / 180), Math.sin(lat * Math.PI / 180)); Ship.pos.copy(d).multiplyScalar(w.R + w.groundAt(d) + alt).add(w.C); Ship.at = w; Ship.landed = false; Ship.speed = 0; Ship.snapCamera(); },
     step(n = 1, dt = 1 / 60) { for (let i = 0; i < n; i++) step(dt); }, render, settle: () => { WORLDS.forEach(w => w.track()); made().forEach(w => w.ground.settle()); }, raise: async i => { await WORLDS[i].raise(); WORLDS[i].track(); WORLDS[i].ground.settle(); }, Ship, state, Destroy, Earth, Post, fx, setMode, auto, go, Jump, Nav, Skyfall, Trails, Ice, Storms, Sound, makeSound, sunPos, fire: (w, d) => here().end.Weapons[w](d || here().eye.clone().normalize()), fireFromShip, Deform,
     info: () => ({ alt: Ship.alt, spd: Ship.speed, regime: Ship.regime(), auto: Ship.auto, landed: Ship.landed, patches: here().ground.stats.patches, building: here().ground.stats.building, phase: here().state.phase, integ: here().state.integ, vis: Post.vis }) };

@@ -42,6 +42,9 @@ const snow = new THREE.Points(gg, new THREE.ShaderMaterial({ transparent: true, 
 group.traverse(o => o.layers.set(LATE.LAYER));
 
 /** is the ship travelling with it? */
+/** the sky has turned (clock.js): its orbit turns with it. SUN is the same point as the sun's own place, already moved */
+export function turn(a) { const Z = _z.set(0, 0, 1); for (const v of [base, u0, N, P, O]) v.applyAxisAngle(Z, a); if (run) { for (const v of [run.way, run.from, run.side]) if (v) v.applyAxisAngle(Z, a); return; } /* on its way into a world: carry() places it */ old.copy(COMET.C); at(M, COMET.C); if (Ship0 && Ship0.at === COMET) { _a.copy(COMET.C).sub(old); Ship0.pos.add(_a); Ship0.camPos.add(_a); } if (!gone) ghost.copy(COMET.C); }
+const _z = new V3();
 export const riding = S => (S.at === COMET && COMET.state.phase !== 'gone' && !S.goal()) || !!run;
 export const steering = () => run && run.w;
 /** AU from the sun, km/s along its orbit */

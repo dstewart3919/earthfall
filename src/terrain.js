@@ -6,6 +6,7 @@ import { ROCK_GLSL, GROUND_POM_GLSL, tRock } from './pom.js';
 import { W, WEATHER_GLSL } from './weather.js';
 import { LAVA_GLSL } from './lava.js';
 import { SEA_GLSL } from './sea.js';
+import { LIGHT_GLSL } from './light.js';
 import { JAG_GLSL } from './jag.js';
 import { WAVE_GLSL, WAVE_V } from './waves.js';
 import { makeHeight, patchIndex, FACES } from './height.js';
@@ -16,7 +17,10 @@ import { Lamp, LAMP_GLSL } from './skyfall.js';
 import { U as STORM, STORM_GLSL, BOLT_GLSL } from './storms.js';
 import { R, HEIGHT_EXAG, MOBILE, V3, sunDir, clamp, loadImage, imagePixels, LOG_PARS_V, LOG_V, LOG_PARS_F, LOG_F } from './world.js';
 
+/** towards the Moon, from the Earth (clock.js moves it) */
+export const MOONWARD = new V3(0.87462, -0.48481, 0);
 export function makeTerrain(B, cfg) {
+const TURN = new THREE.Matrix3(); // from the world's own frame to everyone's: only the Moon turns
 const NT = 12; // holes through the planet at once
 const { eye, state, Deform, Fire } = B, fireTex = Fire.tex;
 
@@ -49,7 +53,7 @@ const U = { tNz, ...Lamp.U, ...STORM, uFireOn: { value: 0 },
   uTunO: { value: Array.from({ length: NT }, () => new THREE.Vector4(0, 0, 0, 1e9)) }, // a point on the axis, how far along it the hole reaches
   uCr: { value: Array.from({ length: NCR }, () => new THREE.Vector4()) }, uCrH: { value: Array.from({ length: NCR }, () => new THREE.Vector4()) },
   uCity: { value: new THREE.Vector4(-1.2908448330057671, 0.008436894333371027, 0.7792622402459056, 0.007669903939428124) },
-  uSun: { value: sunDir }, uOff: { value: new V3() }, uEyeUp: { value: new V3() }, uTime: { value: 0 }, uCrack: { value: 0 }
+  uSun: { value: B.sun }, ...B.light, uMoon: { value: MOONWARD }, uTurn: { value: TURN }, uTe: { value: new THREE.Vector4(-1e4, 0, 0, 0) }, uOff: { value: new V3() }, uEyeUp: { value: new V3() }, uTime: { value: 0 }, uCrack: { value: 0 }
 };
 const VERT = LOG_PARS_V + `
 attribute float aH, aCut, aBurn; varying vec2 vUv; varying vec3 vN, vP, vDir; varying float vH, vDist, vCut, vBurn; uniform vec3 uEyeUp;
@@ -58,7 +62,7 @@ ${WAVE_V}
 void main(){ vUv=uv; vec3 position=position; if(uWvN>0) position+=normalize(position+uEyeUp)*waveLift(normalize(position+uEyeUp))*clamp(length((modelViewMatrix*vec4(position,1.0)).xyz)*${(1 / B.s).toFixed(6)}/2500.0,0.0,1.0);   // the swell of a shockwave, not under your nose
   if(uSeaOn>0.5 && aH<0.003 && aH>-0.5 && aCut<0.02) position+=normalize(position+uEyeUp)*texture2D(tSea,uv).r*6.0;   // big waves lift the sea itself
   vN=normal; vP=position; vH=aH; vCut=aCut; vBurn=aBurn; vec4 mv=modelViewMatrix*vec4(position,1.0); vDist=length(mv.xyz)*${(1 / B.s).toFixed(6)};
-  vDir=normalize((modelMatrix*vec4(position,1.0)).xyz - cameraPosition + vec3(0.0)); gl_Position=projectionMatrix*mv; ` + LOG_V + `}`;
+  vDir=normalize(((modelMatrix*vec4(position,1.0)).xyz-cameraPosition)*mat3(modelMatrix)); gl_Position=projectionMatrix*mv; ` + LOG_V + `}`;
 const GROUND_GLSL = (cfg.airless ? '#define AIRLESS\n' : '') + (cfg.dusty ? '#define DUSTY\n' : '') + (cfg.hazy ? '#define HAZY\n' : '') + `#define TONE ${(cfg.tone || 1).toFixed(3)}\n#define FILL ${cfg.small ? 'vec3(0.34,0.42,0.48)' : 'vec3(0.010,0.012,0.016)'}\n` + (cfg.gas ? '#define GAS\n' : '') + (cfg.rings ? `#define RINGS\nuniform sampler2D tRing;\n#define RING0 ${cfg.rings.r0.toFixed(4)}\n#define RING1 ${cfg.rings.r1.toFixed(4)}\n` : '') + `
 uniform sampler2D tDay, tNight, tWater, tScar, tCity, tFire; uniform vec4 uCity; uniform vec4 uCr[${NCR}], uCrH[${NCR}]; uniform highp sampler2DArray tGround;
 ${ROCK_GLSL}
@@ -66,7 +70,10 @@ ${GROUND_POM_GLSL}
 ${WEATHER_GLSL}
 ${SEA_GLSL}
 uniform vec3 uSun, uOff; uniform float uTime, uCrack; uniform float uFireOn; // uFireOn: something has burned here since the world was whole
-const vec3 MOONDIR=vec3(0.87462,-0.48481,0.0);
+uniform vec3 uMoon; uniform mat3 uTurn; uniform vec4 uTe; // uTe: made over by the player (terra.js): sea level, ice, life, air
+
+#define MOONDIR uMoon
+${LIGHT_GLSL}
 float hash21(vec2 p){ p=fract(p*vec2(123.34,456.21)); p+=dot(p,p+45.32); return fract(p.x*p.y); }
 // random numbers for the Moon's pits. No sine in the hash, so it is the same on every graphics chip and never lines up into stripes. The smooth noise is noise.js
 vec4 h4(vec3 i){ vec3 p=fract(i*vec3(0.1031,0.1030,0.0973)), q=fract((i+1.0)*vec3(0.1031,0.1030,0.0973)); vec4 x=vec4(p.x,q.x,p.x,q.x), y=vec4(p.y,p.y,q.y,q.y), z=vec4(p.z); vec4 d=x*(y+33.33)+y*(z+33.33)+z*(x+33.33); x+=d; y+=d; z+=d; return fract((x+y)*z); }
@@ -137,12 +144,27 @@ vec3 shadeGround(vec2 uv, vec3 N, vec3 up, vec3 localP, float h, float dist, vec
   if(cu.x>0.0 && cu.x<1.0 && cu.y>0.0 && cu.y<1.0){ city=smoothstep(0.0,0.05,min(min(cu.x,1.0-cu.x),min(cu.y,1.0-cu.y)));
     sat=mix(sat,pow(texture(tCity,cu).rgb,vec3(2.2))*1.15,city); water*=1.0-city; }
 #endif
+#ifndef GAS
+  float iceK=0.0, newSea=0.0, deep=0.0; vec3 iceC=vec3(0.0);
+  if(uTe.x>-9000.0 || uTe.y>0.001 || uTe.z>0.001){ float g1=vno(up*9.0), g2=vno(up*41.0), g3=vno(up*230.0); deep=uTe.x-h; newSea=uTe.x>-9000.0 && cut<200.0 ? smoothstep(-0.0015,0.0015,deep) : 0.0;
+#ifndef AIRLESS
+    newSea*=step(0.0035,h); if(newSea>0.5) water=1.0;
+#endif
+    float edge=mix(1.20,-0.30,uTe.y), land=max(h-max(uTe.x,-12.0),0.0); iceK=smoothstep(edge-0.03,edge+0.05,abs(up.z)+(g1-0.5)*0.22+(g2-0.5)*0.10+(g3-0.5)*0.05+min(land*0.028,0.30)-max(newSea,water)*0.05)*step(0.001,uTe.y);
+    if(iceK>0.0){ float d5=dist, c1=abs(vno(up*70.0+g2*2.0)*2.0-1.0), c2=abs(vno(up*420.0+g3*2.0)*2.0-1.0), wetK=max(water,newSea), crk=wetK*max(smoothstep(0.10,0.02,c1),0.7*smoothstep(0.12,0.03,c2)*(1.0-smoothstep(1500.0,9000.0,d5))); vec3 wp=localP+uOff; float nr=1.0-smoothstep(4.0,60.0,d5), c3=nr>0.0 ? abs(vno(wp*0.9+g3)*2.0-1.0) : 1.0; crk=max(crk,wetK*nr*0.8*smoothstep(0.10,0.02,c3));
+      iceC=mix(mix(vec3(0.70,0.77,0.84),vec3(0.86,0.89,0.92),0.5*g2+0.5*g3),vec3(0.10,0.26,0.36),clamp(crk,0.0,1.0)*0.85); iceC*=0.90+0.16*vno(up*2600.0); if(iceK>0.5){ water=0.0; newSea=0.0; } }
+    if(uTe.z>0.001 && water<0.5 && newSea<0.5){ // life: from the shores up, thick where it is low and warm, thin and dry further in
+      float la=abs(up.z), damp=smoothstep(0.30,0.72,g1*0.55+g2*0.45+0.10-land*0.045), warm=1.0-smoothstep(0.62,0.95,la+(g1-0.5)*0.3), hi=1.0-smoothstep(5.0,13.0,land+g2*4.0), k=smoothstep(0.0,1.0,uTe.z*1.9-land*0.10-g3*0.25-(1.0-damp)*0.55)*warm*hi; vec3 grass=mix(vec3(0.115,0.120,0.040),vec3(0.028,0.062,0.018),damp), dry=mix(sat,vec3(0.21,0.165,0.085),0.55); float keep=0.65+0.5*clamp(dot(sat,vec3(0.4))*2.2,0.0,1.4);
+      vec3 gr=mix(dry,grass*(0.8+0.5*g3)*keep,smoothstep(0.15,0.55,damp+k*0.25)); sat=mix(sat,gr,k*0.96); } }
+#else
+  const float iceK=0.0, newSea=0.0; const vec3 iceC=vec3(0.0);
+#endif
   vec3 alb=sat; vec3 n=N;
   float near=1.0-smoothstep(4.0,60.0,dist);
 #ifdef GAS
   near=0.0;
 #endif
-  if(near>0.0 && water<0.5){
+  if(near>0.0 && water<0.5 && newSea<0.5){
     // close up: ground materials from the parallax tool, tinted by the satellite colour
     vec3 wp=localP+uOff; vec3 w=pow(abs(N),vec3(4.0)); w/=w.x+w.y+w.z;
     float slope=1.0-clamp(dot(N,up),0.0,1.0), lum=dot(sat,vec3(0.3,0.6,0.1));
@@ -152,7 +174,7 @@ vec3 shadeGround(vec2 uv, vec3 N, vec3 up, vec3 localP, float h, float dist, vec
     float sand=smoothstep(0.03,0.12,sat.r-sat.b)*smoothstep(0.12,0.25,lum)*(1.0-smoothstep(0.02,0.08,sat.g-sat.r));
     rock*=1.0-city; snow*=1.0-city; sand*=1.0-city;
 #ifdef AIRLESS
-    snow=0.0; sand=1.0; rock=smoothstep(0.30,0.55,slope+bump*0.1)*0.7;
+    snow=iceK; sand=1.0-0.75*uTe.z; rock=smoothstep(0.30,0.55,slope+bump*0.1)*0.7;
 #ifdef DUSTY
     rock=smoothstep(0.16,0.36,slope+bump*0.16)*0.9;
 #endif
@@ -176,7 +198,7 @@ vec3 shadeGround(vec2 uv, vec3 N, vec3 up, vec3 localP, float h, float dist, vec
 #endif
     // the satellite colour stays in charge; the materials add grain, and rock and snow bring their own colour
     float gl=dot(g.rgb,vec3(0.333))/0.045, sl=dot(sd.rgb,vec3(0.333))/0.19, rl=dot(rk.rgb,vec3(0.333))/0.027;
-    vec3 det=sat*mix(mix(0.72+0.28*gl,0.7+0.3*sl,sand),1.0,0.3);
+    sat=mix(sat,iceC,iceK); vec3 det=sat*mix(mix(0.72+0.28*gl,0.7+0.3*sl,sand),1.0,0.3);
     det=mix(det, mix(vec3(0.16,0.14,0.13),sat,
 #ifdef AIRLESS
       0.85
@@ -209,6 +231,7 @@ vec3 shadeGround(vec2 uv, vec3 N, vec3 up, vec3 localP, float h, float dist, vec
     vec3 q1=dist<60.0 ? localP+uOff : q;
     b+=pits(q1/s0+3.1)*(1.0-a)+pits(q1/(s0*2.0)+3.1)+pits(q1/(s0*4.0)+3.1)*a; b-=up*dot(b,up); n=normalize(n+b*PITS*(1.0-smoothstep(3000.0,14000.0,dist))); alb*=1.0+0.10*dot(b,b); }
 #endif
+  if(iceK>0.0 && near<1.0) alb=mix(alb,iceC,iceK*(1.0-near*0.8)*(1.0-0.55*smoothstep(0.25,0.6,1.0-dot(n,up))));
   // deformed ground: broken rock in layers, scoria and lava textures up close, a molten band and the stone core far down
   float rag=smoothstep(60.0,900.0,dist), molten=0.0, cutK=mix(smoothstep(0.004,0.06,cut),smoothstep(1.0,5.0,cut-9.0*vno(up*55.0)-5.0*vno(up*190.0)),rag), // seen from high up, the edge of open ground is broken by noise
      rkHot=0.0, farHot=0.0; vec3 rkSpec=vec3(0.0);
@@ -235,30 +258,44 @@ vec3 shadeGround(vec2 uv, vec3 N, vec3 up, vec3 localP, float h, float dist, vec
     alb=mix(alb,rock,cutK);
     if(seaMask>0.5 && cut>0.05){ float fall=1.0-smoothstep(14.0,70.0,cut+18.0*(vno(up*60.0)-0.5)), run=vno(up*90.0+vec3(0.0,uTime*0.2,cut*0.06-uTime*0.8))*0.6+vno(up*420.0+vec3(uTime*0.3,0.0,cut*0.1-uTime*1.1))*0.4; vec3 pour=mix(vec3(0.008,0.035,0.080),vec3(0.36,0.45,0.52),smoothstep(0.40,0.85,run)*smoothstep(2.0,45.0,cut)); alb=mix(alb,pour,fall); n=normalize(mix(n,N,fall)); rkHot*=1.0-fall; farHot*=1.0-fall; } }   // the sea pours over the rim
   float farHotK=smoothstep(0.0,0.3,farHot);                         // open rock does not go black with char
-  float ndl=dot(n,uSun), day=smoothstep(-0.12,0.22,ndl);
+  float ndl=dot(n,uSun), day=smoothstep(-0.12,0.22,ndl); vec3 sL=sunAt(up*(${R}.0+h),uSun); float sA=dot(sL,vec3(0.3334)); day*=min(sA,1.3);   // sL: the sunlight that gets here (light.js)
 #ifdef AIRLESS
   float cs=gShade;
+#ifndef GAS
+  if(uTe.w>0.3 && uCov>0.03){ vec3 sp=normalize(up+uSun*0.0012); cs*=1.0-0.55*(uTe.w-0.3)/0.7*smoothstep(0.32,0.75,cloudCover(sp,wind(sp),wxAt(sp))); }
+#endif
 #ifdef RINGS
   { float t=-up.z/(abs(uSun.z)<1e-3 ? 1e-3 : uSun.z); if(t>0.0){ float r=length(up+uSun*t); if(r>RING0 && r<RING1) cs*=1.0-0.86*texture(tRing,vec2((r-RING0)/(RING1-RING0),0.5)).a; } }   // the rings' shadow
 #endif
 #ifdef GAS
-  const vec3 sunCol=vec3(1.0,0.97,0.93); float wr=max(dot(normalize(mix(n,up,0.35)),uSun)*0.86+0.14,0.0);
+  vec3 sunCol=vec3(1.0,0.97,0.93)*sL; float wr=max(dot(normalize(mix(n,up,0.35)),uSun)*0.86+0.14,0.0);
   vec3 col=alb*(sunCol*wr*1.25*cs*smoothstep(-0.10,0.10,dot(up,uSun))+vec3(0.055,0.06,0.07)*day);
 #elif defined(HAZY)
-  vec3 sunCol=vec3(1.0,0.74,0.48); float hz=smoothstep(-0.15,0.35,dot(up,uSun));
-  vec3 col=alb*(sunCol*(0.35+0.65*max(dot(n,normalize(uSun+up)),0.0))*hz*0.60+vec3(0.05,0.028,0.012)*hz);   // light that has come through the clouds: from everywhere at once, and orange
+  vec3 sunCol=vec3(1.0,0.74,0.48)*sL; float hz=smoothstep(-0.15,0.35,dot(up,uSun));
+  vec3 col=alb*(sunCol*(0.35+0.65*max(dot(n,normalize(uSun+up)),0.0))*hz*0.60+vec3(0.05,0.028,0.012)*hz*sA);   // light that has come through the clouds: from everywhere at once, and orange
 #elif defined(DUSTY)
-  vec3 sunCol=mix(vec3(0.95,0.72,0.55),vec3(1.0,0.93,0.84),smoothstep(0.0,0.4,dot(up,uSun)));
-  vec3 col=alb*(sunCol*max(ndl,0.0)*1.85*cs*smoothstep(-0.02,0.06,dot(up,uSun))+vec3(0.21,0.135,0.085)*day);   // the dusty sky lights the shadows
+  vec3 sunCol=mix(vec3(0.95,0.72,0.55),vec3(1.0,0.93,0.84),smoothstep(0.0,0.4,dot(up,uSun)))*sL; sunCol=mix(sunCol,mix(vec3(1.0,0.42,0.18),vec3(1.0,0.96,0.9),smoothstep(0.0,0.35,dot(up,uSun)))*sL,uTe.w);
+  vec3 col=alb*(sunCol*max(ndl,0.0)*1.85*cs*smoothstep(-0.02,0.06,dot(up,uSun))+mix(vec3(0.21,0.135,0.085),vec3(0.10,0.14,0.22),uTe.w)*day);   // the dusty sky lights the shadows
 #else
-  const vec3 sunCol=vec3(1.0,0.98,0.95);
-  vec3 col=alb*(sunCol*max(ndl,0.0)*2.3*cs*smoothstep(-0.02,0.03,dot(up,uSun))+FILL); // no air: hard light, black shadows, a trace of earthshine (at the comet, the light of its own bright gas)
+  vec3 sunCol=mix(vec3(1.0,0.98,0.95),mix(vec3(1.0,0.42,0.18),vec3(1.0,0.96,0.9),smoothstep(0.0,0.35,dot(up,uSun))),uTe.w)*sL;
+  vec3 col=alb*(sunCol*max(ndl,0.0)*2.3*cs*smoothstep(-0.02,0.03,dot(up,uSun))*(1.0-0.17*uTe.w)+FILL+vec3(0.10,0.14,0.22)*day*uTe.w); // no air: hard light, black shadows, a trace of earthshine (at the comet, the light of its own bright gas)
 #endif
 #else
   // cloud shadow
   vec3 sp=normalize(up+uSun*0.0012); Wx wx=wxAt(sp); float cs=1.0-0.55*smoothstep(0.32,0.75,cloudCover(sp,wind(sp),wx)); cs*=gShade;
-  vec3 sunCol=mix(vec3(1.0,0.42,0.18),vec3(1.0,0.96,0.9),smoothstep(0.0,0.35,dot(up,uSun)));
+  vec3 sunCol=mix(vec3(1.0,0.42,0.18),vec3(1.0,0.96,0.9),smoothstep(0.0,0.35,dot(up,uSun)))*sL;
   vec3 col=alb*(sunCol*max(ndl,0.0)*1.9*cs*smoothstep(-0.02,0.1,dot(up,uSun))+vec3(0.10,0.14,0.22)*day);
+#endif
+#if defined(AIRLESS) && !defined(GAS)
+  { float nightT=1.0-day; col+=alb*vec3(0.62,0.76,1.0)*0.010*uTe.w*nightT; }
+  if(newSea>0.5){ // a sea the player has made: how deep it is here is known, so shallows are real shallows
+    vec3 sp=localP+uOff; float w1=1.0-smoothstep(1.0,14.0,dist), w3=smoothstep(30.0,300.0,dist), w2=smoothstep(0.5,6.0,dist)*(1.0-smoothstep(40.0,220.0,dist)); vec3 wv=vec3(0.0);
+    if(w1>0.0){ float ph=vno(sp*4.0)*5.0+vno(sp*13.0+uTime*0.1)*2.5; const vec3 D1=vec3(0.71,0.55,0.44), D2=vec3(-0.42,0.80,-0.43), D3=vec3(0.35,-0.52,0.78), D4=vec3(0.86,-0.32,-0.40); vec4 k4=vec4(52.0,90.0,141.0,224.0), f4=1.0-smoothstep(vec4(350.0),vec4(900.0),k4*dist);
+      wv+=D1*cos(dot(sp,D1)*k4.x+uTime*0.7+ph)*0.055*f4.x+D2*cos(dot(sp,D2)*k4.y+uTime*0.95+ph*1.3)*0.05*f4.y+D3*cos(dot(sp,D3)*k4.z+uTime*1.2-ph)*0.045*f4.z+D4*cos(dot(sp,D4)*k4.w+uTime*1.5+ph*1.7)*0.04*f4.w; }
+    if(w2>0.0) wv+=w2*0.09*(vno4(sp*5.0+vec3(uTime*0.12,uTime*0.1,0.0)).xyz-0.5); wv+=w3*0.05*(vno4(up*900.0+vec3(uTime*0.03,0.0,-uTime*0.03)).xyz-0.5);
+    vec3 wn=normalize(up+wv), hv=normalize(uSun+V); float fr=0.02+0.98*pow(1.0-max(dot(wn,V),0.0),5.0), sunUp=max(dot(up,uSun),0.0), sh=exp(-deep*1.7), foam=smoothstep(0.05,0.0,deep-0.02*vno(up*3000.0+uTime*0.3))*(1.0-smoothstep(20.0,120.0,dist));
+    vec3 body=mix(vec3(0.004,0.022,0.055)*(0.75+0.6*vno(up*7.0)),vec3(0.03,0.15,0.17),sh); body=mix(body,sat*0.45+vec3(0.0,0.04,0.045),exp(-deep*14.0)*0.7); body=mix(body,vec3(0.7,0.75,0.78),max(foam*0.6,w1*smoothstep(0.80,0.95,vno(sp*9.0+vec3(uTime*0.25,0.0,0.0))*0.6+vno(sp*60.0+uTime*0.8)*0.5)*0.4));
+    col=body*(sunCol*sunUp*1.9*cs+vec3(0.10,0.15,0.24)*day); vec3 skyC=mix(vec3(0.02),mix(vec3(0.30,0.48,0.75),vec3(0.75,0.45,0.30),1.0-smoothstep(0.0,0.35,dot(up,uSun))),uTe.w)*day; col=mix(col,skyC*0.7,fr*mix(0.9,0.5,w3)); float gl=pow(max(dot(wn,hv),0.0),mix(900.0,70.0,w3)); col+=sunCol*gl*mix(7.0,0.22,w3)*cs*step(0.0,dot(up,uSun)); }
 #endif
 #ifndef AIRLESS
   if(water>0.5){ // the sea: deep blue, lighter over shelves, with waves at three sizes and the sun broken up by them
@@ -271,7 +308,7 @@ vec3 shadeGround(vec2 uv, vec3 N, vec3 up, vec3 localP, float h, float dist, vec
     wv+=w3*0.05*(vno4(up*900.0+vec3(uTime*0.03,0.0,-uTime*0.03)).xyz-0.5);
     float tsF=0.0, tsH=0.0; if(uSeaOn>0.5){ const vec2 tx=vec2(1.0/512.0,1.0/256.0); vec4 S0=texture(tSea,uv); float cl=max(length(up.xy),0.05), gx=(texture(tSea,uv+vec2(tx.x,0.0)).r-texture(tSea,uv-vec2(tx.x,0.0)).r)/cl, gy=texture(tSea,uv+vec2(0.0,tx.y)).r-texture(tSea,uv-vec2(0.0,tx.y)).r; vec3 E=vec3(-up.y,up.x,0.0)/cl, Nn=cross(up,E); wv-=(E*gx+Nn*gy)*1.6; tsH=S0.r; float web=vno(up*150.0+uTime*0.12)*0.55+vno(up*560.0-uTime*0.2)*0.45, w5=1.0-smoothstep(20.0,160.0,dist); if(w5>0.0) web=mix(web,abs(vno(sp*vec3(1.1)+uTime*0.15)*2.0-1.0)*0.6+abs(vno(sp*4.7-uTime*0.3)*2.0-1.0)*0.4,w5*0.8); tsF=clamp(S0.b*1.2,0.0,1.0)*smoothstep(0.75-0.6*S0.b,1.05-0.6*S0.b,web+0.25); /* foam in a web, thinning as it dies */ }   // tsunamis (sea.js)
     vec3 wn=normalize(up+wv), hv=normalize(uSun+V); float fr=0.02+0.98*pow(1.0-max(dot(wn,V),0.0),5.0), sunUp=max(dot(up,uSun),0.0);
-    float coast=0.0; for(int i=0;i<4;i++){ float a=float(i)*1.5708+0.4; vec2 q=vec2(cos(a)/max(0.25,length(up.xy)),sin(a)*2.0); coast+=1.0-texture(tWater,uv+q*0.0018).r; } float shelf=clamp(coast/2.4,0.0,1.0)*(0.75+0.5*vno(up*160.0)); /* the map has no depths, so shallows are where land is near */  vec3 body=mix(vec3(0.004,0.020,0.055)*(0.75+0.6*vno(up*7.0)),vec3(0.03,0.16,0.19),shelf*(1.0-wet));
+    float coast=0.0; for(int i=0;i<4;i++){ float a=float(i)*1.5708+0.4; vec2 q=vec2(cos(a)/max(0.25,length(up.xy)),sin(a)*2.0); coast+=1.0-texture(tWater,uv+q*0.0018).r; } float shelf=clamp(coast/2.4,0.0,1.0)*(0.75+0.5*vno(up*160.0)); if(newSea>0.0) shelf=mix(shelf,exp(-deep*1.6)*0.8,newSea); /* the map has no depths, so shallows are where land is near */  vec3 body=mix(vec3(0.004,0.020,0.055)*(0.75+0.6*vno(up*7.0)),vec3(0.03,0.16,0.19),shelf*(1.0-wet));
     float churn=wet*0.4*smoothstep(0.4,0.8,vno(up*90.0+uTime*0.12)*0.7+vno(up*230.0-uTime*0.1)*0.4); body=mix(body,vec3(0.5,0.6,0.62),churn);            // where the sea has just closed over a hole it stays white for a while
     body=mix(body,vec3(0.03,0.21,0.23),clamp(tsH*1.35,0.0,0.65)); body=mix(body,vec3(0.72,0.78,0.80),clamp(tsF,0.0,0.85));   // a crest is green and see-through, then breaks
     body*=1.0-clamp(-tsH*1.6,0.0,0.6);   // troughs are dark
@@ -285,12 +322,12 @@ vec3 shadeGround(vec2 uv, vec3 N, vec3 up, vec3 localP, float h, float dist, vec
   col+=mix(alb,vec3(0.02,0.03,0.05),water)*(vec3(0.62,0.76,1.0)*max(dot(n,MOONDIR),0.0)*0.040+vec3(0.004,0.005,0.008))*(1.0-day);   // moonlight and starlight
   if(water>0.5) col+=vec3(0.62,0.76,1.0)*pow(max(dot(n,normalize(MOONDIR+V)),0.0),60.0)*0.05*(1.0-day)*step(0.0,dot(up,MOONDIR));
   // city lights on the night side
-  float night=1.0-smoothstep(-0.15,0.05,dot(up,uSun));
-  col+=vec3(1.0,0.72,0.38)*pow(texture(tNight,uv).r,1.6)*night*1.6;
+  float night=max(1.0-smoothstep(-0.15,0.05,dot(up,uSun)),1.0-smoothstep(0.04,0.30,sA));
+  { float nl=pow(texture(tNight,uv).r,1.6)*night*(1.0-iceK), cl=1.0-smoothstep(40.0,400.0,dist); if(cl>0.0 && nl>0.003){ vec3 q=localP+uOff; float d1=vno(q*7.0), d2=vno(q*23.0+3.0), st=max(1.0-abs(vno(q*2.3)*2.0-1.0)*9.0,0.0)*0.35; nl=mix(nl,nl*(0.012+0.75*pow(d2,7.0)*(1.0-smoothstep(2.0,40.0,dist))+0.22*pow(d1,4.0)+0.10*st),cl)*step(water,0.5); } col+=vec3(1.0,0.72,0.38)*nl*1.6; }   // close up they break into streets and windows
 #endif
-  if(uLpC[0].b>0.0 || uLpC[1].b>0.0) col+=mix(alb,vec3(0.05,0.07,0.09),water)*lamps(-V*dist*${B.s.toFixed(6)},n);   // the ship's engines and burning meteors light the land
+  if(uLpC[0].b>0.0 || uLpC[1].b>0.0) col+=mix(alb,vec3(0.05,0.07,0.09),water)*lamps(uTurn*(-V*dist*${B.s.toFixed(6)}),uTurn*n);   // the ship's engines and burning meteors light the land
 #if defined(DUSTY) && !defined(HAZY)
-  { float far=smoothstep(60.0,700.0,dist); if(far>0.0){ vec3 q=up*vec3(9.0,9.0,12.0); float a=vno(q+vec3(uTime*0.02,0.0,0.0)), b=vno(q*4.3+a*2.5-vec3(0.0,uTime*0.05,0.0)), e=vno(q*17.0+b*2.0+uTime*0.04); float s=stormAt(up,(a-0.5)*0.75+(b-0.5)*0.35); if(s>0.0){ float puff=0.45+0.55*b+0.35*(e-0.5); col=mix(col,vec3(0.62,0.40,0.235)*(sunCol*max(dot(up,uSun)+0.10*(b-e),0.0)*1.15+vec3(0.02))*(0.30+1.05*puff),clamp(s*(0.62+0.9*puff),0.0,0.97)*far); } } }   // a dust storm from above
+  { float far=smoothstep(60.0,700.0,dist); if(far>0.0){ vec3 q=up*vec3(9.0,9.0,12.0); float a=vno(q+vec3(uTime*0.02,0.0,0.0)), b=vno(q*4.3+a*2.5-vec3(0.0,uTime*0.05,0.0)), e=vno(q*17.0+b*2.0+uTime*0.04); float s=stormAt(up,(a-0.5)*0.75+(b-0.5)*0.35)*(1.0-uTe.w); if(s>0.0){ float puff=0.45+0.55*b+0.35*(e-0.5); col=mix(col,vec3(0.62,0.40,0.235)*(sunCol*max(dot(up,uSun)+0.10*(b-e),0.0)*1.15+vec3(0.02))*(0.30+1.05*puff),clamp(s*(0.62+0.9*puff),0.0,0.97)*far); } } }   // a dust storm from above
 #endif
 #ifdef GAS
   for(int i=0;i<2;i++) if(uBolt[i].w>0.004){ float d=length(up-uBolt[i].xyz); col+=vec3(0.75,0.80,1.0)*uBolt[i].w*(exp(-d*d*1500.0)*1.8+exp(-d*d*130.0)*0.4)*(0.4+1.2*vno(up*90.0))*(1.0-0.85*day); }
@@ -399,11 +436,11 @@ function visit(n, eyeLen, eyeDirV) {
   } else if (n.children) { n.children.forEach(c => c.dispose()); n.children = null; }
   if (n.mesh) { n.mesh.visible = !hidden; n.mesh.position.subVectors(n.center, eye); n.mesh.updateMatrix(); n.mesh.matrixWorldNeedsUpdate = true; if (!hidden) stats.patches++; }
 }
-const _ed = new V3();
+const _ed = new V3(), _mt = new THREE.Matrix4();
 /** is the ground in view as fine as it should be? */
 const ready = () => !queue.length && !Jobs.busy;
 function update(budgetMs = 5) {
-  U.uTime.value = state.t; U.uCrack.value = state.crack; U.uFireOn.value = Fire.any ? 1 : 0;
+  U.uTime.value = state.t; U.uCrack.value = state.crack; if (B.spin) TURN.setFromMatrix4(_mt.makeRotationZ(B.spin)); U.uFireOn.value = Fire.any ? 1 : 0;
   if (surface) return; // live tiles are drawing the ground
   group.visible = state.phase !== 'gone';
   if (!group.visible) return;
@@ -516,7 +553,7 @@ async function initMoon(onProgress, renderer) {
   if (cfg.gas) { const t = await new THREE.TextureLoader().loadAsync(cfg.maps.color); t.wrapS = THREE.RepeatWrapping; t.anisotropy = 8; const black = new THREE.DataTexture(new Uint8Array(4), 1, 1); black.needsUpdate = true; U.tDay.value = squash(renderer, t, cfg.maps.key); U.tNight.value = U.tWater.value = U.tCity.value = U.tCloudMap.value = black; U.tGround.value = cfg.share().U.tGround.value; setMap(new Uint8Array(2), 1, 1); if (cfg.rings) await makeRings(); resetScars(); Fire.init(() => true); roots = FACES.map((_, f) => new Node(f, 0, -1, -1, null)); roots.forEach(r => r.build()); onProgress(); return; }
   const M = cfg.maps || { color: 'assets/moon_color.webp', elev: 'assets/moon_elev.png', key: 'moon' };
   const L = new THREE.TextureLoader(), [day, im] = await Promise.all([L.loadAsync(M.color), loadImage(M.elev)]); day.wrapS = THREE.RepeatWrapping; day.anisotropy = 8;
-  const black = new THREE.DataTexture(new Uint8Array(4), 1, 1); black.needsUpdate = true; U.tDay.value = squash(renderer, day, M.key); U.tNight.value = U.tWater.value = U.tCity.value = U.tCloudMap.value = black; U.tGround.value = cfg.share().U.tGround.value; if (cfg.air && cfg.air.shell) { const c = await L.loadAsync(cfg.air.shell.map); c.wrapS = THREE.RepeatWrapping; cfg.air.shell.tex = c; }
+  const black = new THREE.DataTexture(new Uint8Array(4), 1, 1); black.needsUpdate = true; U.tDay.value = squash(renderer, day, M.key); U.tNight.value = U.tWater.value = U.tCity.value = black; U.tCloudMap.value = cfg.share().U.tCloudMap.value; U.tGround.value = cfg.share().U.tGround.value; if (cfg.air && cfg.air.shell) { const c = await L.loadAsync(cfg.air.shell.map); c.wrapS = THREE.RepeatWrapping; cfg.air.shell.tex = c; }
   { const px = imagePixels(im), e = new Uint16Array(im.naturalWidth * im.naturalHeight); for (let i = 0; i < e.length; i++) e[i] = px[i * 4] * 256 + px[i * 4 + 1]; setMap(e, im.naturalWidth, im.naturalHeight); }
   resetScars(); Fire.init(() => true); roots = FACES.map((_, f) => new Node(f, 0, -1, -1, null)); roots.forEach(r => r.build()); onProgress();
 }
@@ -543,5 +580,7 @@ async function init(onProgress, renderer) {
   roots = FACES.map((_, f) => new Node(f, 0, -1, -1, null)); roots.forEach(r => r.build());
   return { cloud: sky };
 }
-return { init, ready, get extra() { return extra; }, Jobs, bed: H.bed, sampleGround, isSea, heightAt, setSurface, groundAt, altitude, U, GROUND_GLSL, group, stats, update, settle, invalidate, addTunnel, capTunnel, reachTunnel, setHeat, restore, scarAt, coolScars, resetScars };
+/** water over the ground, up to this height (own units): every patch is remade, the nearest first */
+let seaAt = -1e4; function setSea(v) { seaAt = v; H.setSea(v); Jobs.sea(v); invalidate(eye.clone().normalize(), 4); }
+return { setSea, get sea() { return seaAt; }, natural: H.natural, init, ready, get extra() { return extra; }, Jobs, bed: H.bed, sampleGround, isSea, heightAt, setSurface, groundAt, altitude, U, GROUND_GLSL, group, stats, update, settle, invalidate, addTunnel, capTunnel, reachTunnel, setHeat, restore, scarAt, coolScars, resetScars };
 }

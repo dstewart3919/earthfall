@@ -48,7 +48,9 @@ function sampleGround(x, y, z, cell, out) {
 }
 const _g0 = { h: 0, cut: 0, burn: 0 };
 const isSea = d => !cfg.airless && elevAt(d.x, d.y, d.z) <= 0.003;
-function heightAt(x, y, z, cell = 0) { return sampleGround(x, y, z, cell, _g0).h; }
+/* water put there by the player (terra.js): the surface you see and stand on is the sea wherever it covers the ground. aH keeps the bed, so the shader knows how deep it is */
+let sea = -1e4; const top = g => (g.h < sea && g.h > sea - 200 ? sea : g.h);
+function heightAt(x, y, z, cell = 0) { return top(sampleGround(x, y, z, cell, _g0)); }
 /** terrain height in km above the sphere along unit direction (x,y,z). `cell` = spacing of the mesh asking,
     so detail finer than the mesh can show is left out. */
 function naturalHeight(x, y, z, cell = 0, lo, la) {
@@ -90,7 +92,7 @@ function patch(n) {
   const uC = Math.atan2(n.dir[1], n.dir[0]) / (2 * Math.PI) + 0.5;
   for (let j = 0, k = 0; j < n3; j++) for (let i = 0; i < n3; i++, k++) { // one extra ring, used for normals
     const pa = n.a + ((i - 1) / SEG) * n.size, pb = n.b + ((j - 1) / SEG) * n.size; let x = fn[0] + pa * fu[0] + pb * fv[0], y = fn[1] + pa * fu[1] + pb * fv[1], z = fn[2] + pa * fu[2] + pb * fv[2]; const il = 1 / Math.sqrt(x * x + y * y + z * z); x *= il; y *= il; z *= il;
-    const sg = sampleGround(x, y, z, cell, _gs), h = sg.h, r = R + h; cuts[k] = sg.cut; burns[k] = sg.burn;
+    const sg = sampleGround(x, y, z, cell, _gs), h = sg.h, r = R + top(sg); cuts[k] = sg.cut; burns[k] = sg.burn;
     grid[k * 3] = x * r - Cx; grid[k * 3 + 1] = y * r - Cy; grid[k * 3 + 2] = z * r - Cz; hs[k] = h;
     let u = Math.atan2(y, x) / (2 * Math.PI) + 0.5; if (u - uC > 0.5) u -= 1; else if (uC - u > 0.5) u += 1; // keep the seam out of the patch
     if (Math.abs(z) > 0.999999) u = uC;
@@ -119,7 +121,7 @@ function bed(w, j0, j1, out, o = 0) {
     const g = sampleGround(x, y, z, w.cell, _lb); out[o] = clamp(g.h, -R * 0.97, 80) * w.k; out[o + 1] = g.cut > w.cell * 0.02 && g.burn < 1.5 ? 1 : 0; out[o + 2] = g.burn > 1.5 || (g.cut < 0.01 && isSea(_ld)) ? 1 : 0; out[o + 3] = 0; }
   return out;
 }
-return { setMap(e, w, h) { E = e; EW = w; EH = h; }, get map() { return { E, EW, EH }; }, elevAt, sampleGround, isSea, heightAt, vnoise, patch, bed };
+return { setSea(v) { sea = v; }, natural: (x, y, z) => naturalHeight(x, y, z, 60), setMap(e, w, h) { E = e; EW = w; EH = h; }, get map() { return { E, EW, EH }; }, elevAt, sampleGround, isSea, heightAt, vnoise, patch, bed };
 }
 const n1 = SEG + 1, edge = (e, t) => (e === 0 ? t : e === 1 ? n1 * (n1 - 1) + t : e === 2 ? t * n1 : t * n1 + n1 - 1);
 /** the triangles of a patch: the same for every one of them */

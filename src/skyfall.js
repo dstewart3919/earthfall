@@ -26,7 +26,7 @@ export function fall(w, big = false, near = null) {
   live.push({ w, big, from, run, v, T, t: 0, fire, k: big ? 1 : rand(0.35, 0.9), burst: false, trail: Trails.open(big ? { w: 0.10, grow: 0.035, life: 34, smoke: 1, step: T / 40 } : { w: 0.03, grow: 0.0, life: 1.4, smoke: 0.12, step: T / 30 }) }); }
 /** toward: which way the player looks, so some of it is in view */
 export function update(dt, at, alt, look, flying) {
-  if (at.air && at.state.phase === 'alive' && flying && alt < at.air.km * 0.6) { next -= dt; bolide -= dt; const flat = () => { up.copy(eye).sub(at.C).normalize(); const f = look.clone().addScaledVector(up, -look.dot(up)); return f.lengthSq() > 0.05 ? f.normalize().applyAxisAngle(up, rand(-0.5, 0.5)) : null; };
+  if (at.air && (at.airK ?? 1) > 0.1 && at.state.phase === 'alive' && flying && alt < at.air.km * 0.6) { next -= dt; bolide -= dt; const flat = () => { up.copy(eye).sub(at.C).normalize(); const f = look.clone().addScaledVector(up, -look.dot(up)); return f.lengthSq() > 0.05 ? f.normalize().applyAxisAngle(up, rand(-0.5, 0.5)) : null; };
     if (next < 0) { const night = up.copy(eye).sub(at.C).normalize().dot(sunDir) < 0; next = night ? rand(2, 9) : rand(8, 20); fall(at, false, Math.random() < 0.6 ? flat() : null); } if (bolide < 0) { bolide = rand(50, 110); fall(at, true, flat()); } }
   for (let i = live.length - 1; i >= 0; i--) { const m = live[i]; m.t += dt; const q = m.t / m.T, s = Math.sin(Math.PI * clamp(q, 0, 1)); p.copy(m.from).addScaledVector(m.run, m.v * m.t); const flare = m.big ? Math.exp(-Math.pow((q - 0.82) / 0.07, 2)) * 2.2 : 0, k = Math.pow(s, 0.6) * m.k + flare * 0.5;
     if (q >= 1) { m.trail.end(); m.fire.free(); live.splice(i, 1); if (m.big && events.bang) events.bang(p.distanceTo(eye)); continue; }

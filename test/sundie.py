@@ -1,0 +1,5 @@
+# strike view on the sun: weapons, then its end, from there and from the Earth, the dark after, and Rebuild
+await steps(3); await ef("__ef.setMode('strike')"); await ef("__ef.look(__ef.WORLDS[10])"); await steps(20); await shot('z0'); D="__ef.WORLDS[10].eye.clone().normalize()"; W="__ef.WORLDS[10].end.Weapons"
+await ef(f"{W}.moon({D}.applyAxisAngle(new __ef.V3(0,0,1),.3))&&0"); await ef(f"{W}.antimatter({D}.applyAxisAngle(new __ef.V3(0,0,1),-.35))&&0"); await steps(95,1/30); await shot('z1'); await ef(f"{W}.blackhole({D})&&0"); await steps(100,1/30); await shot('z2'); print(await ef("__ef.WORLDS[10].state.integ"))
+await steps(200,1/30); await ef("__ef.Star.debug.end()"); await steps(120,1/30); await shot('z3'); await steps(200,1/30); await shot('z4'); print(await ef("JSON.stringify(__ef.WORLDS.map(w=>w.name+':'+w.state.phase))"))
+await steps(110,1/30); await shot('z5'); await steps(45,1/30); await shot('z6'); await steps(60,1/30); await shot('z7'); await steps(200,1/30); await shot('z8'); await steps(500,1/30); await shot('z9')

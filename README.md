@@ -18,6 +18,11 @@ Serve the folder (`python3 -m http.server`) and open `index.html`.
 | `src/world.js` | Units (km), constants, shared state. Everything is drawn relative to the camera so it stays precise from the ground to the sun. |
 | `src/earth.js` | The planet: a cube-sphere quadtree of terrain patches that refines down to 10 m cells. Heights from a NASA elevation map plus ridged fractal detail; colour from NASA Blue Marble; close-up ground materials from the parallax texture tool. Also the scar map and the crack shader used when the planet is destroyed. |
 | `src/post.js` | Atmosphere (Rayleigh + Mie single scattering, depth-aware) and a marched cloud layer in one pass; bloom; volumetric light rays; lens flare; tone mapping. |
+| `src/light.js` | How much sunlight reaches a place: eclipse shadows, the colour of a dying sun, the dark after it. |
+| `src/clock.js` | Time: speeds, next eclipse, sunrise, noon, midnight. Turns the sky, moves the Moon. |
+| `src/terra.js` | Terraforming: air, clouds, sea, ice and life on any rocky world. |
+| `src/star.js` | Weapons on the sun, and its death. |
+| `src/nebula.js` | Gas drawn as a volume: the nebula, and the sun's wreck. |
 | `src/sun.js` | The sun at its true size: each pixel finds the ball by itself. Granules with marched depth, threads, sunspots, jets, corona, loops and flares. Nothing scrolls; patterns baked by `tools/make_sun.py` dissolve from one placement to the next. |
 | `src/ship.js` | The Obsidian Dagger (model from rig-motion-lab), flight model, launch / return / land autopilots, chase camera, engine and re-entry glow. |
 | `src/deform.js` | The one record of what has been done to the ground: analytic craters and bores. The terrain, the ship's collision and the shader all read it, so damage is the same from orbit and from the surface. |

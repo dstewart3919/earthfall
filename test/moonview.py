@@ -1,0 +1,4 @@
+await ef("__ef.raise(1)"); await ef("__ef.setMode('strike')"); await steps(2); await ef("__ef.look(__ef.WORLDS[1])"); await steps(3)
+for i in range(4): await ef("__ef.Clock.rate=86400*3"); await steps(60,1/30); await ef("__ef.Clock.rate=0"); await steps(3); await ef('__ef.settle()'); await shot('m%d'%i)
+await ef("__ef.setMode('flight')"); await ef("__ef.place(0.67,-29+203,0.3,__ef.WORLDS[1])"); await steps(3); await ef('__ef.settle()'); await ef("__ef.face(new __ef.V3())"); await steps(2); await shot('m4'); await ef("__ef.place(20,-60,3000)"); await ef("__ef.face(__ef.WORLDS[1].C)"); await steps(3); await shot('m5')
+await ef("__ef.go('fly',__ef.WORLDS[1])"); await steps(1200,1/20); print(await ef("JSON.stringify([__ef.Ship.at.name,__ef.Ship.auto,__ef.Ship.alt])")); await ef("__ef.auto('return')"); await steps(3000,1/20); print(await ef("JSON.stringify([__ef.Ship.landed,__ef.Ship.alt])"))

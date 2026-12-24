@@ -14,7 +14,9 @@ import { makeLava } from './lava.js';
 import { makeWaves } from './waves.js';
 import { makeSea } from './sea.js';
 import { makeTerrain } from './terrain.js';
+import { makeLight } from './light.js';
 
+const ZED = new V3(0, 0, 1);
 const NOAIR = { hit() {}, clear() {} }; // weather for a world without any
 /* A world starts as a light shell: a name, a place, and its damage and fire records. Its ground, weapons, lava and sea, and the maps they need,
    are only made when it is wanted (raise): the Earth at the start, the Moon soon after, the others when you set off for them. Until then, and
@@ -23,11 +25,13 @@ let ctx = null; export const setup = c => { ctx = c; }; // { renderer, scene, en
 function makeWorld(o) {
   const B = { name: o.name, title: o.title, the: o.the, air: o.air || null, sky: o.sky, from: o.from, au: o.au || 1, gas: !!o.gas, small: !!o.small, rings: o.rings || null, floor: o.gas ? 1.5 : 0, s: o.s, C: o.C, top: o.top, first: !!o.first, airless: !!o.airless, home: o.home, awake: false, coming: null, Deform: makeDeform(), Fire: makeFire(o.airless), Weather: o.airless ? NOAIR : Weather };
   B.R = R * o.s; // true radius, km
+  B.light = makeLight(); B.spin = 0; B.sun = o.turns ? sunDir.clone() : sunDir; // spin: how far it has turned in here, radians (only the Moon does: clock.js). sun: towards the sun, seen from its own ground
   if (o.first) { B.state = state; B.eye = eye; }
   else { B.eye = new V3(); B.state = Object.create(state, { integ: { value: 1, writable: true }, phase: { value: 'alive', writable: true }, crack: { value: 0, writable: true }, atmoK: { value: 1, writable: true }, shake: { get: () => state.shake, set: v => { state.shake = v; } } }); } // the clock and the shaking are shared, the rest is its own
-  B.toLocal = (p, out) => out.copy(p).sub(B.C).divideScalar(B.s); B.toWorld = (p, out) => out.copy(p).multiplyScalar(B.s).add(B.C);
+  B.toLocal = (p, out) => { out.copy(p).sub(B.C).divideScalar(B.s); return B.spin ? out.applyAxisAngle(ZED, -B.spin) : out; }; B.toWorld = (p, out) => { out.copy(p).multiplyScalar(B.s); if (B.spin) out.applyAxisAngle(ZED, B.spin); return out.add(B.C); };
+  B.inw = v => (B.spin ? v.clone().applyAxisAngle(ZED, -B.spin) : v); B.outw = v => (B.spin ? v.clone().applyAxisAngle(ZED, B.spin) : v); // a direction, into its own frame and out of it
   B.setEye = p => { B.eye.copy(p); if (!o.first) B.toWorld(p, eye); };
-  B.track = () => { if (!o.first) B.toLocal(eye, B.eye); }; // call when the camera has moved
+  B.track = () => { if (!o.first) B.toLocal(eye, B.eye); if (o.turns) B.sun.copy(sunDir).applyAxisAngle(ZED, -B.spin); }; // call when the camera has moved
   B.Waves = makeWaves(); B.ground = B.end = B.Lava = B.Sea = null; const _l = new V3();
   B.groundAt = up => (B.awake ? B.ground.groundAt(up) * B.s : 0); // true km above the sphere
   B.altitude = p => (B.state.phase === 'gone' || !B.awake ? p.distanceTo(B.C) - (B.awake ? 0 : B.R) : B.ground.altitude(B.toLocal(p, _l)) * B.s); // of a point in space, true km
@@ -39,7 +43,7 @@ export const EARTH = makeWorld({ name: 'earth', title: 'Earth', s: 1, C: new V3(
   air: { R: [5.8e-3, 13.5e-3, 33.1e-3], M: [4.0e-3, 4.0e-3, 4.0e-3], Mc: [1, 1, 1], H: [8, 1.2], clouds: 1, base: -1.5, km: 110, ozone: 1, ms: [0.055, 0.085, 0.14], low: 'Troposphere' } });
 // 384,400 km away, up in New York's evening sky, its near side turned to the Earth (the maps are rolled to suit). Home there: the Sea of Tranquility
 const MOON_LON = -29;
-export const MOON = makeWorld({ name: 'moon', title: 'Moon', s: 1737.4 / R, C: llToDir(0, MOON_LON).multiplyScalar(384400), top: 11.5 * HEIGHT_EXAG / (1737.4 / R), airless: true, share: () => EARTH.ground, home: llToDir(0.67, MOON_LON + 180 + 23.47), the: 'the Moon', sky: 0.021 });
+export const MOON = makeWorld({ turns: true, name: 'moon', title: 'Moon', s: 1737.4 / R, C: llToDir(0, MOON_LON).multiplyScalar(384400), top: 11.5 * HEIGHT_EXAG / (1737.4 / R), airless: true, share: () => EARTH.ground, home: llToDir(0.67, MOON_LON + 180 + 23.47), the: 'the Moon', sky: 0.021 });
 /* Mars at its average distance, 225 million km. Colour: Solar System Scope's map (CC BY 4.0). Heights: NASA's laser altimeter (MOLA). It has air: thin, full of dust,
    butterscotch by day. Home there: the rim of Valles Marineris. air.R, M: how strongly a km of its own units scatters and dims light (gas, dust), Mc: the dust's colour, H: how high each reaches */
 export const MARS = makeWorld({ name: 'mars', title: 'Mars', s: 3389.5 / R, C: llToDir(38, -38).multiplyScalar(2.25e8), top: 21.3 * HEIGHT_EXAG / (3389.5 / R), airless: true, dusty: true, share: () => EARTH.ground, home: llToDir(-6.6, -73.5), the: 'Mars', au: 1.52, sky: 0.0085,
@@ -65,22 +69,27 @@ export const COMET = makeWorld({ name: 'comet', title: 'Comet', the: 'the comet'
 /* The sun is a place too, but has no ground to dig and no weapons work on it: it draws itself (sun.js), and here it only answers the questions every world is asked.
    The ship floats 600 km over its surface at the lowest */
 const nothing = () => {}, none = () => null;
-export const SUN = { name: 'sun', title: 'Sun', the: 'the sun', star: true, gas: true, small: false, air: null, rings: null, airless: true, first: false, floor: 600, au: 0.01, sky: 0, s: SUN_KM / R, R: SUN_KM, C: SUN_AT, top: 0, home: llToDir(4, 34), from: llToDir(4, 34), awake: true, coming: null, eye: new V3(),
-  state: Object.create(state, { integ: { value: 1 }, phase: { value: 'alive' }, crack: { value: 0 }, atmoK: { value: 1 }, shake: { get: () => state.shake, set: v => { state.shake = v; } } }), Deform: makeDeform(), Fire: makeFire(true), Weather: NOAIR, Waves: makeWaves(), Lava: { update: nothing, hit: nothing, clear: nothing }, Sea: { update: nothing, hit: nothing, clear: nothing }, raise: async () => true, groundAt: () => 0,
-  ground: { group: new Group(), stats: { patches: 0, building: 0 }, update: nothing, settle: nothing, ready: () => true, groundAt: () => 0, altitude: p => p.length() - R, isSea: () => false }, end: { group: new Group(), orbit: { dist: R * 3 }, Weapons: { laser: nothing }, update: nothing, showShip: nothing, startOrbitFrom: nothing, cameraUpdate: nothing, pick: none, pickPiece: none, rebuild: nothing, cometHit: nothing } };
-SUN.toLocal = (p, out) => out.copy(p).sub(SUN.C).divideScalar(SUN.s); SUN.toWorld = (p, out) => out.copy(p).multiplyScalar(SUN.s).add(SUN.C); SUN.track = () => SUN.toLocal(eye, SUN.eye); SUN.setEye = p => SUN.toWorld(p, eye); SUN.altitude = p => p.distanceTo(SUN.C) - SUN.R;
-export const WORLDS = [EARTH, MOON, MARS, MERCURY, VENUS, JUPITER, SATURN, URANUS, NEPTUNE, COMET, SUN];
+const bodiless = (o, floor, high) => { const B = { small: false, air: null, rings: null, airless: true, first: false, au: 1, sky: 0, top: 0, awake: true, coming: null, G: 1, floor, eye: new V3(), spin: 0, sun: sunDir, light: makeLight(), inw: v => v, outw: v => v, s: o.R / R,
+  state: Object.create(state, { integ: { value: 1, writable: true }, phase: { value: 'alive', writable: true }, crack: { value: 0, writable: true }, atmoK: { value: 1, writable: true }, shake: { get: () => state.shake, set: v => { state.shake = v; } } }), Deform: makeDeform(), Fire: makeFire(true), Weather: NOAIR, Waves: makeWaves(), Lava: { update: nothing, hit: nothing, clear: nothing }, Sea: { update: nothing, hit: nothing, clear: nothing }, raise: async () => true, groundAt: () => 0,
+  ground: { group: new Group(), stats: { patches: 0, building: 0 }, update: nothing, settle: nothing, ready: () => true, groundAt: () => 0, altitude: p => p.length() - R, isSea: () => false }, end: { group: new Group(), orbit: { dist: R * 3 }, Weapons: { laser: nothing }, update: nothing, showShip: nothing, startOrbitFrom: nothing, cameraUpdate: nothing, pick: none, pickPiece: none, rebuild: nothing, cometHit: nothing }, ...o };
+  B.toLocal = (p, out) => out.copy(p).sub(B.C).divideScalar(B.s); B.toWorld = (p, out) => out.copy(p).multiplyScalar(B.s).add(B.C); B.track = () => B.toLocal(eye, B.eye); B.setEye = p => B.toWorld(p, eye); B.altitude = high || (p => p.distanceTo(B.C) - B.R * B.G); return B; };
+/** G: how many times its size it is now (star.js) */
+export const SUN = bodiless({ name: 'sun', title: 'Sun', the: 'the sun', star: true, gas: true, R: SUN_KM, C: SUN_AT, home: llToDir(4, 34), from: llToDir(4, 34) }, 600);
+/* The nebula (nebula.js). far: in another part of the galaxy, so it can only be jumped to. Where it stands in here means nothing; the panel says how far such places are. Speed there is that of deep space */
+export const NEBULA = bodiless({ name: 'nebula', title: 'Nebula', the: 'the nebula', far: true, gas: true, R: 1.6e7, C: new V3(3.1e11, 2.2e11, 1.2e11), home: new V3(0.62, -0.66, 0.42).normalize(), from: new V3(0.62, -0.66, 0.42).normalize() }, 1, () => 6.1e6);
+export const WORLDS = [EARTH, MOON, MARS, MERCURY, VENUS, JUPITER, SATURN, URANUS, NEPTUNE, COMET, SUN, NEBULA];
 /** set by comet.js while it carries the ship: the world the ship counts as being at */
 export const hold = { w: null };
 /** the ones that have been made */
-export const up = () => WORLDS.filter(w => w.awake && !w.star);
+export const up = () => WORLDS.filter(w => w.awake && !w.star && !w.far);
 /** How the sun is seen from here. dist: how far off it looks (km from its middle), scale: how much larger it is then drawn. In the sky it is nine times larger than life, or it would be a dot;
     from 48 million km in that eases off, and within 2.6 million km everything is true. It only ever grows as you come nearer */
-export const sunView = { dir: new V3(), dist: AU, scale: 1 };
+export const sunView = { dir: new V3(), dist: AU, scale: 1, size: 0.041 };
 export const sunSwell = d => Math.max(1, Math.min(8.9, Math.pow(d / 2.6e6, 0.75)));
 const _sA = new V3();
 /** which way it lies, and where to draw it. Near a planet all light comes from one fixed direction (sunDir), so days and nights stay put; out in space, close to the sun, it is where it truly is */
-export function placeSun() { _sA.subVectors(SUN_AT, eye); const d = _sA.length(); let k = 1; for (const q of WORLDS) if (q !== MOON && q !== COMET && !q.star) k = Math.min(k, sstep(4e6, 3e7, eye.distanceTo(q.C))); k *= 1 - sstep(4.8e7, 1.0e8, d); if (k > 0) sunDir.lerp(_sA.divideScalar(d), k).normalize();
-  const D = d < 4.8e7 ? d : SUN_DIST * d / AU; sunPos.copy(eye).addScaledVector(sunDir, D); sunView.dir.copy(sunDir); sunView.dist = d / sunSwell(d); sunView.scale = D / sunView.dist; }
+export function placeSun(at = null) { if (eye.distanceTo(NEBULA.C) < NEBULA.R * 6) { sunDir.set(0.02, 0.05, 0.02).multiplyScalar(NEBULA.R).add(NEBULA.C).sub(eye).normalize(); sunPos.copy(eye).addScaledVector(sunDir, SUN_DIST); sunView.dist = 1e12; sunView.scale = 1e-6; sunView.size = 1e-6; return; } /* there, the light comes from the young stars in the middle */
+  _sA.subVectors(SUN_AT, eye); const d = _sA.length(); let k = 1; for (const q of WORLDS) if (q !== MOON && q !== COMET && !q.star && !q.far) k = Math.min(k, sstep(4e6, 3e7, eye.distanceTo(q.C))); k *= 1 - sstep(4.8e7, 1.0e8, d); const own = at === SUN; if (own) k = 1; if (k > 0) sunDir.lerp(_sA.divideScalar(d), k).normalize();
+  const D = d < 4.8e7 || (own && d < 4e8) ? d : SUN_DIST * d / AU; sunPos.copy(eye).addScaledVector(sunDir, D); sunView.dir.copy(sunDir); { const w = sunSwell(d), G = SUN.G; sunView.dist = d / (G >= 1 ? Math.max(w, G) : w * G); } sunView.scale = D / sunView.dist; sunView.size = SUN_KM / sunView.dist; }
 /** the world a point is at: the one whose surface is nearest, counted in its own radii */
-export function worldAt(p) { if (hold.w) return hold.w; let best = EARTH, d = 1e30; for (const w of WORLDS) { const q = p.distanceTo(w.C) / w.R; if (w.star && q > 12) continue; /* so large that it would claim half of space */ if (q < d) { d = q; best = w; } } return best; }
+export function worldAt(p) { if (hold.w) return hold.w; let best = EARTH, d = 1e30; for (const w of WORLDS) { const q = p.distanceTo(w.C) / w.R; if ((w.star && q > 12) || (w.far && q > 6)) continue; /* so large that it would claim half of space */ if (q < d) { d = q; best = w; } } return best; }

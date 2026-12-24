@@ -2,10 +2,13 @@
 import * as THREE from 'three';
 import { W, WEATHER_GLSL } from './weather.js';
 import { EARTH } from './worlds.js';
+import { MOONWARD } from './terrain.js';
 const arr3 = (u, a) => u.value.set(a[0], a[1], a[2]);
 import * as Shadow from './shadow.js';
+import { LIGHT_GLSL } from './light.js';
 import { WARP_GLSL, PULSE_GLSL } from './waves.js';
 import { noiseTex } from './billow.js';
+import * as Neb from './nebula.js';
 import { makeReader } from './gpuread.js';
 import { Jump, HYPER_FS } from './jump.js';
 import { CLOUD_FS, CLOUD_UP } from './clouds.js';
@@ -38,12 +41,13 @@ uniform sampler2D tColor, tDepth, tFire;
 ${WEATHER_GLSL}
 uniform vec3 uEye, uSun, uCamX, uCamY, uCamZ; uniform float uLogFar, uTime, uAtmoK, uGone, uClouds, uWs, uBase; uniform vec3 uBR, uBM, uMc, uMs, uShell; uniform float uOz; uniform sampler2D tShell; uniform vec2 uHs; varying vec2 vUv;
 ${CLOUD_UP}
+${LIGHT_GLSL}
 const float R=${R}.0, RA=${R + ATMO_TOP}.0, RC0=${R + 2.5}, RC1=${R + 9.5};
 // the air of the world in view (worlds.js): uBR gas, uBM dust or mist, uMc its colour, uHs how high each reaches; uWs: the world's scale
 // Venus: a lid of cloud (uShell: height, how solid, on). Seen from above it is a bright planet; from below, a glowing orange ceiling
 ${BOLT_GLSL}
 vec3 lit_(vec3 n, vec3 c, bool up_){ vec3 s=vec3(0.0); for(int i=0;i<2;i++) if(uBolt[i].w>0.004){ float d=length(n-uBolt[i].xyz); s+=vec3(0.95,0.80,1.0)*uBolt[i].w*(exp(-d*d*(up_ ? 60000.0 : 1600.0))*2.4+exp(-d*d*(up_ ? 6000.0 : 160.0))*(up_ ? 0.22 : 0.6))*(0.3+c.r); } return s; }
-vec3 lid(vec3 p, bool under){ vec3 n=normalize(p); float mu=dot(n,uSun); vec3 c=pow(texture(tShell,vec2(atan(n.y,n.x)/6.2831853+0.5+uTime*0.0006,asin(clamp(n.z,-1.0,1.0))/3.14159265+0.5)).rgb,vec3(2.2)); if(under) return vec3(1.0,0.52,0.20)*(0.12+0.75*c.r)*smoothstep(-0.2,0.6,mu)*0.34+lit_(n,c,true)*1.6; return c*(max(mu,0.0)*0.9+0.1*smoothstep(-0.2,0.2,mu))*2.0+lit_(n,c,false)*(1.0-0.8*smoothstep(-0.1,0.2,mu)); }
+vec3 lid(vec3 p, bool under){ vec3 n=normalize(p); float mu=dot(n,uSun); vec3 c=pow(texture(tShell,vec2(atan(n.y,n.x)/6.2831853+0.5+uTime*0.0006,asin(clamp(n.z,-1.0,1.0))/3.14159265+0.5)).rgb,vec3(2.2)); if(under) return uLit*vec3(1.0,0.52,0.20)*(0.12+0.75*c.r)*smoothstep(-0.2,0.6,mu)*0.34+lit_(n,c,true)*1.6; return uLit*c*(max(mu,0.0)*0.9+0.1*smoothstep(-0.2,0.2,mu))*2.0+lit_(n,c,false)*(1.0-0.8*smoothstep(-0.1,0.2,mu)); }
 Wx wx0(vec3 n){ if(uClouds>0.5) return wxAt(n); Wx w; w.off=vec3(0.0); w.clear=w.pile=w.lift=0.0; return w; }
 vec2 rsi(vec3 o, vec3 d, float r){ float b=dot(o,d), c=dot(o,o)-r*r, h=b*b-c; if(h<0.0) return vec2(1e9,-1e9); h=sqrt(h); return vec2(-b-h,-b+h); }
 float hash(vec2 p){ return fract(sin(dot(p,vec2(12.9898,78.233)))*43758.5453); }
@@ -79,7 +83,7 @@ void main(){
       float d=density(p,c,c0,c1); if(d<0.01) continue;
       vec3 up=normalize(p); float mu=dot(up,uSun);
       float sh=high ? 0.62 : exp(-1.6*(density(p+uSun*1.0*thick,c,c0,c1)+density(p+uSun*2.6*thick,c,c0,c1)));
-      float day=smoothstep(-0.1,0.12,mu); vec3 sun=mix(vec3(1.0,0.4,0.16),vec3(1.0,0.97,0.93),smoothstep(-0.02,0.3,mu));
+      vec3 day=smoothstep(-0.1,0.12,mu)*sunAt(p,uSun); vec3 sun=mix(vec3(1.0,0.4,0.16),vec3(1.0,0.97,0.93),smoothstep(-0.02,0.3,mu));
       vec3 lit=sun*(0.2+sh*1.1)*1.5*day+vec3(0.22,0.3,0.42)*0.6*day+vec3(0.004,0.006,0.012);
       lit=mix(lit,lit*vec3(0.34,0.29,0.26),ash*0.75)+vec3(0.9,0.28,0.05)*burnt*0.25; lit*=relief; float a=1.0-exp(-d*dt*soft/thick); cCol+=T*a*lit; tw+=T*a*t; ws+=T*a; T*=1.0-a; if(T<0.03) break; }
     cAlpha=(1.0-T)*uAtmoK; if(ws>0.0) tCloudHit=tw/ws; col=col*(1.0-cAlpha)+cCol*uAtmoK; }
@@ -99,8 +103,8 @@ void main(){
       float dR=exp(-h/Hr)*dt*air*thinA, dM=exp(-h/Hm)*dt*air*thinA; oR+=dR; oM+=dM; oO+=max(0.0,1.0-abs(h-25.0)/15.0)*dt*uOz;
       vec2 l=rsi(p,uSun,RAx); float ldt=l.y/float(${NL}), lR=0.0, lM=0.0, lO=0.0;
       for(int j=0;j<${NL};j++){ vec3 q=p+uSun*(float(j)+0.5)*ldt; float hq=max(length(q)-R,-30.0); lR+=exp(-hq/Hr)*ldt*thinA; lM+=exp(-hq/Hm)*ldt*thinA; lO+=max(0.0,1.0-abs(hq-25.0)/15.0)*ldt*uOz; }
-      vec3 seen=exp(-(uBR*oR+uBM*1.1*oM+OZ*oO)), att=seen*exp(-(uBR*lR+uBM*1.1*lM+OZ*lO)); { float bq=-dot(p,uSun); if(bq>0.0) att*=smoothstep(R-6.0,R+14.0,sqrt(max(dot(p,p)-bq*bq,0.0))); }   // no sunlight through the planet itself
-      sS+=(uBR*dR+uBM*dM)*seen*smoothstep(-0.16,0.30,dot(normalize(p),uSun)); sR+=dR*att; sM+=dM*att; }
+      vec3 seen=exp(-(uBR*oR+uBM*1.1*oM+OZ*oO)), att=seen*exp(-(uBR*lR+uBM*1.1*lM+OZ*lO)); { float bq=-dot(p,uSun); if(bq>0.0) att*=smoothstep(R-6.0,R+14.0,sqrt(max(dot(p,p)-bq*bq,0.0))); } vec3 sL=sunAt(p,uSun); att*=sL;   // no sunlight through the planet itself
+      sS+=(uBR*dR+uBM*dM)*seen*sL*smoothstep(-0.16,0.30,dot(normalize(p),uSun)); sR+=dR*att; sM+=dM*att; }
     float mu=dot(rd,uSun), g=0.76;
     float pR=0.0596831*(1.0+mu*mu), pM=0.1193662*((1.0-g*g)*(1.0+mu*mu))/((2.0+g*g)*pow(1.0+g*g-2.0*g*mu,1.5));
     vec3 trans=exp(-(uBR*oR+uBM*1.1*oM+OZ*oO)); if(tScene>1e8) trans=mix(vec3(dot(trans,vec3(0.15,0.6,0.25))),trans,smoothstep(-0.25,-0.02,dot(uEye/eR,uSun)));   // by night the stars fade towards the horizon, they do not turn orange
@@ -182,7 +186,7 @@ export const Post = {
   init(r, cloudTex) {
     renderer = r;
     this.uA = { tColor: { value: null }, tDepth: { value: null }, tCloudMap: { value: cloudTex }, tFire: { value: EARTH.Fire.tex }, ...W, uEye: { value: new V3() }, uSun: { value: sunDir },
-      uCamX: { value: new V3() }, uCamY: { value: new V3() }, uCamZ: { value: new V3() }, uLogFar: { value: 1 }, uTime: { value: 0 }, uAtmoK: { value: 1 }, uClouds: { value: 1 }, ...STORM, uMs: { value: new V3() }, uShell: { value: new V3() }, uOz: { value: 0 }, tShell: { value: null }, uWs: { value: 1 }, uBase: { value: -1.5 }, uBR: { value: new V3() }, uBM: { value: new V3() }, uMc: { value: new V3() }, uHs: { value: new THREE.Vector2() }, uGone: { value: 0 } };
+      uCamX: { value: new V3() }, uCamY: { value: new V3() }, uCamZ: { value: new V3() }, uLogFar: { value: 1 }, uTime: { value: 0 }, uAtmoK: { value: 1 }, uClouds: { value: 1 }, ...STORM, uMs: { value: new V3() }, uShell: { value: new V3() }, uOz: { value: 0 }, tShell: { value: null }, uWs: { value: 1 }, uBase: { value: -1.5 }, uBR: { value: new V3() }, uBM: { value: new V3() }, uMc: { value: new V3() }, uHs: { value: new THREE.Vector2() }, uGone: { value: 0 }, uUp: { value: 0 }, uLit: { value: null }, uOcc: { value: null }, uRed: { value: null }, uMoon: { value: MOONWARD } }; Object.assign(this.uA, { uLit: { value: EARTH.light.uLit.value }, uOcc: { value: EARTH.light.uOcc.value }, uRed: { value: EARTH.light.uRed.value } });
     this.uA.tCl0 = { value: null }; this.uA.tCl1 = { value: null }; this.uA.uHalf = { value: 0 };
     this.atmo = mat(ATMO_FS, this.uA); this.cloud = mat(CLOUD_FS, this.uA, { glslVersion: THREE.GLSL3 });
     this.down = mat(DOWN_FS, { t: { value: null }, px: { value: new THREE.Vector2() }, thr: { value: 0 } });
@@ -190,7 +194,7 @@ export const Post = {
     this.rays = mat(RAYS_FS, { t: { value: null }, uSunUv: { value: new THREE.Vector2() }, uAspect: { value: 1 }, uK: { value: 0 } });
     this.emit = mat(EMIT_FS, { t: { value: null }, px: { value: new THREE.Vector2() } });
     this.shaft = mat(SHAFT_FS, { t: { value: null }, uLight: { value: new THREE.Vector2() }, uDensity: { value: 1 }, uDecay: { value: 1 }, uK: { value: 1 }, uN: { value: 16 }, uBal: { value: 0 }, uAspect: { value: 1 } }); this.shaftK = 0;
-    this.uF = { tShafts: { value: null }, tColor: { value: null }, tBloom: { value: null }, tRays: { value: null }, tBright: { value: null }, uPx: { value: new THREE.Vector2() }, uSunUv: { value: new THREE.Vector2() }, uAspect: { value: 1 }, uSunVis: { value: 0 }, uTime: { value: 0 }, uHeat: { value: 0 }, uExposure: { value: 1 }, uEye: { value: null }, uCamX: this.uA.uCamX, uCamY: this.uA.uCamY, uCamZ: this.uA.uCamZ, uWv: { value: null }, uWvP: { value: null }, uWvN: { value: 0 }, uPu: { value: [0, 1, 2, 3].map(() => new THREE.Vector4()) }, uPuK: { value: [0, 0, 0, 0] }, uPuN: { value: 0 }, tHot: { value: null }, tNoise: { value: noiseTex() }, uHaze: { value: 0 } }; for (const k of ['uWv', 'uWvP', 'uWvN', 'uEye']) this.uF[k].value = k === 'uEye' ? EARTH.eye : EARTH.Waves.U[k].value;
+    this.uF = { tShafts: { value: null }, tColor: { value: null }, tBloom: { value: null }, tRays: { value: null }, tBright: { value: null }, uPx: { value: new THREE.Vector2() }, uSunUv: { value: new THREE.Vector2() }, uAspect: { value: 1 }, uSunVis: { value: 0 }, uTime: { value: 0 }, uHeat: { value: 0 }, uExposure: { value: 1 }, uEye: { value: null }, uCamX: { value: new V3() }, uCamY: { value: new V3() }, uCamZ: { value: new V3() }, uWv: { value: null }, uWvP: { value: null }, uWvN: { value: 0 }, uPu: { value: [0, 1, 2, 3].map(() => new THREE.Vector4()) }, uPuK: { value: [0, 0, 0, 0] }, uPuN: { value: 0 }, tHot: { value: null }, tNoise: { value: noiseTex() }, uHaze: { value: 0 } }; for (const k of ['uWv', 'uWvP', 'uWvN', 'uEye']) this.uF[k].value = k === 'uEye' ? EARTH.eye : EARTH.Waves.U[k].value;
     this.hyper = mat(HYPER_FS, Jump.U, { transparent: true, blending: THREE.CustomBlending, blendEquation: THREE.AddEquation, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor, blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor });
     this.final = mat(FINAL_FS, this.uF); this.fxaa = mat(FXAA_FS, { t: { value: null }, px: { value: new THREE.Vector2() } });
     this.vis = 0; this.sunRead = makeReader(4, 4, true); this.sunSeen = 0; this.probeRT = new THREE.WebGLRenderTarget(4, 4, { type: THREE.FloatType, depthBuffer: false });
@@ -202,6 +206,7 @@ export const Post = {
     for (const k of ['scene', 'lit', 'raysRT']) this[k]?.dispose(); (this.chain || []).forEach(t => t.dispose());
     this.w = w; this.h = h;
     if (this.cl) this.cl.dispose(); this.cl = new THREE.WebGLRenderTarget(Math.max(2, w >> 1), Math.max(2, h >> 1), { count: 2, type: THREE.HalfFloatType, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter, depthBuffer: false }); this.cl.textures[1].type = THREE.FloatType;
+    if (this.volRT) this.volRT.dispose(); this.volRT = rt(Math.max(2, Math.round(w / 2.6)), Math.max(2, Math.round(h / 2.6)));
     this.scene = rt(w, h, 'tex'); this.lit = rt(w, h, true);
     this.chain = []; let cw = w >> 1, ch = h >> 1;
     for (let i = 0; i < 6 && cw > 8 && ch > 8; i++, cw >>= 1, ch >>= 1) this.chain.push(rt(cw, ch), rt(cw, ch));
@@ -211,7 +216,7 @@ export const Post = {
   /** where the light comes from: from orbit (and once the planet is gone) its middle, so shafts stream outwards; from low down, the hottest hole in view */
   source(camera, at) {
     const { eye, state, Deform } = at; // the world in view, in its own units
-    const put = p => { _w.copy(p).sub(eye).multiplyScalar(at.s).applyMatrix4(camera.matrixWorldInverse); if (_w.z > -1) return null; _w.applyMatrix4(camera.projectionMatrix); const x = _w.x * 0.5 + 0.5, y = _w.y * 0.5 + 0.5, off = Math.max(Math.abs(x - 0.5), Math.abs(y - 0.5)); return { x, y, k: 1 - clamp((off - 0.55) / 0.75, 0, 1) }; };
+    const put = p => { _w.copy(p).sub(eye).multiplyScalar(at.s).applyAxisAngle(ZED, at.spin).applyMatrix4(camera.matrixWorldInverse); if (_w.z > -1) return null; _w.applyMatrix4(camera.projectionMatrix); const x = _w.x * 0.5 + 0.5, y = _w.y * 0.5 + 0.5, off = Math.max(Math.abs(x - 0.5), Math.abs(y - 0.5)); return { x, y, k: 1 - clamp((off - 0.55) / 0.75, 0, 1) }; };
     if (state.phase === 'gone' || eye.length() > R * 1.6) return put(_p.set(0, 0, 0));
     let best = null, score = 0.0004; for (const c of Deform.list) { if (c.r < 1.5) continue; _p.set(c.x, c.y, c.z).multiplyScalar(R - Math.min(c.depth, 400) * 0.6); const s = Deform.heat(c, state.t) * c.r / (_p.distanceTo(eye) + 1); if (s <= score) continue; const q = put(_p); if (q && q.k > 0) { best = q; score = s; } }
     return best;
@@ -219,7 +224,7 @@ export const Post = {
   /** blast ripples: where each hit is on screen now, and how far its ripple has got */
   ripples(camera, at) {
     const F = this.uF; let n = 0;
-    for (const p of at.Waves.pulses) { if (p.t < 0 || n > 3) continue; _w.copy(p.p).sub(at.eye).multiplyScalar(at.s).applyMatrix4(camera.matrixWorldInverse); const behind = _w.z > -1e-3; if (behind) _w.z = -Math.max(1e-3, Math.abs(_w.z)); _w.applyMatrix4(camera.projectionMatrix); // behind you: it comes in from that side
+    for (const p of at.Waves.pulses) { if (p.t < 0 || n > 3) continue; _w.copy(p.p).sub(at.eye).multiplyScalar(at.s).applyAxisAngle(ZED, at.spin).applyMatrix4(camera.matrixWorldInverse); const behind = _w.z > -1e-3; if (behind) _w.z = -Math.max(1e-3, Math.abs(_w.z)); _w.applyMatrix4(camera.projectionMatrix); // behind you: it comes in from that side
       const x = clamp(_w.x * 0.5 + 0.5, -0.6, 1.6), y = clamp(_w.y * 0.5 + 0.5, -0.6, 1.6), g = p.t / p.life, far = Math.hypot(Math.max(x, 1 - x) * camera.aspect, Math.max(y, 1 - y)) + p.w * 2.5; // out past the furthest corner
       F.uPu.value[n].set(x, y, far * (1 - Math.pow(1 - g, 1.7)), p.w * (0.55 + 0.75 * g)); F.uPuK.value[n] = Math.min(1.25, p.k) * Math.min(1, p.t * 12) * Math.pow(1 - g, 0.8) * (behind ? 0.5 : 1); n++; }
     F.uPuN.value = n; },
@@ -241,9 +246,9 @@ export const Post = {
     const t = Math.tan((camera.fov * Math.PI) / 360), e = camera.matrixWorld.elements;
     A.uCamX.value.set(e[0], e[1], e[2]).multiplyScalar(t * camera.aspect); A.uCamY.value.set(e[4], e[5], e[6]).multiplyScalar(t); A.uCamZ.value.set(-e[8], -e[9], -e[10]);
     A.tColor.value = this.scene.texture; A.tDepth.value = this.scene.depthTexture; A.uLogFar.value = camera.far; A.uTime.value = state.t;
-    { const w = at.air ? at : EARTH, q = w.air; A.uEye.value.copy(w.eye); A.uWs.value = w.s; A.uAtmoK.value = w.state.atmoK; arr3(A.uBR, q.R); arr3(A.uBM, q.M); if (storm.wind > 0.005 && w.name === 'mars') { A.uBM.value.multiplyScalar(1 + 75 * storm.wind * storm.wind); } arr3(A.uMc, q.Mc); A.uHs.value.set(q.H[0], q.H[1]); A.uClouds.value = q.clouds; A.uBase.value = q.base; arr3(A.uMs, q.ms); A.uOz.value = q.ozone ? 1 : 0; const sh = q.shell; if (sh && sh.tex) { A.uShell.value.set(sh.h, sh.k, 1); A.tShell.value = sh.tex; } else A.uShell.value.z = 0; A.tFire.value = w.Fire.tex; } // the air of the world you are at
-    { const w = at.air ? at : EARTH, half = w.air.clouds > 0 && w.state.atmoK > 0.001 && w.eye.length() < R + 900; A.uHalf.value = half ? 1 : 0; if (half) pass(this.cloud, this.cl); A.tCl0.value = this.cl.textures[0]; A.tCl1.value = this.cl.textures[1]; }
-    pass(this.atmo, this.lit); } else { r.setRenderTarget(this.lit); r.clear(); }
+    { const w = at.air ? at : EARTH, q = w.air; A.uEye.value.copy(w.eye); A.uSun.value = w.sun; A.uOcc.value = w.light.uOcc.value; A.uRed.value = w.light.uRed.value; if (w.spin) for (const k of CAMS) A[k].value.applyAxisAngle(ZED, -w.spin); A.uWs.value = w.s; A.uAtmoK.value = w.state.atmoK * (w.airK ?? 1); A.uUp.value = q.lift || 0; arr3(A.uBR, q.R); arr3(A.uBM, q.M); if (storm.wind > 0.005 && w.name === 'mars') { A.uBM.value.multiplyScalar(1 + 75 * storm.wind * storm.wind); } arr3(A.uMc, q.Mc); A.uHs.value.set(q.H[0], q.H[1]); A.uClouds.value = q.clouds; A.uBase.value = q.base; arr3(A.uMs, q.ms); A.uOz.value = q.ozone ? 1 : 0; const sh = q.shell; if (sh && sh.tex) { A.uShell.value.set(sh.h, sh.k, 1); A.tShell.value = sh.tex; } else A.uShell.value.z = 0; A.tFire.value = w.Fire.tex; } // the air of the world you are at
+    { const w = at.air ? at : EARTH, half = w.air.clouds > 0 && w.state.atmoK * (w.airK ?? 1) > 0.001 && w.eye.length() < R + 900; A.uHalf.value = half ? 1 : 0; if (half) pass(this.cloud, this.cl); A.tCl0.value = this.cl.textures[0]; A.tCl1.value = this.cl.textures[1]; }
+    pass(this.atmo, this.lit); { const k = Neb.what(at); if (k) { if (!this.vol) { this.vol = { neb: mat(Neb.NEB_FS, Neb.U), rem: mat(Neb.REM_FS, Neb.U), put: mat(Neb.PUT_FS, { t: { value: null }, tDepth: { value: null }, px: { value: new THREE.Vector2() }, uLogFar: { value: 1 }, uNear: { value: 1 } }, Neb.PUT) }; } Neb.aim(k, camera, at); pass(this.vol[k], this.volRT); const P = this.vol.put.uniforms; P.t.value = this.volRT.texture; P.tDepth.value = this.scene.depthTexture; P.px.value.set(1 / this.volRT.width, 1 / this.volRT.height); P.uLogFar.value = camera.far; P.uNear.value = k === 'neb' ? 1e9 : 5e8; r.autoClear = false; pass(this.vol.put, this.lit); r.autoClear = true; } } } else { r.setRenderTarget(this.lit); r.clear(); }
     // the ship and its effects, on top
     r.autoClear = false; r.setRenderTarget(this.lit); r.clearDepth();
     if (!deep) { const L = LATE.U, mask = camera.layers.mask; L.tSceneD.value = this.scene.depthTexture; L.uSceneP.value.set(1 / this.w, 1 / this.h, 1); camera.layers.set(LATE.LAYER); r.render(world, camera); camera.layers.mask = mask; L.uSceneP.value.z = 0; L.tSceneD.value = null; r.clearDepth(); } // beams
@@ -266,14 +271,15 @@ export const Post = {
       const got = this.sunRead.take(r); if (got) { let lit = 0; for (let i = 0; i < 16; i++) if (got[i * 4] > 0.5) lit++; this.sunSeen = lit / 16; } // the answer to an earlier frame's question: nothing waits for it
       if (!this.sunRead.busy) { pass(this.probeMat, this.probeRT); this.sunRead.ask(r, this.probeRT); } target = this.sunSeen;
     }
-    { _w.copy(sunPos).sub(eye).normalize(); const o = at.eye, b = o.dot(_w); if (!at.star && at.state.phase !== 'gone' && b < 0 && b * b - (o.lengthSq() - (R - 3) * (R - 3)) > 0) target = 0; } // behind the world: whatever shines there is not the sun
+    { _w.copy(at.sun); const o = at.eye, b = o.dot(_w); if (!at.star && !at.far && at.state.phase !== 'gone' && b < 0 && b * b - (o.lengthSq() - (R - 3) * (R - 3)) > 0) target = 0; } // behind the world: whatever shines there is not the sun
     this.vis += (target - this.vis) * 0.25;
     const edge = on ? Math.max(0, 1 - Math.max(0, Math.max(Math.abs(sp.x), Math.abs(sp.y)) - 0.9) / 0.7) : 0;
     this.rays.uniforms.t.value = C[0].texture; this.rays.uniforms.uSunUv.value.copy(su); this.rays.uniforms.uAspect.value = camera.aspect; this.rays.uniforms.uK.value = edge * fx.rays * clamp(this.vis * 4, 0, 1); // no sun in sight, no rays
     pass(this.rays, this.raysRT);
     this.shafts(camera, fx, at);
     const F = this.uF; F.tShafts.value = this.sh[this.shaftOn ? 1 : 2].texture; F.tColor.value = this.lit.texture; F.tBloom.value = C[1].texture; F.tBright.value = C[0].texture; F.uPx.value.set(1 / C[0].width, 1 / C[0].height); F.tRays.value = this.raysRT.texture; F.uAspect.value = camera.aspect; F.uSunVis.value = this.vis * fx.flare; F.uTime.value = state.t; F.uHeat.value = fx.heat; F.uExposure.value = fx.exposure; const lit = at.state.phase !== 'alive' || at.Fire.burning > 0 || at.Deform.list.length ? 1 : 0; const now = state.t, gone_ = Math.max(0, now - (this.hazeT ?? -100)); this.hazeT = now; this.hazeK = (this.hazeK || 0) + (lit - (this.hazeK || 0)) * (1 - Math.exp(-gone_ * 1.5)); F.uHaze.value = this.hazeK > 0.01 ? this.hazeK : 0; F.tHot.value = C[Math.min(n - 2, 2) * 2 + 1].texture; this.ripples(camera, at); F.uEye.value = at.eye; for (const k of ['uWv', 'uWvP', 'uWvN']) F[k].value = at.Waves.U[k].value;
-    pass(this.final, this.ldr); this.fxaa.uniforms.t.value = this.ldr.texture; this.fxaa.uniforms.px.value.set(1 / this.w, 1 / this.h); pass(this.fxaa, null);
+    { const e = camera.matrixWorld.elements, t = Math.tan((camera.fov * Math.PI) / 360); F.uCamX.value.set(e[0], e[1], e[2]).multiplyScalar(t * camera.aspect); F.uCamY.value.set(e[4], e[5], e[6]).multiplyScalar(t); F.uCamZ.value.set(-e[8], -e[9], -e[10]); if (at.spin) for (const k of CAMS) F[k].value.applyAxisAngle(ZED, -at.spin); } pass(this.final, this.ldr); this.fxaa.uniforms.t.value = this.ldr.texture; this.fxaa.uniforms.px.value.set(1 / this.w, 1 / this.h); pass(this.fxaa, null);
   }
 };
+const CAMS = ['uCamX', 'uCamY', 'uCamZ'], ZED = new V3(0, 0, 1);
 const _v = new V3(), _w = new V3(), _p = new V3(), SHAFTS = 1.05; // SHAFTS: how strong the shafts are

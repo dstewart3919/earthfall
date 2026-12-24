@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { R, V3, eye, sunDir, state, clamp, lerp, sstep, LOG_PARS_V, LOG_V, LOG_PARS_F, LOG_F } from './world.js';
 import { EARTH, WORLDS, worldAt } from './worlds.js';
+import { Light, sunShare } from './light.js';
 import { makeThrust } from './thrust.js';
 import { makeEntry, heatHull } from './entry.js';
 import { Jump } from './jump.js';
@@ -45,6 +46,8 @@ export const Ship = {
     this.q.setFromRotationMatrix(new THREE.Matrix4().lookAt(new V3(), fwd, up));
     this.speed = 0; this.throttle = 0; this.landed = true; this.auto = null; this.heat = 0; this.glow = 0; this.axes(); this.snapCamera();
   },
+  /** its world has moved by d and turned by th (clock.js): go with it. from: where the world's middle was */
+  carried(w, from, d, th) { for (const p of [this.pos, this.camPos]) { p.sub(from); if (th) p.applyAxisAngle(_Z, th); p.add(from).add(d); } if (th) { _q.setFromAxisAngle(_Z, th); this.q.premultiply(_q).normalize(); this.camQ.premultiply(_q); this.axes(); } },
   axes() { this.f.set(0, 0, -1).applyQuaternion(this.q); this.u.set(0, 1, 0).applyQuaternion(this.q); this.r.set(1, 0, 0).applyQuaternion(this.q); },
   /** top speed grows with altitude, so the same throttle works on the deck and between worlds (km/s) */
   vmax(alt) { return clamp(0.16 + 0.085 * alt + 0.00004 * alt * alt, 0.16, 30000 + 60000 * sstep(4e5, 6e6, alt)); },
@@ -54,8 +57,8 @@ export const Ship = {
      The rules begin a little way out from each mouth. Returns null, or where the ship is in the nearest shaft, in the world's own units. */
   sh: null,
   findShaft(w) {
-    if (w.state.phase === 'gone' || !w.Deform.tunnels.length) return null; const p = w.toLocal(this.pos, new V3()), r = p.length(), x = r - R; if (x > 1500) return null; let best = null, bd = 1e9;
-    for (const c of w.Deform.tunnels) { const ax = new V3(c.x, c.y, c.z), o = new V3(c.ox || 0, c.oy || 0, c.oz || 0), k = p.clone().sub(o).dot(ax), side = p.clone().sub(o).addScaledVector(ax, -k), d = side.length(), L = Math.sqrt(Math.max(0, R * R - o.lengthSq())), core = !!c.core, inside = Math.abs(k) < L && x < 0;
+    if (w.state.phase === 'gone' || !w.Deform.tunnels.length) return null; const p = new V3().copy(this.pos).sub(w.C).divideScalar(w.s), r = p.length(), x = r - R; if (x > 1500) return null; let best = null, bd = 1e9;
+    for (const c of w.Deform.tunnels) { const ax = w.outw(new V3(c.x, c.y, c.z)), o = w.outw(new V3(c.ox || 0, c.oy || 0, c.oz || 0)), k = p.clone().sub(o).dot(ax), side = p.clone().sub(o).addScaledVector(ax, -k), d = side.length(), L = Math.sqrt(Math.max(0, R * R - o.lengthSq())), core = !!c.core, inside = Math.abs(k) < L && x < 0;
       const held = this.sh && this.sh.c === c && this.sh.inside; if (inside ? !(held || d < c.rho) || (core && k > c.s1 + c.rho) : d > c.rho * 0.9 + Math.max(0, x) * 0.4 || (core && k > 0) || k * k < L * L * 0.25) continue;
       const score = d - (held ? 1e6 : 0); if (score < bd) { bd = score; best = { c, ax, o, k, side, d, L, core, inside, x, len: core ? c.s1 + L : 2 * L }; } }
     return best; },
@@ -64,10 +67,10 @@ export const Ship = {
     const m = Math.sign(sh.k), inward = -m; if (this.f.dot(sh.ax) * inward < 0) return null; return out.copy(sh.o).addScaledVector(sh.ax, m * sh.L * 0.97).sub(_e.copy(sh.o).addScaledVector(sh.ax, sh.k).add(sh.side)).normalize(); },
   /** stay in the tube: slide along the wall, stop above the core */
   holdInShaft(sh, w) {
-    const p = w.toLocal(this.pos, _e), k = p.clone().sub(sh.o).dot(sh.ax), side = p.clone().sub(sh.o).addScaledVector(sh.ax, -k), d = side.length(), lim = sh.c.rho * 0.72; if (Math.abs(k) > sh.L) return; let kk = k, hit = false;
+    const p = _e.copy(this.pos).sub(w.C).divideScalar(w.s), k = p.clone().sub(sh.o).dot(sh.ax), side = p.clone().sub(sh.o).addScaledVector(sh.ax, -k), d = side.length(), lim = sh.c.rho * 0.72; if (Math.abs(k) > sh.L) return; let kk = k, hit = false;
     if (d > lim) { side.multiplyScalar(lim / d); hit = true; const n = side.clone().normalize(), into = this.f.dot(n); if (into > 0) { _a.copy(this.f).addScaledVector(n, -into); if (_a.lengthSq() < 0.05) _a.copy(sh.ax); this.q.premultiply(_q.setFromUnitVectors(this.f, _a.normalize())).normalize(); this.axes(); this.speed *= 0.97; } }
     if (sh.core && k > sh.c.s1 - 170) { kk = sh.c.s1 - 170; hit = true; if (this.f.dot(sh.ax) > 0) this.speed = 0; }
-    if (hit) w.toWorld(p.copy(sh.o).addScaledVector(sh.ax, kk).add(side), this.pos); },
+    if (hit) this.pos.copy(sh.o).addScaledVector(sh.ax, kk).add(side).multiplyScalar(w.s).add(w.C); },
 
   update(dt) {
     const w = this.at = worldAt(this.pos), altitude = p => w.altitude(p), gone = w.state.phase === 'gone', up = _up.copy(this.pos).sub(w.C).normalize(); this.alt = altitude(this.pos);
@@ -125,9 +128,9 @@ export const Ship = {
 arrive(w, spot) {
     if (spot === 'rings') { // among the ice, over the bright middle ring, on the sunlit side, with the planet off to one side
       const o = _a.copy(sunDir).setZ(0).normalize().applyAxisAngle(_Z, 0.9), r = w.R * 1.80, along = _b.crossVectors(_Z, o).normalize(), ahead = _d.copy(along).addScaledVector(o, -2.0).addScaledVector(_Z, -0.05).normalize(); this.pos.copy(w.C).addScaledVector(o, r).addScaledVector(_Z, 2.4); this.q.setFromRotationMatrix(_m.lookAt(new V3(), ahead, _Z)); this.axes(); this.at = w; this.sh = null; this.auto = null; this.landed = false; this.throttle = 0.25; this.speed = 2; this.heat = this.glow = 0; this.alt = w.altitude(this.pos); this.lookX = this.lookY = 0; this.snapCamera(); return; }
-    const n = _a.copy(w.from || w.home).normalize().multiplyScalar(w.from ? 0.85 : 0.75).addScaledVector(sunDir, w.star ? 0 : w.from ? 0.45 : 0.75).normalize(), north = _c.set(0, 0, 1).addScaledVector(n, -n.z).normalize();
+    const n = _a.copy(w.outw(w.from || w.home)).normalize().multiplyScalar(w.from ? 0.85 : 0.75).addScaledVector(sunDir, w.star || w.far ? 0 : w.from ? 0.45 : 0.75).normalize(), north = _c.set(0, 0, 1).addScaledVector(n, -n.z).normalize();
     if (!w.from) n.addScaledVector(north, 0.18).normalize(), north.set(0, 0, 1).addScaledVector(n, -n.z).normalize(); // north is up, so the bands of a giant lie level
-    this.pos.copy(w.C).addScaledVector(n, w.R * (w.small ? 6.5 : w.star ? 3.3 : w.rings ? 4.4 : 2.5)); const ahead = _d.copy(n).negate().addScaledVector(north, w.rings ? 0.10 : 0.24).normalize(); this.q.setFromRotationMatrix(_m.lookAt(new V3(), ahead, north)); this.axes(); this.at = w; this.sh = null; this.auto = null; this.landed = false; this.throttle = 0; this.speed = w.R * 0.16; this.heat = this.glow = 0; this.alt = w.altitude(this.pos); this.lookX = this.lookY = 0; this.snapCamera(); },
+    this.pos.copy(w.C).addScaledVector(n, w.R * (w.small ? 6.5 : w.far ? 1.12 : w.star ? 3.3 * Math.max(1, w.G) : w.rings ? 4.4 : 2.5)); const ahead = _d.copy(n).negate().addScaledVector(north, w.rings ? 0.10 : 0.24).normalize(); this.q.setFromRotationMatrix(_m.lookAt(new V3(), ahead, north)); this.axes(); this.at = w; this.sh = null; this.auto = null; this.landed = false; this.throttle = w.far ? 0.35 : 0; this.speed = w.far ? 9e4 : w.R * 0.16; this.heat = this.glow = 0; this.alt = w.altitude(this.pos); this.lookX = this.lookY = 0; this.snapCamera(); },
   /** turn towards a point, for the jump */
   turnTo(p, dt, rate = 2.2, clear = true) { const d = _a.copy(p).sub(this.pos).normalize(), rel = _b.copy(this.at.C).sub(this.pos), along = rel.dot(d); if (clear && along > 0 && rel.lengthSq() - along * along < (this.at.R * 1.02) ** 2) d.addScaledVector(rel.normalize(), -1.2).normalize(); const a = Math.acos(clamp(this.f.dot(d), -1, 1)); if (a > 1e-4) { if (a > 3.1) _q.setFromAxisAngle(this.u, 1); else _q.setFromUnitVectors(this.f, d); _q2.identity().slerp(_q, Math.min(1, dt * rate / a)); this.q.premultiply(_q2).normalize(); this.axes(); } return a; },
   goal() { return WORLDS.find(w => w.name === this.auto); },
@@ -148,7 +151,7 @@ arrive(w, spot) {
         if (near < T.R * 0.8) { this.auto = null; this.throttle = 0; this.speed = Math.min(this.speed, 60); return { yaw: 0, pitch: 0, thr: 0, boost: false }; }
         return { yaw: 0, pitch: 0, thr, boost }; }
     } else {
-      const home = this.at.home, ang = Math.acos(clamp(up.dot(home), -1, 1)), arc = ang * this.at.R;
+      const home = this.at.outw(this.at.home), ang = Math.acos(clamp(up.dot(home), -1, 1)), arc = ang * this.at.R;
       // heading: turn toward home along the ground
       const flat = _b.copy(home).addScaledVector(up, -home.dot(up)); const fl = _c.copy(this.f).addScaledVector(up, -this.f.dot(up));
       if (flat.lengthSq() > 1e-10 && fl.lengthSq() > 1e-6) { flat.normalize(); fl.normalize(); yaw = clamp(Math.atan2(_d.crossVectors(fl, flat).dot(up), fl.dot(flat)) * 2.5, -1, 1); }
@@ -189,10 +192,10 @@ arrive(w, spot) {
     const ca = w.state.phase === 'gone' ? 1 : w.altitude(this.camPos); if (ca < 0.004 && !(this.sh && this.sh.inside)) this.camPos.addScaledVector(up, 0.004 - ca);
     }
     // sunlight on the hull: off in the planet's shadow
-    const rel = _c.copy(this.pos).sub(w.C), b = rel.dot(sunDir), c = rel.lengthSq() - w.R * w.R, inShadow = b < 0 && b * b - c > 0 && w.state.phase !== 'gone' && !w.star;
-    sunLight.intensity += ((inShadow ? 0.05 : 3.2) - sunLight.intensity) * 0.1;
+    const rel = _c.copy(this.pos).sub(w.C), b = rel.dot(sunDir), c = rel.lengthSq() - w.R * w.R, inShadow = b < 0 && b * b - c > 0 && w.state.phase !== 'gone' && !w.star && !w.far;
+    { const c = w.far ? FAR_LIGHT : Light.col, k = Math.max(c.x, c.y, c.z, 1e-4); sunLight.color.setRGB(c.x / k, c.y / k * 0.9, c.z / k * 0.78); sunLight.intensity += ((inShadow ? 0.05 : 3.2 * Math.min(k, 2.4) * (0.02 + 0.98 * sunShare(w, w.toLocal(this.pos, _e), w.sun))) - sunLight.intensity) * 0.1; }
     sunLight.position.copy(holder.position).addScaledVector(sunDir, 10); sunLight.target.position.copy(holder.position);
-    fill.intensity = this.alt < 60 ? 0.9 : 0.35; fill.color.setHex(0x6f8fc0); fill.groundColor.setHex(0x20242c); if (w.star) { const k = 1 - sstep(2e5, 4e6, this.alt); fill.intensity = 0.35 + 2.4 * k; fill.color.setRGB(0.44 + 0.5 * k, 0.56 - 0.2 * k, 0.75 - 0.65 * k); fill.groundColor.setRGB(0.13 + 0.85 * k, 0.14 + 0.2 * k, 0.17 - 0.1 * k); } if (Jump.on) { const g = Jump.glow; fill.intensity = 0.35 + 2.6 * g.k; fill.color.setRGB(0.3 + g.r, 0.3 + g.g, 0.3 + g.b); fill.groundColor.setRGB(g.r * 0.8, g.g * 0.8, g.b * 0.8); sunLight.intensity *= 1 - 0.9 * Math.min(1, g.k); } // in the tunnel its light is all there is
+    fill.intensity = this.alt < 60 ? 0.9 : 0.35; fill.color.setHex(0x6f8fc0); fill.groundColor.setHex(0x20242c); if (w.far) { fill.intensity = 1.5; fill.color.setRGB(0.95, 0.42, 0.40); fill.groundColor.setRGB(0.20, 0.42, 0.50); } if (w.star && w.state.phase === 'alive') { const k = 1 - sstep(2e5, 4e6, this.alt); fill.intensity = 0.35 + 2.4 * k; fill.color.setRGB(0.44 + 0.5 * k, 0.56 - 0.2 * k, 0.75 - 0.65 * k); fill.groundColor.setRGB(0.13 + 0.85 * k, 0.14 + 0.2 * k, 0.17 - 0.1 * k); } if (Jump.on) { const g = Jump.glow; fill.intensity = 0.35 + 2.6 * g.k; fill.color.setRGB(0.3 + g.r, 0.3 + g.g, 0.3 + g.b); fill.groundColor.setRGB(g.r * 0.8, g.g * 0.8, g.b * 0.8); sunLight.intensity *= 1 - 0.9 * Math.min(1, g.k); } // in the tunnel its light is all there is
   },
   /** put the model where the ship is, relative to the camera (call after the camera has moved) */
   anchor() { holder.position.subVectors(this.pos, eye); holder.quaternion.copy(this.q); sunLight.position.copy(holder.position).addScaledVector(sunDir, 10); sunLight.target.position.copy(holder.position); },
@@ -208,8 +211,9 @@ arrive(w, spot) {
   dash(dt, d) { if (pit.root.visible) pit.update(dt, d, this.face ? this.face.roll : 0, this.face ? this.face.pitch : 0); },
   setVisible(v) { holder.visible = v; },
   /** where am I? a short label for the HUD */
-  regime() { const a = this.alt, sh = this.sh; if (sh && sh.inside) return sh.core && sh.c.s1 - sh.k < 200 ? 'At the core' : 'In a shaft'; if (this.ice) return "In Saturn's rings"; if (this.at.star) return this.landed ? 'Floating over the sun' : a < 13000 ? 'Among the jets of the sun' : a < 2e5 ? 'Low over the sun' : a < 3e6 ? "In the sun's corona" : 'Deep space'; if (this.at !== EARTH) return this.landed ? (this.at.gas ? 'Floating over ' + this.at.title : 'Landed on ' + this.at.the) : a < 100 ? this.at.title + (this.at.air && a > 12 ? ', in the haze' : ', low pass') : a < this.at.R * 3.6 ? this.at.title + ' orbit' : 'Deep space'; return this.landed ? 'Landed' : a < 12 ? 'Troposphere' : a < 50 ? 'Stratosphere' : a < 100 ? 'Mesosphere' : a < 160 ? 'Kármán line' : a < 2000 ? 'Low orbit' : a < 36000 ? 'High orbit' : 'Deep space'; }
+  regime() { const a = this.alt, sh = this.sh; if (sh && sh.inside) return sh.core && sh.c.s1 - sh.k < 200 ? 'At the core' : 'In a shaft'; if (this.ice) return "In Saturn's rings"; if (this.at.far) return this.pos.distanceTo(this.at.C) < this.at.R * 0.42 ? 'In the heart of the nebula' : 'Inside the nebula'; if (this.at.star && this.at.state.phase !== 'alive') return this.at.state.phase === 'gone' ? 'Where the sun was' : 'Running from the sun'; if (this.at.star) return this.landed ? 'Floating over the sun' : a < 13000 ? 'Among the jets of the sun' : a < 2e5 ? 'Low over the sun' : a < 3e6 ? "In the sun's corona" : 'Deep space'; if (this.at !== EARTH) return this.landed ? (this.at.gas ? 'Floating over ' + this.at.title : 'Landed on ' + this.at.the) : a < 100 ? this.at.title + (this.at.air && a > 12 ? ', in the haze' : ', low pass') : a < this.at.R * 3.6 ? this.at.title + ' orbit' : 'Deep space'; return this.landed ? 'Landed' : a < 12 ? 'Troposphere' : a < 50 ? 'Stratosphere' : a < 100 ? 'Mesosphere' : a < 160 ? 'Kármán line' : a < 2000 ? 'Low orbit' : a < 36000 ? 'High orbit' : 'Deep space'; }
 };
 const NOSE_TURN = Math.PI; // set after checking which way the model's nose points
 const GEAR = 0.006, gear = w => (w.floor || GEAR); // over a giant there is nothing to stand on: the ship floats this high above its clouds
+const FAR_LIGHT = new V3(0.62, 0.74, 1);
 const _Z = new V3(0, 0, 1), _up = new V3(), _a = new V3(), _b = new V3(), _c = new V3(), _d = new V3(), _e = new V3(), _q = new THREE.Quaternion(), _q2 = new THREE.Quaternion(), _m = new THREE.Matrix4(), _X = new V3(1, 0, 0), _Y = new V3(0, 1, 0);
