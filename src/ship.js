@@ -7,6 +7,7 @@ import { Light, sunShare } from './light.js';
 import { makeThrust } from './thrust.js';
 import * as Mach from './mach.js';
 import * as Shed from './shed.js';
+import * as Feel from './feel.js';
 import { makeEntry, heatHull } from './entry.js';
 import { Jump } from './jump.js';
 import { makeCockpit } from './cockpit.js';
@@ -18,7 +19,7 @@ import * as Glare from './glare.js';
 
 export const scene = new THREE.Scene(); // drawn after the atmosphere, so the ship is never hazed over
 const sunLight = new THREE.DirectionalLight(0xfff2e0, 3.2), fill = new THREE.HemisphereLight(0x6f8fc0, 0x20242c, 0.9), blaze = new THREE.DirectionalLight(0xffffff, 0); /* blaze: the light of whatever burns near it */ const _bc = new V3(), _bd = new V3();
-scene.add(sunLight, sunLight.target, fill, blaze, blaze.target);
+scene.add(sunLight, sunLight.target, fill, blaze, blaze.target, Feel.bounce, Feel.bounce.target, Feel.hull, Feel.loose);
 const holder = new THREE.Group(), tilt = new THREE.Group(); holder.add(tilt); scene.add(holder);
 const M = 0.001; // model metres -> km
 
@@ -106,13 +107,14 @@ export const Ship = {
       const level = _a.copy(up).addScaledVector(this.f, -up.dot(this.f));
       if (level.lengthSq() > 0.01) { level.normalize(); const roll = Math.atan2(_b.crossVectors(this.u, level).dot(this.f), this.u.dot(level)); this.q.premultiply(_q.setFromAxisAngle(this.f, roll * Math.min(1, 2.5 * dt))); }
     }
+    if (!this.auto && !this.ice && !(this.belt && Belt.thick(this.pos) > 0.05) && !(sh && sh.inside)) Feel.pull(dt, this, 1 - Math.min(1, Math.hypot(yaw, pitch) * 1.6), thr); else Feel.Feel.sling += (1 - Feel.Feel.sling) * Math.min(1, dt * 0.5);
     this.q.normalize(); this.axes();
     this.bank += (yaw * 0.6 - this.bank) * Math.min(1, dt * 3); this.pitchVis += (pitch * 0.12 - this.pitchVis) * Math.min(1, dt * 3);
     // speed
     let top = this.vmax(Math.max(0, this.alt)), most = 1e9; const ice = !this.auto && w.rings ? Ice.by(this.pos) : null; this.ice = ice !== null && Math.abs(ice) < 6 && w.state.phase !== 'gone'; if (ice !== null) { top = Math.min(top, 0.5 + Math.abs(ice) * 0.35 + ice * ice * 0.002); if (this.speed > top * 3) this.speed += (top * 3 - this.speed) * Math.min(1, dt * 4); } // near the rings, height over the ice sets the pace
     if (this.belt && !this.auto && this.alt > 60) { const k = Belt.thick(this.pos), near = Belt.room(this.pos), pace = (1.2 + Math.min(14, near * 0.22)) * (boost ? 2.2 : 1); top = top + (Math.min(top, pace) - top) * Math.min(1, k * 3); if (this.speed > top * 3) this.speed += (top * 3 - this.speed) * Math.min(1, dt * 4); } // among the rocks: the closer they are the slower
     if (sh && Math.abs(this.f.dot(sh.ax)) > 0.5) { top = Math.max(top, clamp(sh.len / (sh.core ? 12 : 20), 60, 550) * w.s); if (sh.core && this.f.dot(sh.ax) > 0) most = (Math.max(0, sh.c.s1 - 170 - sh.k) * 0.8 + 1) * w.s; } // through a shaft in about 20 s, 7 with boost; easing off above the core
-    const target = Math.min(most, thr * top * (boost ? 3 : 1)); if (this.speed > most) this.speed = most;
+    const target = Math.min(most, thr * top * (boost ? 3 : 1) * Feel.Feel.sling); if (this.speed > most) this.speed = most;
     this.speed += (target - this.speed) * (1 - Math.exp(-dt * (target > this.speed ? 0.9 : 1.6)));
     this.pos.addScaledVector(this.f, this.speed * dt); if (this.ice) { const hit = Ice.bump(this.pos, 0.022); if (hit) { if (state.t - (this.hitT || -9) > 0.7) { this.struck = hit; this.speed *= 0.55; } this.hitT = state.t; } /* one knock, then it slides along */ }
     if (this.belt) { const hit = Belt.bump(this.pos, 0.022); if (hit) { if (state.t - (this.hitT || -9) > 0.7) { this.struck = Math.min(0.3, hit); this.speed *= 0.45; } this.hitT = state.t; } }
@@ -221,6 +223,7 @@ arrive(w, spot) { const sunDir = w.star || w.far ? sunNow : w.outw(w.sun, new V3
     sunLight.position.copy(holder.position).addScaledVector(sunDir, 10); sunLight.target.position.copy(holder.position);
     { Glare.on(this.pos, _bc, _bd); const L = Lamp.U.uLpC.value[1], P = Lamp.U.uLpP.value[1]; if (L.z > 0) { _d.set(P.x, P.y, P.z).add(eye).sub(this.pos); const E = 1 / (_d.lengthSq() + P.w); if (L.x * E > _bc.x) { _bc.copy(L).multiplyScalar(E); _bd.copy(_d).normalize(); } } const m = Math.max(_bc.x, _bc.y, _bc.z); blaze.intensity = Math.min(1.5, m) * 3.2; if (m > 0) blaze.color.setRGB(_bc.x / m, _bc.y / m, _bc.z / m); blaze.position.copy(holder.position).addScaledVector(_bd, 10); blaze.target.position.copy(holder.position); }
     fill.intensity = this.alt < 60 ? 0.9 : 0.35; fill.color.setHex(0x6f8fc0); fill.groundColor.setHex(0x20242c); if (w.name === 'pulsar') { fill.intensity = 0.30 + 0.35 * w.beat; fill.color.setRGB(0.40, 0.45, 1); fill.groundColor.setRGB(0.18, 0.12, 0.35); } else if (w.far) { fill.intensity = 1.5; fill.color.setRGB(0.95, 0.42, 0.40); fill.groundColor.setRGB(0.20, 0.42, 0.50); } if (w.star && w.state.phase === 'alive') { const k = 1 - sstep(2e5, 4e6, this.alt); fill.intensity = 0.35 + 2.4 * k; fill.color.setRGB(0.44 + 0.5 * k, 0.56 - 0.2 * k, 0.75 - 0.65 * k); fill.groundColor.setRGB(0.13 + 0.85 * k, 0.14 + 0.2 * k, 0.17 - 0.1 * k); } if (Jump.on) { const g = Jump.glow; fill.intensity = 0.35 + 2.6 * g.k; fill.color.setRGB(0.3 + g.r, 0.3 + g.g, 0.3 + g.b); fill.groundColor.setRGB(g.r * 0.8, g.g * 0.8, g.b * 0.8); sunLight.intensity *= 1 - 0.9 * Math.min(1, g.k); } // in the tunnel its light is all there is
+    if (Jump.on) { Feel.bounce.intensity = 0; fill.position.set(0, 1, 0); } else Feel.planetlight(this, holder.position, fill);
   },
   /** put the model where the ship is, relative to the camera (call after the camera has moved) */
   anchor() { holder.position.subVectors(this.pos, eye); holder.quaternion.copy(this.q); sunLight.position.copy(holder.position).addScaledVector(sunDir, 10); sunLight.target.position.copy(holder.position); },

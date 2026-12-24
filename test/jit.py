@@ -1,0 +1,7 @@
+await steps(3); await ef("__ef.landfall(__ef.WORLDS[0]);__ef.Ship.throttle=0;__ef.Ship.speed=0"); await steps(3)
+await ef("__ef.Ship.speed=900;__ef.Ship.throttle=.4"); await steps(40,1/30)
+for i in range(8): await steps(1,1/30); print(await ef("[...__ef.Feel.dbg.w.map(x=>+x.toFixed(4)),+__ef.Ship.bank.toFixed(4),[...__ef.Feel.hull.children[0].material.uniforms.uN.value].map(x=>+x.toFixed(2)).join()]"))
+await ef("dispatchEvent(new KeyboardEvent('keydown',{key:'a'}))"); await steps(30,1/30); print('hold',await ef("[...__ef.Feel.dbg.w.map(x=>+x.toFixed(3)),__ef.Ship.stick.x,[...__ef.Feel.hull.children[0].material.uniforms.uN.value].map(x=>+x.toFixed(2)).join()]")); await ef("dispatchEvent(new KeyboardEvent('keyup',{key:'a'}))")
+for i in range(6): await steps(5,1/30); print(await ef("[...__ef.Feel.dbg.w.map(x=>+x.toFixed(4)),__ef.Ship.stick.x,[...__ef.Feel.hull.children[0].material.uniforms.uN.value].map(x=>+x.toFixed(2)).join()]"))
+await ef("__ef.face(__ef.Ship.pos.clone().add(new __ef.V3(1e5,3e4,1e4)))")
+for i in range(4): await steps(8,1/30); print('face',await ef("[...__ef.Feel.dbg.w.map(x=>+x.toFixed(4)),[...__ef.Feel.hull.children[0].material.uniforms.uN.value].map(x=>+x.toFixed(2)).join()]"))

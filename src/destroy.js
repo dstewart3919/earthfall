@@ -18,6 +18,7 @@ import * as Jag from './jag.js';
 import { makeSmoke } from './smoke.js';
 import { makeBillow } from './billow.js';
 import { makeDoom } from './doom.js';
+import { makeSkyglow } from './skyglow.js';
 import { makeEmbers } from './embers.js';
 import { S as SHADE, SHADE_V, SHADE_F, LAYER } from './shadow.js';
 import { dent, ballHitsMesh, rayHitsMesh, Debris, Dust } from './shards.js';
@@ -113,7 +114,7 @@ function fireball(dir, size) { Billow.hit(gnd(dir), dir, size, clamp(0.55 + size
 function impactAt(dir, radiusKm, damage, depthKm = radiusKm * 0.2, gouge = false) {
   if (shielded(dir)) { shieldHit(dir); return; }
   if (state.phase === 'gone') return;
-  hitDir.copy(dir); let at = dir; felt(B, dir, radiusKm * 0.5);
+  hitDir.copy(dir); let at = dir; felt(B, dir, radiusKm * 0.5); Earth.blackout(dir, clamp(radiusKm * 7 + 450, 500, 4200)); // the lights go out far round it
   if (gouge) { const floor = Deform.sample(dir.x, dir.y, dir.z, _hs).cut; // ground already torn open: this one rips out a bite beside the last, wider rather than deeper
     if (floor > 250) { at = side(dir, radiusKm * rand(0.45, 0.8) / R); radiusKm *= rand(0.7, 1.05); depthKm *= clamp(1 - floor / 5200, 0.05, 1); } }
   const c = Deform.add(at, radiusKm, depthKm, state.t, false, gouge); if (!gouge && !c.through && Deform.sample(dir.x, dir.y, dir.z, _hs).cut > R * 0.95) Deform.dig(c, R * 2, state.t); c.sea = Earth.isSea(dir); // the last of the way: it comes out the other side
@@ -534,7 +535,7 @@ function shedEmbers(dt) { if (COLD) return;
   const heat = Math.exp(-goneT / 16); if (heat < 0.03 || !chunks.length) return; waft = Math.min(40, waft + dt * (MOBILE ? 130 : 330) * heat);
   while (waft >= 1) { waft -= 1; const c = chunks[(Math.random() * chunks.length) | 0], k = ((Math.random() * c.nv) | 0) * 3; _s1.set(c.pos[k], c.pos[k + 1], c.pos[k + 2]).applyQuaternion(c.m.quaternion); _s2.copy(_s1).normalize().multiplyScalar(rand(40, 260)).addScaledVector(_d.randomDirection(), 130).add(c.v); Embers.add(_s1.add(c.off), _s2, rand(32, 92), rand(2.5, 6.5)); } }
 function update(dt, camera) {
-  state.shake = Math.max(0, state.shake - dt * 1.2);
+  state.shake = Math.max(0, state.shake - dt * 1.2); Skyglow.update(dt); Earth.lamps(dt);
   for (let i = items.length - 1; i >= 0; i--) if (items[i].update(dt) === false) items.splice(i, 1);
   light.position.copy(B.sun).multiplyScalar(10); Core.tick(dt); B.Waves.update(dt); if (B.Gas) B.Gas.update(dt); Earth.coolScars(dt); Earth.setHeat(Deform.list, state.t); if (state.phase !== 'gone') Fire.update(dt, state.t); else Fire.fade(dt); Billow.update(dt, camera); Embers.update(dt, state.t, innerHeight * Math.min(devicePixelRatio, 1.5) * 0.5 * camera.projectionMatrix.elements[5] * B.s); if (state.phase === 'alive') flooding = Deform.flood(dt); if (flooding) for (const c of flooding) Earth.invalidate(_a.set(c.x, c.y, c.z), c.a * 2.2);
   for (const c of group.children) if (c.material && c.material.userData.late) c.layers.set(LATE.LAYER);
@@ -595,11 +596,11 @@ const slicer = makeSlice({ Ship, B, group, items, eye, state, orbit, Earth, Defo
 function beamMatMesh(r, g, b) { const m = new THREE.Mesh(beamGeo, beamMat(r, g, b)); m.frustumCulled = false; m.renderOrder = 8; m.visible = false; return m; }
 /** the comet, steered into this world (comet.js). rk: its radius in true km */
 function cometHit(dir, rk) { const r = clamp(rk / B.s * 9, 380, 1450); if (shielded(dir)) { shieldHit(dir); return; } impactAt(dir, r, 0.42, r * 0.55); shock(dir, R * 3, undefined, 1.4); Fire.bleed(dir, 0.5, 2.6, state.t, { fuel: 4, sea: true, tau: 14 }); state.shake = 1.6; }
-Doom.parts; const fixtures = new Set(group.children); // what is always there; everything else in the group belongs to a weapon or an effect
+const Skyglow = makeSkyglow(B, group); Doom.parts; const fixtures = new Set(group.children); // what is always there; everything else in the group belongs to a weapon or an effect
 function rebuild() {
   slicer.clear(); items.length = 0; shields.length = 0; Weapons.beam = null; // whatever is still falling, burning or flying is called off
   if (chunks) { chunks.forEach(c => { group.remove(c.m); c.m.geometry.dispose(); }); chunks = null; } if (core) { Core.stop(group); core = null; } if (debris) { debris.dispose(); debris = null; } if (crumbs) { crumbs.dispose(); crumbs = null; }
-  Doom.clear(); B.wreck = null; Earth.U.uHeave.value = 0; dropAhead(); if (dust) { dust.dispose(); dust = null; } Billow.clear(); Embers.clear(); plan = null; Cutter.cancel(); Earth.U.uN1.value = 0; state.integ = 1; state.phase = 'alive'; state.crack = 0; state.atmoK = 1; Weather.clear(); Smoke.clear(); Earth.restore();
+  Doom.clear(); Skyglow.clear(); Earth.blackout(null); B.wreck = null; Earth.U.uHeave.value = 0; dropAhead(); if (dust) { dust.dispose(); dust = null; } Billow.clear(); Embers.clear(); plan = null; Cutter.cancel(); Earth.U.uN1.value = 0; state.integ = 1; state.phase = 'alive'; state.crack = 0; state.atmoK = 1; Weather.clear(); Smoke.clear(); Earth.restore();
   for (const c of [...group.children]) if (!fixtures.has(c)) group.remove(c);
 }
 /** one of everything that is only drawn once something has been hit, or once the world has burst. main.js draws them once, out of sight,

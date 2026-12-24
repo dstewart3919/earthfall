@@ -55,8 +55,11 @@ const U = { tNz, ...(cfg.gas ? gasUniforms() : {}), ...cutUniforms(), ...Lamp.U,
   uTunO: { value: Array.from({ length: NT }, () => new THREE.Vector4(0, 0, 0, 1e9)) }, // a point on the axis, how far along it the hole reaches
   uCr: { value: Array.from({ length: NCR }, () => new THREE.Vector4()) }, uCrH: { value: Array.from({ length: NCR }, () => new THREE.Vector4()) },
   uCity: { value: new THREE.Vector4(-1.2908448330057671, 0.008436894333371027, 0.7792622402459056, 0.007669903939428124) },
-  uSun: { value: B.sun }, ...B.light, uMoon: { value: MOONWARD }, uTurn: { value: TURN }, uTe: { value: new THREE.Vector4(-1e4, 0, 0, 0) }, uOff: { value: new V3() }, uEyeUp: { value: new V3() }, uTime: { value: 0 }, uCrack: { value: 0 }, uHeave: { value: 0 }, uCold: { value: 0 }
+  uSun: { value: B.sun }, ...B.light, uMoon: { value: MOONWARD }, uTurn: { value: TURN }, uTe: { value: new THREE.Vector4(-1e4, 0, 0, 0) }, uOff: { value: new V3() }, uEyeUp: { value: new V3() }, uTime: { value: 0 }, uCrack: { value: 0 }, uHeave: { value: 0 }, uCold: { value: 0 }, uBo: { value: Array.from({ length: 10 }, () => new THREE.Vector4()) }, uBoT: { value: new Float32Array(10) }, uBoN: { value: 0 }
 };
+// places where the city lights have gone out: middle, how far (km), and for how long. They go area by area, flickering, the near ones first
+let boAt = 0; function blackout(dir, r) { if (!dir) { U.uBoN.value = boAt = 0; return; } const L = U.uBo.value, T = U.uBoT.value, n = U.uBoN.value; for (let i = 0; i < n; i++) { const d = Math.hypot(L[i].x - dir.x, L[i].y - dir.y, L[i].z - dir.z) * R; if (d < L[i].w * 0.4) { if (r > L[i].w) { T[i] = Math.min(T[i], 0.8); L[i].w = r; } else L[i].w = Math.min(4200, L[i].w * 1.004); return; } } const i = n < 10 ? n : boAt++ % 10; L[i].set(dir.x, dir.y, dir.z, r); T[i] = 0; U.uBoN.value = Math.min(10, n + 1); }
+const lamps = dt => { const T = U.uBoT.value; for (let i = 0; i < U.uBoN.value; i++) T[i] += dt; };
 const VERT = LOG_PARS_V + `
 attribute float aH, aCut, aBurn; varying vec2 vUv; varying vec3 vN, vP, vDir; varying float vH, vDist, vCut, vBurn; uniform vec3 uEyeUp; uniform float uHeave, uTime;
 ${SEA_GLSL}
@@ -73,7 +76,10 @@ ${ROCK_GLSL}
 ${GROUND_POM_GLSL}
 ${WEATHER_GLSL}
 ${SEA_GLSL}
-uniform vec3 uSun, uOff; uniform float uTime, uCrack, uCold; uniform float uFireOn; // uFireOn: something has burned here since the world was whole
+uniform vec3 uSun, uOff; uniform vec4 uBo[10]; uniform float uBoT[10]; uniform int uBoN;
+float vno(vec3 p);
+float lampsOn(vec3 u){ float on=1.0; for(int i=0;i<10;i++){ if(i>=uBoN) break; float d=length(u-uBo[i].xyz)*6371.0/uBo[i].w; if(d<1.15){ float h=clamp((vno(u*95.0)*0.6+vno(u*260.0)*0.4-0.25)*2.0,0.0,1.0), a=uBoT[i]-d*1.9-h*1.6; float o=a<0.0 ? 1.0 : a<0.45 ? step(0.45,fract(a*8.0+h*7.0)) : 0.0; on=min(on,mix(o,1.0,smoothstep(0.72,0.98,d+(h-0.5)*0.30))); } } return on; }
+uniform float uTime, uCrack, uCold; uniform float uFireOn; // uFireOn: something has burned here since the world was whole
 uniform vec3 uMoon; uniform mat3 uTurn; uniform vec4 uTe; // uTe: made over by the player (terra.js): sea level, ice, life, air
 
 #define MOONDIR uMoon
@@ -332,7 +338,7 @@ vec3 shadeGround(vec2 uv, vec3 N, vec3 up, vec3 localP, float h, float dist, vec
   if(water>0.5) col+=vec3(0.62,0.76,1.0)*pow(max(dot(n,normalize(MOONDIR+V)),0.0),60.0)*0.05*(1.0-day)*step(0.0,dot(up,MOONDIR));
   // city lights on the night side
   float night=max(1.0-smoothstep(-0.15,0.05,dot(up,uSun)),1.0-smoothstep(0.04,0.30,sA));
-  { float nl=pow(texture(tNight,uv).r,1.6)*night*(1.0-iceK), cl=1.0-smoothstep(40.0,400.0,dist); if(cl>0.0 && nl>0.003){ vec3 q=localP+uOff; float d1=vno(q*7.0), d2=vno(q*23.0+3.0), st=max(1.0-abs(vno(q*2.3)*2.0-1.0)*9.0,0.0)*0.35; nl=mix(nl,nl*(0.012+0.75*pow(d2,7.0)*(1.0-smoothstep(2.0,40.0,dist))+0.22*pow(d1,4.0)+0.10*st),cl)*step(water,0.5); } col+=vec3(1.0,0.72,0.38)*nl*1.6; }   // close up they break into streets and windows
+  { float nl=pow(max(texture(tNight,uv).r-0.20,0.0)*1.25,1.25)*1.3*night*(1.0-iceK); if(nl>0.003 && uBoN>0) nl*=lampsOn(up); nl*=1.0-smoothstep(0.02,0.35,uCrack); float cl=1.0-smoothstep(40.0,400.0,dist); if(cl>0.0 && nl>0.003){ vec3 q=localP+uOff; float d1=vno(q*7.0), d2=vno(q*23.0+3.0), st=max(1.0-abs(vno(q*2.3)*2.0-1.0)*9.0,0.0)*0.35; nl=mix(nl,nl*(0.012+0.75*pow(d2,7.0)*(1.0-smoothstep(2.0,40.0,dist))+0.22*pow(d1,4.0)+0.10*st),cl)*step(water,0.5); } col+=vec3(1.0,0.72,0.38)*nl*1.6; }   // close up they break into streets and windows
 #endif
   if(uLpC[0].b>0.0 || uLpC[1].b>0.0 || uLpC[2].b>0.0) col+=mix(alb,vec3(0.05,0.07,0.09),water)*lamps(uTurn*(-V*dist*${B.s.toFixed(6)}),uTurn*n);   // the ship's engines and burning meteors light the land
 #if defined(DUSTY) && !defined(HAZY)
@@ -602,5 +608,5 @@ async function init(onProgress, renderer) {
 let seaAt = -1e4; function setSea(v) { seaAt = v; H.setSea(v); Jobs.sea(v); invalidate(worldEye.clone().normalize(), 4); }
 /** new maps for the same body (exo.js). Rebuild it afterwards */
 function remake(renderer) { const P = B.paint(renderer); U.tDay.value = P.day; if (!cfg.gas) { setMap(P.elev, P.w, P.h); api.levels = null; } }
-const api = { remake, setSea, get sea() { return seaAt; }, natural: H.natural, init, ready, get extra() { return extra; }, Jobs, bed: H.bed, sampleGround, isSea, heightAt, setSurface, groundAt, altitude, U, quick, GROUND_GLSL, group, stats, update, settle, invalidate, addTunnel, capTunnel, reachTunnel, closeTunnel, setHeat, restore, scarAt, coolScars, resetScars }; return api;
+const api = { remake, setSea, get sea() { return seaAt; }, natural: H.natural, init, ready, get extra() { return extra; }, Jobs, bed: H.bed, sampleGround, isSea, heightAt, setSurface, groundAt, altitude, U, quick, GROUND_GLSL, group, stats, update, settle, invalidate, addTunnel, capTunnel, reachTunnel, closeTunnel, setHeat, blackout, lamps, restore, scarAt, coolScars, resetScars }; return api;
 }
