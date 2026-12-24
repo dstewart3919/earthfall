@@ -6,6 +6,7 @@ import { EARTH, WORLDS, worldAt } from './worlds.js';
 import { Light, sunShare } from './light.js';
 import { makeThrust } from './thrust.js';
 import * as Mach from './mach.js';
+import * as Shed from './shed.js';
 import { makeEntry, heatHull } from './entry.js';
 import { Jump } from './jump.js';
 import { makeCockpit } from './cockpit.js';
@@ -31,14 +32,14 @@ export const Ship = {
   pos: new V3(), q: new THREE.Quaternion(), f: new V3(), u: new V3(), r: new V3(),
   speed: 0, throttle: 0, boost: false, alt: 0, heat: 0, landed: true,
   stick: { x: 0, y: 0 }, auto: null, // 'launch' | 'return' | null
-  at: EARTH, camPos: new V3(), camQ: new THREE.Quaternion(), push: 0, trail: null, fell: 0, boom: 0, inside: false, lookX: 0, lookY: 0, lookT: 9, /* inside: the pilot's seat. lookX, lookY: looking around, radians; lookT: seconds since the last drag */ burn: 0.35, swell: 1, hard: false, scuff: 0, /* how scratched the glass is, 0 to 1: each knock adds to it, and it clears in half a minute (main.js) */ glow: 0, belly: 0, bank: 0, pitchVis: 0, ready: false,
+  at: EARTH, camPos: new V3(), camQ: new THREE.Quaternion(), push: 0, trail: null, fell: 0, boom: 0, inside: false, lookX: 0, lookY: 0, lookT: 9, /* inside: the pilot's seat. lookX, lookY: looking around, radians; lookT: seconds since the last drag */ burn: 0.35, swell: 1, drift: 0, /* the throttle it is left with after a jump, so it never hangs quite still */ came: {}, hard: false, scuff: 0, /* how scratched the glass is, 0 to 1: each knock adds to it, and it clears in half a minute (main.js) */ glow: 0, belly: 0, bank: 0, pitchVis: 0, ready: false,
 
   async init(onProgress) {
     const g = await new GLTFLoader().loadAsync('assets/dagger.glb'); onProgress();
     const model = g.scene; model.scale.setScalar(M); model.rotation.y = NOSE_TURN;
     model.traverse(o => { if (o.isMesh) { o.frustumCulled = false; if (o.material) { o.material.envMapIntensity = 0.6; } } });
     tilt.add(model); this.model = model;
-    jets = makeThrust(0.35); { const g = new THREE.Group(); g.scale.copy(model.scale); g.rotation.copy(model.rotation); entry = makeEntry('ship'); skin = heatHull(model); g.add(jets, entry.mesh); ext = new THREE.Group(); Mach.mask(model); ext.add(model, g, ring, Mach.group); tilt.add(ext); pit = makeCockpit(); holder.add(pit.root); } // beside the model, not in it: the fleet's copies get their own
+    jets = makeThrust(0.35); { const g = new THREE.Group(); g.scale.copy(model.scale); g.rotation.copy(model.rotation); entry = makeEntry('ship'); skin = heatHull(model); g.add(jets, entry.mesh); ext = new THREE.Group(); Mach.mask(model); ext.add(model, g, ring, Mach.group); tilt.add(ext); pit = makeCockpit(); holder.add(pit.root, Shed.group); } // beside the model, not in it: the fleet's copies get their own
     this.reset(); this.ready = true;
   },
   reset() {
@@ -79,9 +80,9 @@ export const Ship = {
     const w = this.at = worldAt(this.pos), altitude = p => w.altitude(p), gone = w.state.phase === 'gone', up = upAt(w, this.pos, _up); this.alt = altitude(this.pos);
     const sh = this.sh = this.findShaft(w); if ((gone || (sh && sh.inside)) && this.landed) this.landed = false; // the ground went from under it
     if (Jump.on) { // the jump drive has the ship
-      this.landed = false; this.auto = null; this.throttle = 0; this.heat *= Math.exp(-dt * 3); this.push = 1 + 3 * Jump.push; const out = Jump.phase === 'out';
+      this.landed = false; this.auto = null; this.throttle = Jump.phase === 'out' ? this.drift : 0; this.heat *= Math.exp(-dt * 3); this.push = 1 + 3 * Jump.push; const out = Jump.phase === 'out';
       if (Jump.phase === 'charge') { this.turnTo(Jump.aim || Jump.to.C, dt); this.speed += (Math.min(Math.max(this.alt, 40) * 0.6, 4000) * Jump.push - this.speed) * Math.min(1, dt * 3); this.pos.addScaledVector(this.f, this.speed * dt); }
-      else if (out) { this.speed *= Math.exp(-dt * 0.7); this.pos.addScaledVector(this.f, this.speed * dt); }
+      else if (out) { this.speed = Math.max(this.vmax(Math.max(0, this.alt)) * this.drift, this.speed * Math.exp(-dt / 1.1)); this.pos.addScaledVector(this.f, this.speed * dt); }
       this.bank += (0.10 * Math.sin(state.t * 1.3) * Jump.push - this.bank) * Math.min(1, dt * 2); this.pitchVis += (0.03 * Math.sin(state.t * 1.9) * Jump.push - this.pitchVis) * Math.min(1, dt * 2); this.alt = altitude(this.pos); this.followCamera(dt, up); return; }
     this.belt = w.belt && Belt.on() && !gone; if (this.rock) { if (this.auto) { this.throttle = 0.4; this.auto = this.auto === 'rock' ? null : this.auto; } if (Belt.stand(this, dt, this.throttle)) { this.push = 0; this.heat = 0; this.alt = altitude(this.pos); this.followCamera(dt, _up.copy(this.u)); return; } }
     if (this.auto === 'rock') { this.throttle = 0; if (!this.belt || !this.aimRock) this.auto = null; else { Belt.settle(this, dt, this.aimRock); this.alt = altitude(this.pos); this.followCamera(dt, up); return; } }
@@ -139,7 +140,17 @@ arrive(w, spot) { const sunDir = w.star || w.far ? sunNow : w.outw(w.sun, new V3
     light(w); const n = _a.copy(w.star || w.far || w.small ? w.outw(w.from || w.home, _b) : w.home).normalize(), pole = w.pole, north = _c; if (w === EARTH) { n.multiplyScalar(0.75).addScaledVector(sunDir, 0.75).normalize(); n.z += 0.14; n.normalize(); }
     else if (!w.star && !w.far && !w.small) { n.copy(w.sun).applyAxisAngle(_Z, w.gas ? 1.05 : 0.95); n.z = clamp(n.z * 0.7, -0.7, 0.7) + (w.rings ? 0.24 * (Math.sign(w.sun.z) || 1) : 0.14); w.outw(n.normalize(), n); } // over the lit side, a little round from noon
     north.copy(pole).addScaledVector(n, -pole.dot(n)); if (north.lengthSq() < 1e-4) north.set(1, 0, 0).addScaledVector(n, -n.x); north.normalize(); // north is up, so the bands of a giant lie level
-    this.pos.copy(w.C).addScaledVector(n, w.R * (w.small ? 6.5 : w.far ? w.out || 1.12 : w.star ? 3.3 * Math.max(w.G0 || 1, w.G) : w.rings ? 4.4 : 2.5)); const ahead = _d.copy(n).negate().addScaledVector(north, w.rings ? 0.10 : 0.24).normalize(); this.q.setFromRotationMatrix(_m.lookAt(new V3(), ahead, north)); this.axes(); this.at = w; this.sh = null; this.auto = null; this.landed = false; this.throttle = w.far ? 0.35 : 0; this.speed = w.far ? w.pace || 9e4 : w.R * 0.16; this.heat = this.glow = 0; this.alt = w.altitude(this.pos); this.lookX = this.lookY = 0; this.snapCamera(); },
+    this.pos.copy(w.C).addScaledVector(n, w.R * (w.small ? 6.5 : w.far ? w.out || 1.12 : w.star ? 3.3 * Math.max(w.G0 || 1, w.G) : w.rings ? 4.4 : 2.5)); const ahead = _d.copy(n).negate().addScaledVector(north, w.rings ? 0.10 : 0.24).normalize(); this.q.setFromRotationMatrix(_m.lookAt(new V3(), ahead, north)); this.axes(); this.at = w; this.sh = null; this.auto = null; this.landed = false; this.throttle = w.far ? 0.35 : 0; this.speed = w.far ? w.pace || 9e4 : w.R * 0.16; if (!w.far) this.comeIn(w, spot, sunDir, n, north); this.heat = this.glow = 0; this.alt = w.altitude(this.pos); this.lookX = this.lookY = 0; this.snapCamera(); },
+  /* The way in. A jump ends in motion: the ship comes out far back, still going fast, brakes, and is left drifting. Each jump to a world picks the next of its views:
+       rise    the night side ahead, the sun (at the Moon: the Earth) coming up over its edge        skim    fast and low along the edge of day, the world filling one side
+       night   low over the dark side, towards the dawn                                             rings   just over the rings of a world that has them, straight at it
+       day     over the lit side, as it always was. Asked for by name, or with no choice at all (undefined), it is always this one */
+  comeIn(w, spot, sun, n, north) { const o = w.R, plain = w.star || w.small || w.state.phase === 'gone' || spot !== null, rim = new V3(), to = new V3().copy(sun), P = new V3(); let way = 'day', go = w.small ? 3 : 1.7;
+    if (!plain) { const L = w.name === 'moon' ? ['rise', 'skim', 'night', 'day'] : w.rings ? ['rings', 'rise', 'day', 'skim'] : w.name === 'earth' ? ['rise', 'night', 'day', 'skim'] : w.gas ? ['skim', 'rise', 'day', 'night'] : ['rise', 'skim', 'day', 'night'], c = this.came[w.name] || 0; this.came[w.name] = c + 1; way = L[c % 4]; }
+    if (way === 'rise') { if (w.name === 'moon' && EARTH.state.phase !== 'gone') to.copy(EARTH.C).sub(w.C).normalize(); /* round the side of the edge where a little daylight still shows */ rim.copy(w.pole).addScaledVector(to, -w.pole.dot(to)); if (w.name === 'moon') rim.copy(sun).addScaledVector(to, -sun.dot(to)); if (rim.lengthSq() < 0.02) rim.copy(north); rim.normalize(); go = 2.3; P.copy(w.C).addScaledVector(to, -1.55 * o).addScaledVector(rim, 1.19 * o); const f = _d.copy(to).addScaledVector(rim, 0.075).normalize(); this.q.setFromRotationMatrix(_m.lookAt(new V3(), f, rim)); }
+    else if (way === 'night' || way === 'skim') { const a = way === 'night' ? 2.10 : 1.25, h = way === 'night' ? 1.30 : 1.42; rim.copy(w.pole).addScaledVector(sun, -w.pole.dot(sun)).normalize(); const side = new V3().crossVectors(rim, sun).normalize(), out = side.clone().multiplyScalar(Math.sin(a)).addScaledVector(sun, Math.cos(a)).addScaledVector(rim, 0.22).normalize(), f = new V3().copy(way === 'night' ? sun : rim).addScaledVector(out, -(way === 'night' ? sun : rim).dot(out)).normalize(); go = 1.5; P.copy(w.C).addScaledVector(out, h * o); f.addScaledVector(out, -0.16).normalize(); this.q.setFromRotationMatrix(_m.lookAt(new V3(), f, out)); }
+    else if (way === 'rings') { const up = Math.sign(sun.dot(w.pole)) || 1, out = new V3().copy(sun).addScaledVector(w.pole, -sun.dot(w.pole)).normalize().applyAxisAngle(w.pole, 0.75); go = 1.6; P.copy(w.C).addScaledVector(out, 2.75 * o).addScaledVector(w.pole, 0.20 * up * o); const f = out.clone().negate().addScaledVector(w.pole, 0.02 * up).addScaledVector(new V3().crossVectors(w.pole, out), 0.16).normalize(); this.q.setFromRotationMatrix(_m.lookAt(new V3(), f, w.pole.clone().multiplyScalar(up))); }
+    else P.copy(this.pos); this.way = way; this.axes(); this.pos.copy(P); this.alt = w.altitude(P); this.drift = clamp(0.012 * o / this.vmax(Math.max(1, this.alt)), 0.002, 0.3); this.throttle = this.drift; const v = Math.min(go * o, 2.6e5); this.speed = v; this.pos.addScaledVector(this.f, -v * 1.015); },
   /** turn towards a point, for the jump */
   turnTo(p, dt, rate = 2.2, clear = true) { const d = _a.copy(p).sub(this.pos).normalize(), rel = _b.copy(this.at.C).sub(this.pos), along = rel.dot(d); if (clear && along > 0 && rel.lengthSq() - along * along < (this.at.R * 1.02) ** 2) d.addScaledVector(rel.normalize(), -1.2).normalize(); const a = Math.acos(clamp(this.f.dot(d), -1, 1)); if (a > 1e-4) { if (a > 3.1) _q.setFromAxisAngle(this.u, 1); else _q.setFromUnitVectors(this.f, d); _q2.identity().slerp(_q, Math.min(1, dt * rate / a)); this.q.premultiply(_q2).normalize(); this.axes(); } return a; },
   goal() { return this.auto ? WORLDS.find(w => w.name === this.auto) : undefined; },
@@ -185,7 +196,7 @@ arrive(w, spot) { const sunDir = w.star || w.far ? sunNow : w.outw(w.sun, new V3
     if (this.alt < 1.2 && holder.visible) Lamp.ship(_c.copy(this.pos).addScaledVector(this.f, -0.05).addScaledVector(this.u, 0.004), 0.0011 * this.burn * this.burn); else Lamp.ship(this.pos, 0);
     ringT += dt; ring.visible = ringT < 1.5; if (ring.visible) { const q = ringT / 1.5; ring.scale.setScalar(0.03 + 0.55 * Math.pow(q, 0.7)); ring.position.set(0, 0, -0.03 + 0.12 * q); ring.material.uniforms.uK.value = q; }
     this.swell += ((this.hard && !this.landed ? 2 : 1) - this.swell) * (1 - Math.exp(-dt * 5)); // on boost the flame's particles are twice the size
-    if (jets) { jets.power(this.burn, this.swell); entry.set(this.heat); entry.bend(Math.tan(this.belly)); this.glow += (this.heat - this.glow) * (1 - Math.exp(-dt * (this.heat > this.glow ? 0.9 : 0.16))); skin(this.glow); } // the skin heats behind the air and stays hot after it
+    if (jets) { Shed.update(dt, this); jets.power(this.burn, this.swell, Shed.Shed.thin); entry.set(this.heat); entry.bend(Math.tan(this.belly)); this.glow += (this.heat - this.glow) * (1 - Math.exp(-dt * (this.heat > this.glow ? 0.9 : 0.16))); skin(Math.max(this.glow, 0.62 * Shed.Shed.sun)); } // the skin heats behind the air and stays hot after it
     // looking around: after a while it drifts back to straight ahead
     this.lookT += dt; if (this.lookT > 3.5 || Jump.phase === 'charge') { const k = Math.exp(-dt * 2.2); this.lookX *= k; this.lookY *= k; if (Math.abs(this.lookX) + Math.abs(this.lookY) < 0.002) this.lookX = this.lookY = 0; }
     const w = this.at, seat = this.inside; pit.root.visible = seat && holder.visible; ext.visible = !seat;
