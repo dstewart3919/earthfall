@@ -2,7 +2,7 @@
 import { noiseInfo } from './noise.js';
 import { squashInfo, _test as squashTest } from './squash.js';
 import * as THREE from 'three';
-import { R, MOBILE, V3, eye, sunDir, sunPos, state, clamp, sstep, LOG_PARS_V, LOG_V, LOG_PARS_F, LOG_F } from './world.js';
+import { FLAT, LATE, R, MOBILE, V3, eye, sunDir, sunPos, state, clamp, sstep, LOG_PARS_V, LOG_V, LOG_PARS_F, LOG_F } from './world.js';
 import { EARTH, MOON, COMET, SUN, NEBULA, CERES, PULSAR, EXO, EXOG, Sys, hereabouts, setWorlds, WORLDS, placeSun, sunView, up as made, setup as setupWorlds } from './worlds.js';
 import * as Orbs from './orbs.js';
 import * as Shadow from './shadow.js';
@@ -44,7 +44,7 @@ const MANUAL = !!window.__efManual; // tests step the clock themselves
 const canvas = $('c');
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, logarithmicDepthBuffer: true, powerPreference: 'high-performance' });
 renderer.outputColorSpace = THREE.LinearSRGBColorSpace; // the final pass does its own tone mapping
-const camera = new THREE.PerspectiveCamera(58, 1, 0.0008, 6e8);
+const camera = new THREE.PerspectiveCamera(58, 1, 0.0008, 6e8); FLAT.flatFC.value = 2 / Math.log2(6e8 + 1);
 const world = new THREE.Scene();
 
 // stars and the Milky Way, drawn behind everything
@@ -267,7 +267,10 @@ async function warmUp(w, all) {
     kit.children[0].visible = true; Shadow.warm(renderer, sc); w.end.warmDone(); await nap(); w.Lava.warm(renderer); await nap(); w.Sea.warm(renderer); await nap();
   }
   if (w.rings || w.name === 'mars' || w.name === 'venus') { const sc = new THREE.Scene(); sc.add(new THREE.DirectionalLight()); const g = w.rings ? Ice.warm() : Storms.group; g.traverse(o => { if (o.isMesh) { const q = new THREE.Mesh(o.geometry, o.material); q.frustumCulled = false; sc.add(q); } }); const t = renderer.getRenderTarget(); renderer.setRenderTarget(rt); const b = renderer.compileAsync(sc, cam); renderer.setRenderTarget(t); try { await b; } catch (e) { /* later */ } }
-  if (all) { const sc = new THREE.Scene(); sc.add(new THREE.DirectionalLight()); for (const m of [Trails.mesh, Wash.mesh]) { const q = new THREE.Mesh(m.geometry, m.material); q.frustumCulled = false; sc.add(q); } const t = renderer.getRenderTarget(); renderer.setRenderTarget(rt); renderer.render(sc, cam); Post.warm(rt); renderer.setRenderTarget(t); await nap(); }
+  if (all) { const sc = new THREE.Scene(); sc.add(new THREE.DirectionalLight()); for (const m of [Trails.mesh, Wash.mesh]) { const q = new THREE.Mesh(m.geometry, m.material); q.frustumCulled = false; sc.add(q); } const t = renderer.getRenderTarget(); renderer.setRenderTarget(rt); renderer.render(sc, cam); renderer.setRenderTarget(t); await nap();
+    const k = new THREE.Scene(), all_ = new THREE.PerspectiveCamera().copy(cam); all_.layers.enableAll(); const sunny = new THREE.Scene(); sunny.add(new THREE.DirectionalLight()); /* the late layer is drawn without lights, and the number of lights is part of a shader */ const kit = Star.kit().map(m => { const q = new THREE.Mesh(m.geometry, m.material); q.frustumCulled = false; (m.layers.isEnabled(LATE.LAYER) ? k : sunny).add(q); return q; }); renderer.setRenderTarget(rt); const b = Promise.all([renderer.compileAsync(k, all_), renderer.compileAsync(sunny, all_)]); renderer.setRenderTarget(t); try { await b; } catch (e) { /* later */ }
+    for (const q of kit) q.visible = false; for (const q of kit) { q.visible = true; const was = renderer.getRenderTarget(); renderer.setRenderTarget(rt); renderer.render(q.parent, all_); renderer.setRenderTarget(was); q.visible = false; await nap(); }
+    const was = renderer.getRenderTarget(); Post.warm(rt); Sun.bake(renderer, true); renderer.setRenderTarget(was); await nap(); }
   if (all) await Ship.warm(renderer, cam, rt);
   rt.dispose();
 }

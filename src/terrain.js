@@ -17,7 +17,7 @@ import { CUT_GLSL, cutUniforms } from './slice.js';
 import { GAS_GLSL, GAS_SWIRL, gasUniforms, makeGas } from './gasfx.js';
 import { Lamp, LAMP_GLSL } from './skyfall.js';
 import { U as STORM, STORM_GLSL, BOLT_GLSL } from './storms.js';
-import { R, HEIGHT_EXAG, MOBILE, V3, sunDir, clamp, loadImage, imagePixels, LOG_PARS_V, LOG_V, LOG_PARS_F, LOG_F } from './world.js';
+import { R, HEIGHT_EXAG, MOBILE, V3, sunDir, clamp, loadImage, imagePixels, flat, LOG_PARS_V, LOG_V, LOG_PARS_F, LOG_F } from './world.js';
 
 /** towards the Moon, from the Earth (clock.js moves it) */
 export const MOONWARD = new V3(0.87462, -0.48481, 0);
@@ -394,6 +394,7 @@ void main(){ vec3 Pp=vP+uEyeUp; if(bored(Pp) || cutOff(Pp/${R}.0)) discard; // o
   gl_FragColor=vec4(shadeGround(vUv,N,up,vP,vH,vDist,-normalize(vDir),vCut,vBurn),1.0); gl_FragColor.a=1.0+gEm; if(uCutG>0.0) gl_FragColor.rgb+=cutGlow(Pp/${R}.0); }`;
 // uEyeUp is reused per patch as "patch centre from planet centre" so `up` is exact (set in onBeforeRender)
 const material = new THREE.ShaderMaterial({ uniforms: U, vertexShader: VERT, fragmentShader: FRAG });
+const quick = flat(material); quick.fragmentShader = quick.fragmentShader.replace(/if\(bored\(Pp\)[^;]*;/, ''); // for patches not right under you, while the world has no holes through it: hidden ground is then not shaded at all (world.js: FLAT_V)
 
 /* ---------- patches ---------- */
 const group = new THREE.Group(); group.scale.setScalar(B.s);
@@ -421,7 +422,7 @@ class Node {
     if (this.mesh) { this.drop(); this.mesh.geometry = geo; return; } // rebuilt after the ground changed
     const m = this.mesh = new THREE.Mesh(geo, material); m.matrixAutoUpdate = false; m.visible = false;
     const off = new V3(((C.x % P) + P) % P, ((C.y % P) + P) % P, ((C.z % P) + P) % P), up = C.clone();
-    m.onBeforeRender = () => { U.uOff.value.copy(off); U.uEyeUp.value.copy(up); material.uniformsNeedUpdate = true; };
+    m.onBeforeRender = () => { U.uOff.value.copy(off); U.uEyeUp.value.copy(up); m.material.uniformsNeedUpdate = true; };
     group.add(m);
   }
   dispose() { this.gone = true; this.job = 0; if (this.children) { this.children.forEach(c => c.dispose()); this.children = null; } if (this.mesh) { group.remove(this.mesh); this.drop(); this.mesh = null; } }
@@ -430,7 +431,7 @@ class Node {
 let roots = [], queue = [], asked = 0, sync = false; const done = [], AHEAD = 30; // done: patches back from the worker. AHEAD: how many it is given at a time
 const stats = { patches: 0, building: 0 };
 
-const lodEye = new V3();
+const lodEye = new V3(); let whole = true;
 function visit(n, eyeLen, eyeDirV) {
   const d = _a.subVectors(n.center, lodEye).length();
   // behind the horizon? (angle between patch and camera vs how far the camera can see)
@@ -445,7 +446,7 @@ function visit(n, eyeLen, eyeDirV) {
     if (ready) { if (n.mesh) n.mesh.visible = false; for (const c of n.children) visit(c, eyeLen, eyeDirV); return; }
     for (const c of n.children) c.hide();
   } else if (n.children) { n.children.forEach(c => c.dispose()); n.children = null; }
-  if (n.mesh) { n.mesh.visible = !hidden; n.mesh.position.subVectors(n.center, eye); n.mesh.updateMatrix(); n.mesh.matrixWorldNeedsUpdate = true; if (!hidden) stats.patches++; }
+  if (n.mesh) { n.mesh.visible = !hidden; n.mesh.material = whole && d > n.width * 1.3 ? quick : material; n.mesh.position.subVectors(n.center, eye); n.mesh.updateMatrix(); n.mesh.matrixWorldNeedsUpdate = true; if (!hidden) stats.patches++; }
 }
 if (cfg.gas) B.Gas = makeGas(U);
 let zoomed = 1; const _fw = new V3(), _ed = new V3(), _mt = new THREE.Matrix4();
@@ -457,7 +458,7 @@ function update(budgetMs = 5) {
   group.visible = state.phase !== 'gone';
   eye.copy(worldEye); if (B.cut && B.cut.on) B.cut.seen(eye);
   if (!group.visible) return;
-  stats.patches = 0; let came = 0;
+  stats.patches = 0; whole = !Deform.tunnels.length && !B.cut; let came = 0;
   { const t0 = performance.now(); while (done.length && (sync || came < 2 || performance.now() - t0 < 2.5)) { const [n, p, job] = done.shift(); if (n.gone || n.job !== job) continue; n.job = 0; n.take(p); came++; } } // back from the worker: in before the walk, so the next level down is asked for straight away
   lodEye.copy(eye); if (B.Gas && B.Gas.busy) { _ed.copy(eye).normalize(); lodEye.addScaledVector(_ed, -B.Gas.heightAt(_ed.x, _ed.y, _ed.z)); } /* down in a pit, the clouds under you are as near as ever */
   const el = lodEye.length(); _ed.copy(eye).divideScalar(el); zoomed = state.zoom; if (zoomed > 1.3) B.inw(state.look, _fw);
@@ -600,5 +601,5 @@ async function init(onProgress, renderer) {
 let seaAt = -1e4; function setSea(v) { seaAt = v; H.setSea(v); Jobs.sea(v); invalidate(worldEye.clone().normalize(), 4); }
 /** new maps for the same body (exo.js). Rebuild it afterwards */
 function remake(renderer) { const P = B.paint(renderer); U.tDay.value = P.day; if (!cfg.gas) { setMap(P.elev, P.w, P.h); api.levels = null; } }
-const api = { remake, setSea, get sea() { return seaAt; }, natural: H.natural, init, ready, get extra() { return extra; }, Jobs, bed: H.bed, sampleGround, isSea, heightAt, setSurface, groundAt, altitude, U, GROUND_GLSL, group, stats, update, settle, invalidate, addTunnel, capTunnel, reachTunnel, closeTunnel, setHeat, restore, scarAt, coolScars, resetScars }; return api;
+const api = { remake, setSea, get sea() { return seaAt; }, natural: H.natural, init, ready, get extra() { return extra; }, Jobs, bed: H.bed, sampleGround, isSea, heightAt, setSurface, groundAt, altitude, U, quick, GROUND_GLSL, group, stats, update, settle, invalidate, addTunnel, capTunnel, reachTunnel, closeTunnel, setHeat, restore, scarAt, coolScars, resetScars }; return api;
 }

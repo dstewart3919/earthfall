@@ -13,7 +13,7 @@ import { Remnant } from './nebula.js';
 import { setCold } from './terra.js';
 import * as Duo from './pair.js';
 import * as Splash from './splash.js';
-import { makeFeed, MENU } from './feed.js';
+import { makeFeed, kit as feedKit } from './feed.js';
 import * as Front from './front.js';
 export { Front };
 const S = SUN.state, group = SUN.end.group; group.scale.setScalar(SUN.s); const orbit = { yaw: 0, pitch: 0.15, dist: R * 3.4 }, items = [], _a = new V3(), _b = new V3(), _c = new V3(), _m = new THREE.Matrix4(), camQ = new THREE.Quaternion(), Y = new V3(0, 1, 0);
@@ -92,4 +92,6 @@ export function update(dt, camera, ship, here = SUN) {
   void eye; void sunDir; void rand; void Y; }
 function rebuild() { fed = eats = 0; drop_(); Duo.clear(); Splash.clear(); stir = 3; S.phase = 'alive'; S.integ = 1; SUN.G = SUN.G0 || 1; Light.col.set(1, 1, 1); setCold(0); Sun.look(0, 0); Sun.heal(); scorched = false; if (nova) nova.visible = false; orbit.dist = R * 3.4; for (const w of eaten) { w.state.phase = 'alive'; w.state.integ = 1; w.state.atmoK = 1; if (w.awake) w.end.rebuild(); } eaten = []; }
 Object.assign(SUN.end, { orbit, Weapons, cameraUpdate, pick, rebuild, startOrbitFrom(p) { const d = p.clone().normalize(); orbit.yaw = Math.atan2(d.y, d.x) + 0.35; orbit.pitch = clamp(Math.asin(d.z) * 0.6 + 0.1, -1, 1); orbit.dist = R * (S.phase === 'gone' ? 470 : 3.4 * Math.max(1, SUN.G)); }, cometHit: dir => { if (S.phase === 'alive') strike(dir, 60, 0.8, 0.06); }, beamPiece() {}, shootPiece() {}, update() {} });
+/** everything a star needs once it is hit or blows up, to be built ahead of time (main.js: warmUp) */
+export const kit = () => { const D = [dot(0, 1, 1, 1), dot(1, 1, 1, 1), dot(2, 1, 1, 1)]; for (const m of D) group.remove(m); return [...D, beam, Splash.debug.mesh, ...feedKit(), Front.group.children[0]]; };
 export const pair = Duo.Pair, warmPair = () => Duo.warm(group); export const debug = { splash: Splash.debug, end() { S.integ = 0.0001; hurt(1); }, get t() { return S.phase === 'gone' ? gone : t; } };

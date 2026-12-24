@@ -45,6 +45,10 @@ export const SUN_AT = new V3(); { const e = Orb.around('earth', Orb.START, {}); 
 export const LOG_PARS_V = '#include <common>\n#include <logdepthbuf_pars_vertex>\n';
 export const LOG_V = '\n#include <logdepthbuf_vertex>\n';
 export const LOG_PARS_F = '\n#include <logdepthbuf_pars_fragment>\n';
+/** The same depth, but worked out in the vertices. A shader that writes its own depth makes the graphics chip shade everything, even what is hidden behind something nearer. Where triangles are
+    small against their distance the difference is far below a pixel, so those are drawn with this instead: vertex shader with LOG_V swapped for FLAT_V, fragment shader without LOG_F */
+export const FLAT_V = '\ngl_Position.z=(log2(max(1e-6,1.0+gl_Position.w))*flatFC-1.0)*gl_Position.w;\n', FLAT = { flatFC: { value: 1 } }; // flatFC: 2 / log2(far + 1), set once (main.js)
+export const flat = m => { const q = m.clone(); q.uniforms = Object.assign(m.uniforms, { flatFC: FLAT.flatFC }); if (!m.vertexShader.includes(LOG_V) || !m.fragmentShader.includes(LOG_F)) throw new Error('flat'); q.vertexShader = 'uniform float flatFC;\n' + m.vertexShader.replace(LOG_V, FLAT_V); q.fragmentShader = m.fragmentShader.replace(LOG_F, '\n'); return q; };
 export const LOG_F = '\n#include <logdepthbuf_fragment>\n';
 
 export function loadImage(url) {

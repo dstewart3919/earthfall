@@ -2,7 +2,7 @@
 // adds a crater to the deformation record, the terrain rebuilds around it, and it is there from orbit and from
 // the ground alike. When integrity runs out, cracks open, then the planet bursts into rock-smasher shards.
 import * as THREE from 'three';
-import { R, MOBILE, V3, sunDir, clamp, rand, LOG_PARS_V, LOG_V, LOG_PARS_F, LOG_F, GLOW, LATE } from './world.js';
+import { R, MOBILE, V3, sunDir, clamp, rand, flat, LOG_PARS_V, LOG_V, LOG_PARS_F, LOG_F, GLOW, LATE } from './world.js';
 import { Ship } from './ship.js';
 import { makeThrust } from './thrust.js';
 import { makeEntry } from './entry.js';
@@ -388,7 +388,7 @@ function eaten(P, dt) { const d = P.doom; d.t += dt; d.k = d.t / d.secs; if (d.k
     else { dust.puff(_w, _e.copy(P.v).addScaledVector(out, rand(20, 110)), P.rad * rand(0.16, 0.3) + 60); if (crumbs && Math.random() < 0.5) crumbs.spawn(_w, _e.copy(P.v).addScaledVector(out, rand(30, 160)).addScaledVector(_c.randomDirection(), 40), rand(18, 70), Math.max(0, 0.6 - goneT / 14), rand(0.6, 1.6)); } }
   return true; }
 /** each piece shares one material, so what is its own is set just before it is drawn */
-function dress() { const d = this.userData.P.doom, U = chunkMat.uniforms, k = d ? Math.max(1e-4, d.k) : 0; if (U.uGone.value === k) return; U.uGone.value = k; if (d) { U.uGoneHot.value = d.hot; U.uGoneD.value.copy(d.D); } chunkMat.uniformsNeedUpdate = true; }
+function dress() { const d = this.userData.P.doom, near = eye.distanceTo(this.userData.P.off) < this.userData.P.rad * 1.6; this.material = d || near || Deform.tunnels.length ? chunkMat : chunkQuick; /* from the next frame on */ const U = chunkMat.uniforms, k = d ? Math.max(1e-4, d.k) : 0; if (U.uGone.value === k) return; U.uGone.value = k; if (d) { U.uGoneHot.value = d.hot; U.uGoneD.value.copy(d.D); } chunkMat.uniformsNeedUpdate = chunkQuick.uniformsNeedUpdate = true; }
 function shatter(P) { if (P.doom) return; if (P.gen < 5 && P.part.nTri > 24 && chunks.length < MAX_PIECES) { P.kidSites = P.gen < 2 ? P.kidSites : null; P.splitAt = 0; } }
 function burst(at, n, vel, count, heat) { // rubble thrown from a point of impact
   for (let k = 0; k < count; k++) { const d = new V3().randomDirection().addScaledVector(n, 0.3).normalize(); debris.spawn(_d.copy(at).addScaledVector(d, 40), _e.copy(vel).addScaledVector(d, rand(40, 220)), rand(40, 170), heat, rand(3.5, 10)); } }
@@ -424,6 +424,7 @@ void main(){ if(bored(vQ*${R}.0)) discard;
     face=rockLit(rk,Vo,Lo,layer,heat,0.06)+vec3(1.5,0.32,0.04)*uHot*smoothstep(0.03,0.5,depth)*(0.05+1.5*pow(1.0-rk.h,2.5))*step(0.5,layer); }   // heat stays in the hollows, so the relief shows
   if(rim>0.0) worn(face,gEm,rim); gl_FragColor=vec4(face,1.0+gEm); }`
 });
+const chunkQuick = flat(chunkMat); chunkQuick.fragmentShader = chunkQuick.fragmentShader.replace(/if\(bored\(vQ\*[^;]*;/, '').replace(/if\(uGone>0\.0\)\{ float k=[^\n]*\n/, '\n'); // whole pieces, seen from outside: what is hidden is not shaded (world.js: FLAT_V)
 /* The planet breaks the way rock-smasher breaks a rock (its fracture code, unmodified): Voronoi sites crowd
    round the point of impact, so shards are small there and big far away; and the first big pieces go on
    breaking as they fly apart. */
@@ -601,9 +602,9 @@ function rebuild() {
 let kit = null;
 function warmKit() {
   kit = new THREE.Group(); const tiny = new THREE.BufferGeometry(); for (const [n, k] of [['position', 3], ['normal', 3], ['uv', 2], ['aSkin', 1], ['aQ', 3], ['aBurn', 1]]) tiny.setAttribute(n, new THREE.BufferAttribute(new Float32Array(3 * k).fill(0.5), k));
-  const add = (g, m) => { const o = new THREE.Mesh(g, m); o.layers.enable(LAYER); kit.add(o); }; add(tiny, chunkMat); add(Billow.mesh.geometry, Billow.mesh.material); kit.add(new THREE.Points(tiny, Embers.mesh.material)); add(ball, diskMat); add(ball, glow(1, 1, 1)); add(ball, rockMat); for (const k of ['ship', 'ball']) { const f = makeEntry(k); f.set(1); f.mesh.traverse(o => o.layers.enable(LAYER)); kit.add(f.mesh); } add(new THREE.CylinderGeometry(1, 1, 1, 6, 1, true), glow(1, 1, 1)); add(beamGeo, beamMat(1, 1, 1));
+  const add = (g, m) => { const o = new THREE.Mesh(g, m); o.layers.enable(LAYER); kit.add(o); }; add(tiny, chunkMat); add(tiny, chunkQuick); add(tiny, Earth.quick); add(Billow.mesh.geometry, Billow.mesh.material); kit.add(new THREE.Points(tiny, Embers.mesh.material)); add(ball, diskMat); add(ball, glow(1, 1, 1)); add(ball, rockMat); for (const k of ['ship', 'ball']) { const f = makeEntry(k); f.set(1); f.mesh.traverse(o => o.layers.enable(LAYER)); kit.add(f.mesh); } add(new THREE.CylinderGeometry(1, 1, 1, 6, 1, true), glow(1, 1, 1)); add(beamGeo, beamMat(1, 1, 1));
   slicer.warm(kit); new Debris(kit, Earth.U.tGround, SUNW, eye); new Dust(kit, SUNW, eye, B.s); Core.start(kit); kit.traverse(o => { o.frustumCulled = false; }); return kit;
 }
 const warmDone = () => Core.stop(kit); // the rest stays, unseen, so the shaders are not thrown away
-return { slicer, warmKit, warmDone, group, orbit, cameraUpdate, startOrbitFrom, pick, impactAt, cometHit, Weapons, showShip, pickPiece, shootPiece, burnPiece, beamPiece, update, blowUp, stats, rebuild };
+return { slicer, fullMat: chunkMat, warmKit, warmDone, group, orbit, cameraUpdate, startOrbitFrom, pick, impactAt, cometHit, Weapons, showShip, pickPiece, shootPiece, burnPiece, beamPiece, update, blowUp, stats, rebuild };
 }
