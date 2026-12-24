@@ -76,7 +76,7 @@ void main(){ float lift=0.0, steep=0.0; ${find ? find : `vec3 rd=normalize(vD); 
   ${find ? '' : `if(uDef.x>0.0){ heat*=1.0-0.62*smoothstep(0.02,0.55,steep); heat+=clamp(-lift/60.0,0.0,1.0)*0.38*(1.0-steep)-clamp(lift/30.0,0.0,1.0)*0.10; heat+=uDef.z*0.030*(C.b-0.5+1.3*(B.g-0.5)); }`}
   ${more}
   heat*=0.52+0.48*pow(mu,0.55); vec3 col=fireC(heat); float over=max(heat-1.0,0.0); col*=0.35+0.95*heat+over*2.2; col+=vec3(1.0,0.30,0.06)*pow(1.0-mu,3.5)*0.40*(0.4+0.6*(1.0-low));
-  col*=mix(vec3(1.0),vec3(1.05,0.60,0.42),uOld*0.8); col=mix(col,mix(vec3(0.42,0.62,1.15),vec3(1.25,1.32,1.45),smoothstep(0.3,0.8,B.g*0.6+A.b*0.4))*1.25,open*${find ? '1.0' : '(uDef.x>0.0 ? 0.35+0.65*smoothstep(0.45,0.70,B.g*0.55+A.g*0.45) : 1.0)'}); col=mix(col,vec3(0.62,0.80,1.30)*(0.75+0.9*heat),pale);
+  col*=mix(vec3(1.0),vec3(1.08,0.50,0.30),uOld*0.8); col=mix(col,mix(vec3(0.42,0.62,1.15),vec3(1.25,1.32,1.45),smoothstep(0.3,0.8,B.g*0.6+A.b*0.4))*1.25,open*${find ? '1.0' : '(uDef.x>0.0 ? 0.35+0.65*smoothstep(0.45,0.70,B.g*0.55+A.g*0.45) : 1.0)'}); col=mix(col,vec3(0.62,0.80,1.30)*(${find ? '0.75+0.9*heat' : 'uDef.z>0.5 ? 0.16+1.25*heat*heat : 0.75+0.9*heat'}),pale);
   col=mix(col,vec3(1.0,0.94,0.84)*dot(col,vec3(0.55,0.35,0.10))*1.25,0.85*(1.0-uNear)*(1.0-uOld)*(1.0-pale)); /* from afar the eye sees it white */
   gl_FragColor=vec4(col*uGain*tint,1.0); gl_FragDepth=zlog(t*1000.0*uQ*dot(rd,uFw)); }` });
 const surface = skinOf(U); export const surfaceLike = (uni, pre, find, more) => skinOf({ ...U, ...uni }, pre, find, more), skin = U.tS, colour = U.uStar, duo = { on: false, fade: 1, near: 0 }; // duo: a second star is there (pair.js); fade: of the corona and loops
@@ -127,6 +127,9 @@ const _h = new V3();
 export function heightAt(dir) { const D = U.uDef.value; if (!(D.x > 0)) return 0; const u = _h.copy(dir).normalize(), { sin, exp } = Math; let h = 0; const px = u.x * RM, py = u.y * RM, pz = u.z * RM; for (let i = 0; i < NW; i++) { const e = U.uWe.value[i], q = U.uWd.value[i]; if (e.x > 40) continue; const d = Math.hypot(px - q.x, py - q.y, pz - q.z), r = q.w; let k = d / r; if (e.w !== 0 && k < 3) { const s = 6 / r; k *= 1 + 0.07 * sin(px * s + sin(py * s * 1.3) * 1.4) + 0.05 * sin(pz * s * 1.9 + py * s); h += e.w > 0 ? e.w * (0.32 * exp(-((k - 1.22) ** 2) * 9) - exp(-(k ** 4))) : -e.w * exp(-k * k * 1.7); } if (e.y > 0 && e.x > 0) { const x = d - e.x * 78 - r * 0.5; if (Math.abs(x) < 300) h += e.y * 30 * sin(x * 0.062) * exp(-x * x / 15000) * exp(-e.x * 0.11) * Math.min(e.x * 1.4, 1); } }
   if (D.z > 0) { const T = U.uT.value, x = u.x * 5, y = u.y * 5, z = u.z * 5; h += D.z * (sin(x + T * 0.61 + sin(y * 1.7 + T * 0.43) * 1.3) * sin(z * 1.2 - T * 0.52 + y) + 0.45 * sin(y * 2.9 + T * 1.05) * sin(x * 2.6 - z * 2.3 + T * 0.83)); } return Math.max(h, -D.w) / RM; }
 SUN.lift = dir => heightAt(dir);
+let kept = 0;
+/** go on seeing it as if from close by, though it is shrinking to nothing */
+export const keep = v => { kept = v; };
 /** how it looks as it dies: a red giant, then falling in */
 export function look(old, pale) { U.uOld.value = old; U.uPale.value = pale; fade = 1 - Math.min(1, old * 2.5); }
 /** the colour of another star (exo.js), or null for our own */
@@ -150,7 +153,7 @@ const _o = new V3(0, 0, 1), _d = new V3(); let lastPh = 0;
 export let near = 0, size = 0.04;
 export function update(dt, viewH) {
   const V = sunView, dE = V.dist / 1000, t = state.t; U.uO.value.copy(V.dir).multiplyScalar(-dE); _o.copy(U.uO.value); const alt = Math.max(0.05, V.dist / 1000 - RM); U.uC.value = alt * (dE + RM); U.uQ.value = V.scale; U.uT.value = t % 3600; U.uPh.value = (t / 11) % 16; U.uPg.value = (t / 5) % 16; U.uPx.value = 2 * Math.tan(29 * Math.PI / 180) / viewH / state.zoom;
-  size = RM / dE; if (duo.on) size = Math.max(size, 0.32 * sstep(0, 0.4, duo.near)); near = Math.max(sstep(0.055, 0.30, size * state.zoom), duo.on ? duo.near : 0); U.uNear.value = near; U.uGain.value = (4.5 + 11 * (1 - sstep(0.008, 0.05, size * state.zoom))) * (1 - near) + 1.18 * near;
+  size = RM / dE; if (duo.on || kept) size = Math.max(size, 0.32 * sstep(0, 0.4, Math.max(kept, duo.on ? duo.near : 0))); near = Math.max(sstep(0.055, 0.30, size * state.zoom), duo.on ? duo.near : 0, kept); U.uNear.value = near; U.uGain.value = (4.5 + 11 * (1 - sstep(0.008, 0.05, size * state.zoom))) * (1 - near) + 1.18 * near;
   rough += (restless * restless * 22 + restless * 4 - rough) * Math.min(1, dt * 0.6); let top = rough * 1.45, low = rough * 1.45, busy = rough > 0.05;
   for (let i = 0; i < NW; i++) { const w = wounds[i], was = w.t; w.t += dt; if (was < 0 && w.t >= 0) { const f = w.burst; w.burst = 0; if (f) f(w.d); } const D = w.t > 40 ? 0 : deep(w); w.k = w.t < 0 ? 0 : Math.max(0, Math.min(1, D / Math.max(1, w.dep) * 1.25)); U.uWd.value[i].set(w.d.x * RM, w.d.y * RM, w.d.z * RM, w.r); U.uWe.value[i].set(w.t, w.t < 0 ? 0 : w.big, w.k, Math.abs(D) < 0.02 ? 0 : D); if (w.t < 40) { busy = true; top += D > 0 ? D * 0.32 : -D; low += Math.max(0, D); if (w.t > 0) top += w.big * 30 * Math.exp(-w.t * 0.11); } }
   U.uDef.value.set(busy && size > 0.02 ? Math.min(top + 0.5, 260) : 0, (dE - RM) * (dE + RM), rough, Math.min(low + 20, 380)); U.uCalm.value += (clamp(1 - U.uDef.value.x / 24, 0, 1) - U.uCalm.value) * Math.min(1, dt * 3); if (one) one.scale.setScalar(busy ? 1.35 : 1);

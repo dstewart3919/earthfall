@@ -1,6 +1,6 @@
 /* The sun as a target, and its death. It has no ground, crust or core, so nothing here is like the end of a planet:
      hits      the surface rings like a bell, tears open and shows the blue-white heat below, and loops of fire snap
-     the end   it reddens and swells for eleven seconds until it has swallowed Mercury and Venus, trembles, falls in on itself in two, and goes off.
+     the end   it sickens, then swells over half a minute until it has swallowed Mercury and Venus, trembles, falls in on itself in stages (infall.js) and goes off.
                What is left is a hollow shell of glowing threads that sweeps out past the planets (nebula.js). There is nothing in the middle.
      after     no sun: every world is dark but for its own lights, and freezes over (light.js, terra.js)
    Rebuild puts the sun, Mercury and Venus back. Everything is in the sun's own units (its radius is always R). */
@@ -14,10 +14,11 @@ import { setCold } from './terra.js';
 import * as Duo from './pair.js';
 import * as Splash from './splash.js';
 import { makeFeed, kit as feedKit } from './feed.js';
+import * as Infall from './infall.js';
 import * as Front from './front.js';
 export { Front };
 const S = SUN.state, group = SUN.end.group; group.scale.setScalar(SUN.s); const orbit = { yaw: 0, pitch: 0.15, dist: R * 3.4 }, items = [], _a = new V3(), _b = new V3(), _c = new V3(), _m = new THREE.Matrix4(), camQ = new THREE.Quaternion(), Y = new V3(0, 1, 0);
-const BIG = 161, SWELL = 11, SHAKE = 2.4, FALL = 2.1; // how many times its size it reaches (112 million km), and how long each part of the end takes
+const BIG = 161, AIL = 4.5, SWELL = 34, SHAKE = 3, FALL = 8.5; // how many times its size it reaches (112 million km), and how long each part of the end takes
 Splash.init(group);
 const top = d => R * (1 + Sun.heightAt(d)); // the surface as it is now, in a direction
 let stir = 3;
@@ -59,11 +60,11 @@ function cameraUpdate(camera) { orbit.pitch = clamp(orbit.pitch, -1.45, 1.45); o
 function swallow(r) { for (const w of WORLDS) { if (w.star || !hereabouts(w) || w.state.phase !== 'alive' || w === EARTH) continue; if (w.C.distanceTo(SUN_AT) < r) { w.state.phase = 'gone'; w.state.integ = 0; w.state.atmoK = 0; eaten.push(w); events.eat(w); } } }
 let goldHome = 0;
 /** you jump away: what two stars left behind stays behind. home: it is our own sun you leave */
-SUN.leave = home => { drop_(); if (home) fedHome = eats; fed = eats = 0; Front.update(0, -1); Splash.clear(); Sun.heal(); if (Duo.Pair.on) { S.phase = 'gone'; S.integ = 0; gone = 60; SUN.G = 0.03; Remnant.gold = 1; Remnant.axis.copy(Duo.Pair.axis); Remnant.from = SUN_KM; } if (home) goldHome = S.phase === 'gone' ? Remnant.gold : 0; Duo.clear(); Remnant.k = 0; Remnant.gold = 0; if (nova) nova.visible = false; };
+SUN.leave = home => { fell = null; Infall.clear(); Sun.keep(0); drop_(); if (home) fedHome = eats; fed = eats = 0; Front.update(0, -1); Splash.clear(); Sun.heal(); if (Duo.Pair.on) { S.phase = 'gone'; S.integ = 0; gone = 60; SUN.G = 0.03; Remnant.gold = 1; Remnant.axis.copy(Duo.Pair.axis); Remnant.from = SUN_KM; } if (home) goldHome = S.phase === 'gone' ? Remnant.gold : 0; Duo.clear(); Remnant.k = 0; Remnant.gold = 0; if (nova) nova.visible = false; };
 /** back at the sun */
 SUN.back = () => { fed = eats = fedHome; Duo.clear(); Remnant.k = 0; Remnant.gold = goldHome; Remnant.from = SUN_KM; if (nova) nova.visible = false; };
 const nearer = () => { const d = eye.distanceTo(SUN_AT), a = eye.distanceTo(sunPos) / d; return S.phase === 'gone' ? [Math.min(1, 1.6e8 / d), Math.min(1, 1.6e8 / d)] : [a, sunView.scale / SUN.G]; };
-let scorched = false;
+let scorched = false, fell = null; // fell: what the collapse needs to remember
 /** ship: kept ahead of the fire */
 export function update(dt, camera, ship, here = SUN) {
   camQ.copy(camera.quaternion); SUN.Waves.update(dt); for (let i = items.length - 1; i >= 0; i--) if (items[i].update(dt) === false) items.splice(i, 1);
@@ -77,21 +78,29 @@ export function update(dt, camera, ship, here = SUN) {
     { const lim = SUN_KM * base * (1.3 + 3.6 * sstep(0, 5, t)); _a.subVectors(ship.pos, SUN_AT); const l = _a.length(); if (l < lim && ship.at !== EARTH) { _b.copy(_a).multiplyScalar(lim / l - 1); ship.pos.add(_b); ship.camPos.add(_b); ship.landed = false; } }
     if (done) { S.integ = 0; Duo.burst(); S.phase = 'gone'; gone = 0; Remnant.gold = 1; Remnant.axis.copy(Duo.Pair.axis); Remnant.from = SUN_KM * base; SUN.G = 0.03; nova = nova || dot(1, 1, 1, 1); game.shake = 1.8; events.burst(); } }
   else if (S.phase === 'cracking') { t += dt; beam.visible = false; const was = SUN.G;
-    if (t < SWELL) { const e = sstep(0, 1, t / SWELL), k = e * (0.55 + 0.45 * t / SWELL); SUN.G = g0() * Math.exp(Math.log(most() / g0()) * k); L.set(1 + 0.55 * e, 1 - 0.30 * e, 1 - 0.66 * e); Sun.look(Math.min(1, e * 1.6), 0); game.shake = Math.max(game.shake, 0.10 + 0.25 * e); }
-    else if (t < SWELL + SHAKE) { const q = (t - SWELL) / SHAKE; SUN.G = most() * (1 + 0.035 * Math.sin(q * q * 26)); game.shake = Math.max(game.shake, 0.3 + 0.4 * q); if (!scorched) { scorched = true; for (const w of up()) if (w.state.phase === 'alive' && !w.gas && !w.small && w.C.distanceTo(SUN_AT) < 3e8) w.Fire.bleed(w.sun.clone(), 0.95, 0.42, game.t, { fuel: 5, sea: false, tau: 13 }); } } // the near side of whatever is left catches fire
-    else { const q = Math.min(1, (t - SWELL - SHAKE) / FALL); SUN.G = most() * Math.pow(1 - q, 1.6) * (1 - q * 0.6) + 0.03; const d = 1 - sstep(0, 0.9, q); L.set(0.12 + 1.43 * d, 0.14 + 0.56 * d, 0.24 + 0.10 * d); Sun.look(1 - q, sstep(0.25, 1, q)); game.shake = Math.max(game.shake, 0.7);
-      if (q >= 1) { S.phase = 'gone'; gone = 0; Remnant.gold = 0; SUN.G = 0.03; nova = nova || dot(1, 1, 1, 1); game.shake = 1.8; events.burst(); } }
-    if (SUN.G > was) swallow(SUN_KM * SUN.G); if (SUN.G > 1.2 || was > 1.2) { const k = orbit.dist / was; orbit.dist = k * SUN.G; if (t > SWELL + SHAKE) orbit.dist = Math.max(orbit.dist, R * most() * 2.6); }
+    const big = most(), at0 = g0();
+    if (t < SWELL) { /* first it only sickens: it reddens, shivers and breathes. Then it swells, slowly at first, in long heaves, each a little further than the last */
+      const x = clamp((t - AIL) / (SWELL - AIL), 0, 1), k = 1 - Math.pow(1 - Math.pow(x, 1.75), 1.35), breath = Math.sin(t * 1.35) * 0.55 + Math.sin(t * 0.83 + 1) * 0.45; SUN.G = at0 * Math.exp(Math.log(big / at0) * k) * (1 + (0.010 * sstep(0, AIL, t) + 0.030 * Math.sin(Math.PI * Math.min(1, x * 1.1))) * breath); const red = sstep(0, SWELL * 0.6, t); L.set(1 + 0.55 * red, 1 - 0.30 * red, 1 - 0.66 * red); Sun.look(red, 0); game.shake = Math.max(game.shake, 0.03 + 0.18 * x); }
+    else if (t < SWELL + SHAKE) { const q = (t - SWELL) / SHAKE; SUN.G = big * (1 + 0.016 * Math.sin(q * 9) + 0.022 * q * Math.sin(q * q * 34)); game.shake = Math.max(game.shake, 0.18 + 0.4 * q); if (!scorched) { scorched = true; for (const w of up()) if (w.state.phase === 'alive' && !w.gas && !w.small && w.C.distanceTo(SUN_AT) < 3e8) w.Fire.bleed(w.sun.clone(), 0.95, 0.42, game.t, { fuel: 5, sea: false, tau: 13 }); } } // the near side of whatever is left catches fire
+    else { /* the fire in the middle goes out and nothing holds it up any more. It hangs for a moment, sinks, falls; the middle stops dead and it bounces; then the last of it goes, down to a point */
+      const q = Math.min(1, (t - SWELL - SHAKE) / FALL); if (!fell || fell.back) fell = { dist: orbit.dist, rain: 0, wave: 0, boom: false, near: Sun.near };
+      const f = q < 0.10 ? 1 - 0.015 * (q / 0.10) ** 2 : q < 0.60 ? 0.985 - 0.665 * Math.pow((q - 0.10) / 0.50, 2.1) : q < 0.76 ? 0.32 + 0.075 * Math.sin(Math.PI * Math.pow((q - 0.60) / 0.16, 0.8)) : q < 0.955 ? 0.32 * Math.pow(1 - Math.pow((q - 0.76) / 0.195, 1.7), 0.9) : 0; SUN.G = Math.max(0.03, big * f + 0.03) * (1 + 0.012 * Math.sin(t * 31) * sstep(0.1, 0.5, q));
+      const hot = sstep(0.42, 0.90, q), dim = 1 - sstep(0.80, 0.96, q); L.set((1.55 - 0.75 * hot) * dim + 0.03, (0.70 + 0.22 * hot) * dim + 0.03, (0.34 + 1.0 * hot) * dim + 0.05); Sun.look(1 - sstep(0.25, 0.66, q), hot); Sun.keep(fell.near); orbit.dist = fell.dist * (1 - 0.50 * sstep(0.08, 0.66, q)); game.shake = Math.max(game.shake, 0.15 + 0.55 * sstep(0.1, 0.6, q));
+      fell.rain += dt * (0.10 + 0.75 * sstep(0.05, 0.75, q)); if (q < 0.9 && (fell.wave -= dt) < 0) { fell.wave = 0.55; Sun.ripple(_a.randomDirection(), 0.7); }
+      if (!fell.boom && q > 0.60) { fell.boom = true; game.shake = 1.3; SUN.Waves.pulse(_a.set(0, 0, 0), 0.9); events.fall(1); }
+      const o = clamp((q - 0.60) / 0.36, 0, 1); Infall.draw(group, { r: SUN.G / big, fall: fell.rain, k: 1.5 * sstep(0.03, 0.22, q) * (1 - sstep(0.88, 0.97, q)), hot: sstep(0.35, 0.8, q), shells: [[1 - 0.20 * q, 0.95 * sstep(0.10, 0.24, q) * (1 - sstep(0.55, 0.95, q)), 0.10 + 0.75 * q, [1.05, 0.36, 0.08]], [0.36 + 1.5 * Math.pow(o, 0.75), 1.5 * sstep(0, 0.08, o) * (1 - sstep(0.35, 1, o)), 0.05 + 0.55 * o, [0.50, 0.72, 1.25]]] }, SUN.eye, R * big, ...nearer(), game.t);
+      if (q >= 1) { S.phase = 'gone'; gone = 0; Remnant.gold = 0; SUN.G = 0.03; Infall.clear(); Sun.keep(0); fell = { back: fell.dist }; nova = nova || dot(1, 1, 1, 1); game.shake = 1.8; events.burst(); } }
+    if (SUN.G > was) swallow(SUN_KM * SUN.G); if (!fell && SUN.G > at0 * 1.02) orbit.dist *= Math.pow(SUN.G / was, 0.93); // you are carried back as it grows, but not quite as fast, so it fills more and more of the view
     const lim = SUN_KM * SUN.G * 1.35; _a.subVectors(ship.pos, SUN_AT); const l = _a.length(); if (l < lim && ship.at !== EARTH) { _b.copy(_a).multiplyScalar(lim / l - 1); ship.pos.add(_b); ship.camPos.add(_b); ship.landed = false; } } // it carries you out in front of it
-  if (S.phase === 'gone') { gone += dt; SUN.dead = gone; const g = gone; Remnant.r = 2.5e6 + 2.3e8 * (1 - Math.exp(-g / 17)) * Math.min(1, 0.4 + g / 5) + 2.5e5 * g; Remnant.heat = Math.exp(-g / 3.2); Remnant.k = Math.min(1, g / 0.7) * (0.17 + 1.05 * Math.exp(-g / 5.5)) * (0.6 + 0.4 * Math.exp(-Math.max(0, g - 40) / 80));
+  if (S.phase === 'gone') { gone += dt; SUN.dead = gone; const g = gone; if (fell && fell.back && g < 7) orbit.dist += (Math.max(fell.back, orbit.dist) - orbit.dist) * (1 - Math.exp(-dt * 0.9)); Remnant.r = 2.5e6 + 2.3e8 * (1 - Math.exp(-g / 17)) * Math.min(1, 0.4 + g / 5) + 2.5e5 * g; Remnant.heat = Math.exp(-g / 3.2); Remnant.k = Math.min(1, g / 0.7) * (0.17 + 1.05 * Math.exp(-g / 5.5)) * (0.6 + 0.4 * Math.exp(-Math.max(0, g - 40) / 80));
     const f = Math.min(1, g / 0.9) * Math.exp(-Math.max(0, g - 0.9) / 5), w = Math.exp(-g / 40); L.set((0.12 + 0.72 * f) * w, (0.13 + 0.80 * f) * w, (0.17 + 1.05 * f) * w); if (g > 110) L.set(0.008, 0.009, 0.012); // a hard blue light for a few seconds (no brighter than day: the picture must never go white), then for good nothing
     if (Remnant.gold) { Remnant.r = Remnant.from * (0.9 + 1.5 * Math.min(g, 40)) + 1.5e8 * (1 - Math.exp(-(g ** 1.35) / 34)) + 2e5 * g; Remnant.heat = Math.exp(-g / 2.4); Remnant.k = Math.min(1, g / 0.5) * (0.42 + 0.75 * Math.exp(-g / 9)) * (0.6 + 0.4 * Math.exp(-Math.max(0, g - 40) / 80)); if (g < 110) L.set((0.12 + 0.95 * f) * w, (0.13 + 0.74 * f) * w, (0.17 + 0.42 * f) * w); if (g < 15) { const far = R * Remnant.r / SUN_KM * 2.7; if (orbit.dist < far) orbit.dist += (Math.min(far, R * Math.max(480, 62 * g0())) - orbit.dist) * (1 - Math.exp(-dt * 0.8)); } }
     setCold(sstep(10, 60, g)); if (nova) { const k = Math.min(1, g / 0.5) * Math.exp(-g / 2.6); nova.visible = k > 0.01; if (nova.visible) { rel(nova, _c.set(0, 0, 0)); nova.scale.setScalar(nova.position.length() * 0.34 * (0.6 + 0.4 * k)); nova.material.uniforms.uCol.value.set(...(Remnant.gold ? [1.6, 1.3, 0.85] : [1.2, 1.35, 1.7])); nova.material.uniforms.uK.value = k * 0.75; } } }
   else if (S.phase === 'alive' && Remnant.k > 0) { Remnant.k = Math.max(0, Remnant.k - dt * 0.7); if (!Remnant.k) Remnant.gold = 0; }
   Duo.draw(SUN.eye, camQ, R * g0(), S.phase === 'gone' ? gone : -1, S.phase === 'gone' ? Remnant.r / SUN_KM / g0() : 0, ...nearer());
   void eye; void sunDir; void rand; void Y; }
-function rebuild() { fed = eats = 0; drop_(); Duo.clear(); Splash.clear(); stir = 3; S.phase = 'alive'; S.integ = 1; SUN.G = SUN.G0 || 1; Light.col.set(1, 1, 1); setCold(0); Sun.look(0, 0); Sun.heal(); scorched = false; if (nova) nova.visible = false; orbit.dist = R * 3.4; for (const w of eaten) { w.state.phase = 'alive'; w.state.integ = 1; w.state.atmoK = 1; if (w.awake) w.end.rebuild(); } eaten = []; }
+function rebuild() { fed = eats = 0; drop_(); Duo.clear(); Splash.clear(); stir = 3; S.phase = 'alive'; S.integ = 1; SUN.G = SUN.G0 || 1; Light.col.set(1, 1, 1); setCold(0); Sun.look(0, 0); Sun.heal(); scorched = false; fell = null; Infall.clear(); Sun.keep(0); if (nova) nova.visible = false; orbit.dist = R * 3.4; for (const w of eaten) { w.state.phase = 'alive'; w.state.integ = 1; w.state.atmoK = 1; if (w.awake) w.end.rebuild(); } eaten = []; }
 Object.assign(SUN.end, { orbit, Weapons, cameraUpdate, pick, rebuild, startOrbitFrom(p) { const d = p.clone().normalize(); orbit.yaw = Math.atan2(d.y, d.x) + 0.35; orbit.pitch = clamp(Math.asin(d.z) * 0.6 + 0.1, -1, 1); orbit.dist = R * (S.phase === 'gone' ? 470 : 3.4 * Math.max(1, SUN.G)); }, cometHit: dir => { if (S.phase === 'alive') strike(dir, 60, 0.8, 0.06); }, beamPiece() {}, shootPiece() {}, update() {} });
 /** everything a star needs once it is hit or blows up, to be built ahead of time (main.js: warmUp) */
-export const kit = () => { const D = [dot(0, 1, 1, 1), dot(1, 1, 1, 1), dot(2, 1, 1, 1)]; for (const m of D) group.remove(m); return [...D, beam, Splash.debug.mesh, ...feedKit(), Front.group.children[0]]; };
+export const kit = () => { const D = [dot(0, 1, 1, 1), dot(1, 1, 1, 1), dot(2, 1, 1, 1)]; for (const m of D) group.remove(m); return [...D, ...Infall.kit(group), beam, Splash.debug.mesh, ...feedKit(), Front.group.children[0]]; };
 export const pair = Duo.Pair, warmPair = () => Duo.warm(group); export const debug = { splash: Splash.debug, end() { S.integ = 0.0001; hurt(1); }, get t() { return S.phase === 'gone' ? gone : t; } };
