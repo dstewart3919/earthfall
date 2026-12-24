@@ -20,7 +20,7 @@ const NOAIR = { hit() {}, clear() {} }; // weather for a world without any
    from very far away, it is a small lit ball in the sky (orbs.js). */
 let ctx = null; export const setup = c => { ctx = c; }; // { renderer, scene, end(B), warm(B) }: given by main.js
 function makeWorld(o) {
-  const B = { name: o.name, title: o.title, the: o.the, air: o.air || null, sky: o.sky, from: o.from, au: o.au || 1, gas: !!o.gas, rings: o.rings || null, floor: o.gas ? 1.5 : 0, s: o.s, C: o.C, top: o.top, first: !!o.first, airless: !!o.airless, home: o.home, awake: false, coming: null, Deform: makeDeform(), Fire: makeFire(o.airless), Weather: o.airless ? NOAIR : Weather };
+  const B = { name: o.name, title: o.title, the: o.the, air: o.air || null, sky: o.sky, from: o.from, au: o.au || 1, gas: !!o.gas, small: !!o.small, rings: o.rings || null, floor: o.gas ? 1.5 : 0, s: o.s, C: o.C, top: o.top, first: !!o.first, airless: !!o.airless, home: o.home, awake: false, coming: null, Deform: makeDeform(), Fire: makeFire(o.airless), Weather: o.airless ? NOAIR : Weather };
   B.R = R * o.s; // true radius, km
   if (o.first) { B.state = state; B.eye = eye; }
   else { B.eye = new V3(); B.state = Object.create(state, { integ: { value: 1, writable: true }, phase: { value: 'alive', writable: true }, crack: { value: 0, writable: true }, atmoK: { value: 1, writable: true }, shake: { get: () => state.shake, set: v => { state.shake = v; } } }); } // the clock and the shaking are shared, the rest is its own
@@ -58,7 +58,12 @@ export const JUPITER = giant({ name: 'jupiter', title: 'Jupiter', the: 'Jupiter'
 export const SATURN = giant({ name: 'saturn', title: 'Saturn', the: 'Saturn', s: size(58232), C: at(20, -16, 1.43e9), au: 9.5, sky: 0.0085, map: 'assets/saturn_color.webp', home: llToDir(24, -126), from: llToDir(24, -70), rings: { map: 'assets/saturn_ring.png', r0: 1.239, r1: 2.27 } }, { M: [0.9e-2, 1.05e-2, 1.4e-2], Mc: [1.0, 0.88, 0.66], H: [6, 4.4], ms: [0.11, 0.095, 0.07] });
 export const URANUS = giant({ name: 'uranus', title: 'Uranus', the: 'Uranus', s: size(25362), C: at(48, 4, 2.87e9), au: 19.2, sky: 0.0045, map: 'assets/uranus_color.webp', home: llToDir(12, -120), from: llToDir(10, -80) }, { R: [0.8e-3, 2.6e-3, 3.6e-3], M: [0.8e-2, 0.8e-2, 0.85e-2], Mc: [0.66, 0.95, 1.0], H: [7, 5.4], ms: [0.055, 0.10, 0.11], km: 400 });
 export const NEPTUNE = giant({ name: 'neptune', title: 'Neptune', the: 'Neptune', s: size(24622), C: at(8, -4, 4.5e9), au: 30, sky: 0.0042, map: 'assets/neptune_color.webp', home: llToDir(-14, -122), from: llToDir(-8, -84) }, { R: [0.6e-3, 1.8e-3, 4.6e-3], M: [0.8e-2, 0.85e-2, 1.0e-2], Mc: [0.45, 0.68, 1.0], H: [7, 5.2], ms: [0.03, 0.06, 0.13], km: 400 });
-export const WORLDS = [EARTH, MOON, MARS, MERCURY, VENUS, JUPITER, SATURN, URANUS, NEPTUNE];
+/* The comet: a nucleus 120 km across (as big as the biggest known), two lobes grown together. It is the one world that moves (comet.js). small: too small to be drawn as a ball from afar */
+export const COMET = makeWorld({ name: 'comet', title: 'Comet', the: 'the comet', s: size(60), C: at(56, -112, 0.95e8), top: 6100, airless: true, small: true, tone: 0.45, share, sky: 0, home: llToDir(10, -150), from: llToDir(10, -120),
+  maps: { color: 'assets/comet_color.webp', elev: 'assets/comet_elev.png', key: 'comet' }, relief: { lo: 0, span: 36.5, pits: 0.35, deep: 0.9 } });
+export const WORLDS = [EARTH, MOON, MARS, MERCURY, VENUS, JUPITER, SATURN, URANUS, NEPTUNE, COMET];
+/** set by comet.js while it carries the ship: the world the ship counts as being at */
+export const hold = { w: null };
 /** the ones that have been made */
 export const up = () => WORLDS.filter(w => w.awake);
 /** The sun is drawn closer and smaller than life, so it can be flown to. Far from the Earth it comes along: every world sees it in the same direction, which is where all light
@@ -66,4 +71,4 @@ export const up = () => WORLDS.filter(w => w.awake);
 const _sA = new V3();
 export function placeSun() { let k = 1, w = null; for (const q of WORLDS) { if (q === MOON) continue; const d = sstep(4e6, 3e7, eye.distanceTo(q.C)); if (d < k) { k = d; w = q; } } if (w) _sA.copy(w.C).multiplyScalar(1 - k).addScaledVector(eye, k); else _sA.copy(eye); sunPos.copy(_sA).addScaledVector(sunDir, SUN_DIST * Math.exp((1 - k) * Math.log(w ? w.au : 1))); }
 /** the world a point is at: the one whose surface is nearest, counted in its own radii */
-export function worldAt(p) { let best = EARTH, d = 1e30; for (const w of WORLDS) { const q = p.distanceTo(w.C) / w.R; if (q < d) { d = q; best = w; } } return best; }
+export function worldAt(p) { if (hold.w) return hold.w; let best = EARTH, d = 1e30; for (const w of WORLDS) { const q = p.distanceTo(w.C) / w.R; if (q < d) { d = q; best = w; } } return best; }

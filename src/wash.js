@@ -12,7 +12,7 @@ const mat = new THREE.ShaderMaterial({ uniforms: { tN: { value: null }, uCol: { 
     float d=length(vC), a=vNr*smoothstep(0.0,0.6,1.0-d+(n-0.5)*1.3-t*0.25)*(1.0-t)*(1.0-t)*smoothstep(0.0,0.06,t)*k; if(a<0.004) discard; vec3 c=mix(uCol,uSpray,spray)*(uDay*(0.55+0.7*n)+0.015); c+=vec3(0.62,0.34,1.0)*uGlow*exp(-t*9.0)*0.10; gl_FragColor=vec4(c*a,a); }`,
   blending: THREE.CustomBlending, blendEquation: THREE.AddEquation, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor, blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor });
 export const mesh = new THREE.Mesh(g, mat); mesh.frustumCulled = false; mesh.renderOrder = 6; mesh.visible = false;
-const DUST = { earth: [0.40, 0.34, 0.26], moon: [0.34, 0.33, 0.32], mars: [0.56, 0.31, 0.18] }; let next = 0, due = 0; const up = new V3(), r = new V3(), o = new V3(), l = new V3();
+const DUST = { earth: [0.40, 0.34, 0.26], moon: [0.34, 0.33, 0.32], mars: [0.56, 0.31, 0.18], comet: [0.62, 0.70, 0.76] }; let next = 0, due = 0; const up = new V3(), r = new V3(), o = new V3(), l = new V3();
 /** S: the ship. k: how hard the engines push. alt: true km to the ground, gear: the height it stands at */
 export function update(dt, S, k, alt, gear) {
   mat.uniforms.tN.value = noiseTex(); up.copy(S.pos).sub(S.at.C).normalize(); mat.uniforms.uDay.value = clamp(up.dot(sunDir) * 3 + 0.2, 0, 1); mat.uniforms.uGlow.value = k; mat.uniforms.uCol.value.fromArray(DUST[S.at.name] || DUST.earth);

@@ -127,9 +127,9 @@ arrive(w, spot) {
       const o = _a.copy(sunDir).setZ(0).normalize().applyAxisAngle(_Z, 0.9), r = w.R * 1.80, along = _b.crossVectors(_Z, o).normalize(), ahead = _d.copy(along).addScaledVector(o, -2.0).addScaledVector(_Z, -0.05).normalize(); this.pos.copy(w.C).addScaledVector(o, r).addScaledVector(_Z, 2.4); this.q.setFromRotationMatrix(_m.lookAt(new V3(), ahead, _Z)); this.axes(); this.at = w; this.sh = null; this.auto = null; this.landed = false; this.throttle = 0.25; this.speed = 2; this.heat = this.glow = 0; this.alt = w.altitude(this.pos); this.lookX = this.lookY = 0; this.snapCamera(); return; }
     const n = _a.copy(w.from || w.home).normalize().multiplyScalar(w.from ? 0.85 : 0.75).addScaledVector(sunDir, w.from ? 0.45 : 0.75).normalize(), north = _c.set(0, 0, 1).addScaledVector(n, -n.z).normalize();
     if (!w.from) n.addScaledVector(north, 0.18).normalize(), north.set(0, 0, 1).addScaledVector(n, -n.z).normalize(); // north is up, so the bands of a giant lie level
-    this.pos.copy(w.C).addScaledVector(n, w.R * (w.rings ? 4.4 : 2.5)); const ahead = _d.copy(n).negate().addScaledVector(north, w.rings ? 0.10 : 0.24).normalize(); this.q.setFromRotationMatrix(_m.lookAt(new V3(), ahead, north)); this.axes(); this.at = w; this.sh = null; this.auto = null; this.landed = false; this.throttle = 0; this.speed = w.R * 0.16; this.heat = this.glow = 0; this.alt = w.altitude(this.pos); this.lookX = this.lookY = 0; this.snapCamera(); },
+    this.pos.copy(w.C).addScaledVector(n, w.R * (w.small ? 6.5 : w.rings ? 4.4 : 2.5)); const ahead = _d.copy(n).negate().addScaledVector(north, w.rings ? 0.10 : 0.24).normalize(); this.q.setFromRotationMatrix(_m.lookAt(new V3(), ahead, north)); this.axes(); this.at = w; this.sh = null; this.auto = null; this.landed = false; this.throttle = 0; this.speed = w.R * 0.16; this.heat = this.glow = 0; this.alt = w.altitude(this.pos); this.lookX = this.lookY = 0; this.snapCamera(); },
   /** turn towards a point, for the jump */
-  turnTo(p, dt, rate = 2.2) { const d = _a.copy(p).sub(this.pos).normalize(), rel = _b.copy(this.at.C).sub(this.pos), along = rel.dot(d); if (along > 0 && rel.lengthSq() - along * along < (this.at.R * 1.02) ** 2) d.addScaledVector(rel.normalize(), -1.2).normalize(); const a = Math.acos(clamp(this.f.dot(d), -1, 1)); if (a > 1e-4) { if (a > 3.1) _q.setFromAxisAngle(this.u, 1); else _q.setFromUnitVectors(this.f, d); _q2.identity().slerp(_q, Math.min(1, dt * rate / a)); this.q.premultiply(_q2).normalize(); this.axes(); } return a; },
+  turnTo(p, dt, rate = 2.2, clear = true) { const d = _a.copy(p).sub(this.pos).normalize(), rel = _b.copy(this.at.C).sub(this.pos), along = rel.dot(d); if (clear && along > 0 && rel.lengthSq() - along * along < (this.at.R * 1.02) ** 2) d.addScaledVector(rel.normalize(), -1.2).normalize(); const a = Math.acos(clamp(this.f.dot(d), -1, 1)); if (a > 1e-4) { if (a > 3.1) _q.setFromAxisAngle(this.u, 1); else _q.setFromUnitVectors(this.f, d); _q2.identity().slerp(_q, Math.min(1, dt * rate / a)); this.q.premultiply(_q2).normalize(); this.axes(); } return a; },
   goal() { return WORLDS.find(w => w.name === this.auto); },
   autopilot(up, dt) {
     const alt = this.alt, elev = Math.asin(clamp(this.f.dot(up), -1, 1)), sh = this.sh;
@@ -157,7 +157,7 @@ arrive(w, spot) {
       wantElev = clamp((wantAlt - alt) / Math.max(alt * 0.9, 0.4), -1.0, 0.6);
       if (Math.abs(yaw) > 0.6 && alt < 2) wantElev = Math.max(wantElev, 0.05);
       boost = arc > 6; thr = arc < 2 ? clamp(arc / 2, 0.15, 1) : 1; { const far = Math.hypot(arc, alt), top = this.vmax(alt) * (boost ? 3 : 1); if (far > 3) thr = Math.min(thr, Math.max(0.12, far * 0.11) / top); } // on a giant it would otherwise be past the place before it had turned
-      if (arc < 0.4 + alt * 0.15 && alt < 45) this.auto = 'land';
+      if (arc < 0.4 + alt * (this.at.small ? 0.6 : 0.15) && alt < (this.at.small ? 900 : 45)) this.auto = 'land';
     }
     if (this.auto) this.throttle = thr;
     return { yaw, pitch: clamp((wantElev - elev) * 3, -1, 1), thr, boost };

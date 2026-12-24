@@ -8,6 +8,7 @@ import { makeThrust } from './thrust.js';
 import { makeEntry } from './entry.js';
 import { Lamp, hit as felt } from './skyfall.js';
 import * as Trails from './trails.js';
+import { makeCollide } from './collide.js';
 import { clone as cloneModel } from 'three/addons/utils/SkeletonUtils.js';
 import { makeCore } from './core.js';
 import { makeCutter } from './cutter.js';
@@ -252,6 +253,10 @@ const Weapons = {
   cluster(dir) { for (let i = 0; i < 8; i++) this.missile(jitter(dir, 0.085), { r: 110, dmg: 0.012, depth: 45, delay: i * 0.07, size: 24 }); },
   barrage(dir) { for (let i = 0; i < 12; i++) this.missile(jitter(dir, 0.2), { r: 150, dmg: 0.015, depth: 60, delay: i * 0.16, size: 28 }); },
   storm(dir) { for (let i = 0; i < 14; i++) later(i * 0.22, () => this.asteroid(jitter(dir, 0.3), null, rand(35, 80), 0.012)); },
+  /** another world, thrown at this one (collide.js). Thrown at itself, it would be its own twin */
+  throwmoon(dir) { if (state.phase === 'alive') smash(dir, { map: 'assets/moon_color.webp', r: 1737.4 }); },
+  throwmars(dir) { if (state.phase === 'alive') smash(dir, { map: 'assets/mars_color.webp', r: 3389.5 }); },
+  throwvenus(dir) { if (state.phase === 'alive') smash(dir, { map: 'assets/venus_color.webp', r: 6051.8 }); },
   comet(dir) { this.asteroid(dir, null, 330, 0.12); },
   moon(dir) { this.asteroid(dir, null, 900, 0.5); },
   antimatter(dir) { this.missile(dir, { col: [4, 3.4, 5], size: 70, hit: dir => impactAt(dir, 750, 0.3, 650) }); },
@@ -571,6 +576,11 @@ function update(dt, camera) {
 function blowUp() { if (state.phase === 'gone') return; state.integ = 0; state.phase = 'cracking'; crackT = 5.7; }
 const stats = () => ({ pieces: chunks ? chunks.length : 0, tris: chunks ? chunks.reduce((n, c) => n + c.nv / 3, 0) : 0, debris: debris ? debris.live : 0, cutOn: Cutter.where, ends });
 group.add(Smoke.mesh, Billow.mesh, Embers.mesh);
+const smash = makeCollide({ B, group, items, rel, eye, state, hurt, shock: (d, s, k) => shock(d, s, undefined, k), boom, Billow, Embers, Fire, orbit,
+  wound(dir, r, depth) { hitDir.copy(dir); felt(B, dir, r); Deform.add(dir, r, depth, state.t, false, true); Deform.mold(dir, Math.min(2600, r * 1.9), depth * 0.35, state.t); B.Lava.hit(dir, r, 1.3); Earth.invalidate(dir, r * 5.3 / R); Earth.scarAt(dir, r, 1, 1); Weather.hit(dir, r * 1.2); Fire.ignite(dir, r * 1.4 / R, 2, state.t); },
+  slay(dir) { hitDir.copy(dir); state.integ = 1e-6; hurt(1); } });
+/** the comet, steered into this world (comet.js). rk: its radius in true km */
+function cometHit(dir, rk) { const r = clamp(rk / B.s * 9, 380, 1450); if (shielded(dir)) { shieldHit(dir); return; } impactAt(dir, r, 0.42, r * 0.55); shock(dir, R * 3, undefined, 1.4); Fire.bleed(dir, 0.5, 2.6, state.t, { fuel: 4, sea: true, tau: 14 }); state.shake = 1.6; }
 const fixtures = new Set(group.children); // what is always there; everything else in the group belongs to a weapon or an effect
 function rebuild() {
   items.length = 0; shields.length = 0; Weapons.beam = null; // whatever is still falling, burning or flying is called off
@@ -587,5 +597,5 @@ function warmKit() {
   new Debris(kit, Earth.U.tGround, Earth.U.uSun, eye); new Dust(kit, Earth.U.uSun, eye, B.s); Core.start(kit); kit.traverse(o => { o.frustumCulled = false; }); return kit;
 }
 const warmDone = () => Core.stop(kit); // the rest stays, unseen, so the shaders are not thrown away
-return { warmKit, warmDone, group, orbit, cameraUpdate, startOrbitFrom, pick, impactAt, Weapons, showShip, pickPiece, shootPiece, burnPiece, beamPiece, update, blowUp, stats, rebuild };
+return { warmKit, warmDone, group, orbit, cameraUpdate, startOrbitFrom, pick, impactAt, cometHit, Weapons, showShip, pickPiece, shootPiece, burnPiece, beamPiece, update, blowUp, stats, rebuild };
 }

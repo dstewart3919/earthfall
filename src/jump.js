@@ -8,7 +8,7 @@ import { noiseTex } from './billow.js';
 const lerp3 = (a, b, t) => a + (b - a) * t;
 const CHARGE = 2.6, TUNNEL = 5.6, OUT = 1.9;
 /* the colour of the way to each world */
-const HUE = { earth: [0.32, 0.62, 1.0], moon: [0.62, 0.70, 0.95], mars: [1.0, 0.42, 0.20], mercury: [0.95, 0.72, 0.48], venus: [1.0, 0.74, 0.28], jupiter: [1.0, 0.58, 0.34], saturn: [1.0, 0.80, 0.48], uranus: [0.35, 0.95, 0.95], neptune: [0.28, 0.42, 1.0] };
+const HUE = { earth: [0.32, 0.62, 1.0], moon: [0.62, 0.70, 0.95], mars: [1.0, 0.42, 0.20], mercury: [0.95, 0.72, 0.48], venus: [1.0, 0.74, 0.28], jupiter: [1.0, 0.58, 0.34], saturn: [1.0, 0.80, 0.48], uranus: [0.35, 0.95, 0.95], neptune: [0.28, 0.42, 1.0], comet: [0.45, 0.90, 0.95] };
 export const Jump = {
   phase: null, t: 0, to: null, wait: null, spot: null, // wait: a world to jump to as soon as the ship is clear of the air
   U: { tN: { value: null }, uT: { value: 0 }, uIn: { value: 0 }, uOut: { value: 0 }, uAsp: { value: 1 }, uGo: { value: 0 }, uTint: { value: new THREE.Vector3(0.45, 0.6, 1) }, uFrom: { value: new THREE.Vector3(0.45, 0.6, 1) }, tBack: { value: null } },

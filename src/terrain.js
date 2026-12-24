@@ -59,7 +59,7 @@ void main(){ vUv=uv; vec3 position=position; if(uWvN>0) position+=normalize(posi
   if(uSeaOn>0.5 && aH<0.003 && aH>-0.5 && aCut<0.02) position+=normalize(position+uEyeUp)*texture2D(tSea,uv).r*6.0;   // big waves lift the sea itself
   vN=normal; vP=position; vH=aH; vCut=aCut; vBurn=aBurn; vec4 mv=modelViewMatrix*vec4(position,1.0); vDist=length(mv.xyz)*${(1 / B.s).toFixed(6)};
   vDir=normalize((modelMatrix*vec4(position,1.0)).xyz - cameraPosition + vec3(0.0)); gl_Position=projectionMatrix*mv; ` + LOG_V + `}`;
-const GROUND_GLSL = (cfg.airless ? '#define AIRLESS\n' : '') + (cfg.dusty ? '#define DUSTY\n' : '') + (cfg.hazy ? '#define HAZY\n' : '') + `#define TONE ${(cfg.tone || 1).toFixed(3)}\n` + (cfg.gas ? '#define GAS\n' : '') + (cfg.rings ? `#define RINGS\nuniform sampler2D tRing;\n#define RING0 ${cfg.rings.r0.toFixed(4)}\n#define RING1 ${cfg.rings.r1.toFixed(4)}\n` : '') + `
+const GROUND_GLSL = (cfg.airless ? '#define AIRLESS\n' : '') + (cfg.dusty ? '#define DUSTY\n' : '') + (cfg.hazy ? '#define HAZY\n' : '') + `#define TONE ${(cfg.tone || 1).toFixed(3)}\n#define FILL ${cfg.small ? 'vec3(0.34,0.42,0.48)' : 'vec3(0.010,0.012,0.016)'}\n` + (cfg.gas ? '#define GAS\n' : '') + (cfg.rings ? `#define RINGS\nuniform sampler2D tRing;\n#define RING0 ${cfg.rings.r0.toFixed(4)}\n#define RING1 ${cfg.rings.r1.toFixed(4)}\n` : '') + `
 uniform sampler2D tDay, tNight, tWater, tScar, tCity, tFire; uniform vec4 uCity; uniform vec4 uCr[${NCR}], uCrH[${NCR}]; uniform highp sampler2DArray tGround;
 ${ROCK_GLSL}
 ${GROUND_POM_GLSL}
@@ -252,7 +252,7 @@ vec3 shadeGround(vec2 uv, vec3 N, vec3 up, vec3 localP, float h, float dist, vec
   vec3 col=alb*(sunCol*max(ndl,0.0)*1.85*cs*smoothstep(-0.02,0.06,dot(up,uSun))+vec3(0.21,0.135,0.085)*day);   // the dusty sky lights the shadows
 #else
   const vec3 sunCol=vec3(1.0,0.98,0.95);
-  vec3 col=alb*(sunCol*max(ndl,0.0)*2.3*cs*smoothstep(-0.02,0.03,dot(up,uSun))+vec3(0.010,0.012,0.016)); // no air: hard light, black shadows, a trace of earthshine
+  vec3 col=alb*(sunCol*max(ndl,0.0)*2.3*cs*smoothstep(-0.02,0.03,dot(up,uSun))+FILL); // no air: hard light, black shadows, a trace of earthshine (at the comet, the light of its own bright gas)
 #endif
 #else
   // cloud shadow
