@@ -227,6 +227,7 @@ export const Post = {
     for (const p of at.Waves.pulses) { if (p.t < 0 || n > 3) continue; _w.copy(p.p).sub(at.eye).multiplyScalar(at.s).applyQuaternion(at.Q).applyMatrix4(camera.matrixWorldInverse); const behind = _w.z > -1e-3; if (behind) _w.z = -Math.max(1e-3, Math.abs(_w.z)); _w.applyMatrix4(camera.projectionMatrix); // behind you: it comes in from that side
       const x = clamp(_w.x * 0.5 + 0.5, -0.6, 1.6), y = clamp(_w.y * 0.5 + 0.5, -0.6, 1.6), g = p.t / p.life, far = Math.hypot(Math.max(x, 1 - x) * camera.aspect, Math.max(y, 1 - y)) + p.w * 2.5; // out past the furthest corner
       F.uPu.value[n].set(x, y, far * (1 - Math.pow(1 - g, 1.7)), p.w * (0.55 + 0.75 * g)); F.uPuK.value[n] = Math.min(1.25, p.k) * Math.min(1, p.t * 12) * Math.pow(1 - g, 0.8) * (behind ? 0.5 : 1); n++; }
+    if (this.ring && this.ring.k > 0.01 && n < 4) { const q = this.ring, d = q.at.distanceTo(eye); /* the blast of a star, still on its way: a ring in the sky that bends what is behind it (front.js) */ if (q.r < d * 0.985) { _w.copy(q.at).sub(eye).normalize().multiplyScalar(1e3).applyMatrix3(_n3.setFromMatrix4(camera.matrixWorldInverse)); if (_w.z < -120) { _w.applyMatrix4(camera.projectionMatrix); const a = Math.min(1.35, Math.asin(q.r / d)), s = Math.tan(a) / (2 * Math.tan(camera.fov * Math.PI / 360)); if (s > 0.012 && s < 3) { F.uPu.value[n].set(_w.x * 0.5 + 0.5, _w.y * 0.5 + 0.5, s, Math.min(0.13, 0.02 + s * 0.16)); F.uPuK.value[n++] = 0.95 * q.k * (1 - clamp((s - 1.4) / 1.4, 0, 1)); } } } }
     F.uPuN.value = n; },
   shafts(camera, fx, at) {
     const { state, Deform, Fire } = at;
@@ -283,4 +284,4 @@ export const Post = {
   }
 };
 const CAMS = ['uCamX', 'uCamY', 'uCamZ'];
-const _v = new V3(), _w = new V3(), _p = new V3(), SHAFTS = 1.05; // SHAFTS: how strong the shafts are
+const _n3 = new THREE.Matrix3(), _v = new V3(), _w = new V3(), _p = new V3(), SHAFTS = 1.05; // SHAFTS: how strong the shafts are

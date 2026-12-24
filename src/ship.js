@@ -12,10 +12,11 @@ import * as Ice from './ringrocks.js';
 import * as Belt from './belt.js';
 import * as Trails from './trails.js';
 import { Lamp } from './skyfall.js';
+import * as Glare from './glare.js';
 
 export const scene = new THREE.Scene(); // drawn after the atmosphere, so the ship is never hazed over
-const sunLight = new THREE.DirectionalLight(0xfff2e0, 3.2), fill = new THREE.HemisphereLight(0x6f8fc0, 0x20242c, 0.9);
-scene.add(sunLight, sunLight.target, fill);
+const sunLight = new THREE.DirectionalLight(0xfff2e0, 3.2), fill = new THREE.HemisphereLight(0x6f8fc0, 0x20242c, 0.9), blaze = new THREE.DirectionalLight(0xffffff, 0); /* blaze: the light of whatever burns near it */ const _bc = new V3(), _bd = new V3();
+scene.add(sunLight, sunLight.target, fill, blaze, blaze.target);
 const holder = new THREE.Group(), tilt = new THREE.Group(); holder.add(tilt); scene.add(holder);
 const M = 0.001; // model metres -> km
 
@@ -202,6 +203,7 @@ arrive(w, spot) { const sunDir = w.star || w.far ? sunNow : w.outw(w.sun, new V3
     const rel = _c.copy(this.pos).sub(w.C), b = rel.dot(sunDir), c = rel.lengthSq() - w.R * w.R, inShadow = b < 0 && b * b - c > 0 && w.state.phase !== 'gone' && !w.star && !w.far;
     { const c = w.far ? w.lamp || FAR_LIGHT : Light.col, k = Math.max(c.x, c.y, c.z, 1e-4); sunLight.color.setRGB(c.x / k, c.y / k * 0.9, c.z / k * 0.78); sunLight.intensity += ((inShadow ? 0.05 : 3.2 * Math.min(k, 2.4) * (0.02 + 0.98 * sunShare(w, w.toLocal(this.pos, _e), w.sun))) - sunLight.intensity) * 0.1; }
     sunLight.position.copy(holder.position).addScaledVector(sunDir, 10); sunLight.target.position.copy(holder.position);
+    { Glare.on(this.pos, _bc, _bd); const L = Lamp.U.uLpC.value[1], P = Lamp.U.uLpP.value[1]; if (L.z > 0) { _d.set(P.x, P.y, P.z).add(eye).sub(this.pos); const E = 1 / (_d.lengthSq() + P.w); if (L.x * E > _bc.x) { _bc.copy(L).multiplyScalar(E); _bd.copy(_d).normalize(); } } const m = Math.max(_bc.x, _bc.y, _bc.z); blaze.intensity = Math.min(1.5, m) * 3.2; if (m > 0) blaze.color.setRGB(_bc.x / m, _bc.y / m, _bc.z / m); blaze.position.copy(holder.position).addScaledVector(_bd, 10); blaze.target.position.copy(holder.position); }
     fill.intensity = this.alt < 60 ? 0.9 : 0.35; fill.color.setHex(0x6f8fc0); fill.groundColor.setHex(0x20242c); if (w.name === 'pulsar') { fill.intensity = 0.30 + 0.35 * w.beat; fill.color.setRGB(0.40, 0.45, 1); fill.groundColor.setRGB(0.18, 0.12, 0.35); } else if (w.far) { fill.intensity = 1.5; fill.color.setRGB(0.95, 0.42, 0.40); fill.groundColor.setRGB(0.20, 0.42, 0.50); } if (w.star && w.state.phase === 'alive') { const k = 1 - sstep(2e5, 4e6, this.alt); fill.intensity = 0.35 + 2.4 * k; fill.color.setRGB(0.44 + 0.5 * k, 0.56 - 0.2 * k, 0.75 - 0.65 * k); fill.groundColor.setRGB(0.13 + 0.85 * k, 0.14 + 0.2 * k, 0.17 - 0.1 * k); } if (Jump.on) { const g = Jump.glow; fill.intensity = 0.35 + 2.6 * g.k; fill.color.setRGB(0.3 + g.r, 0.3 + g.g, 0.3 + g.b); fill.groundColor.setRGB(g.r * 0.8, g.g * 0.8, g.b * 0.8); sunLight.intensity *= 1 - 0.9 * Math.min(1, g.k); } // in the tunnel its light is all there is
   },
   /** put the model where the ship is, relative to the camera (call after the camera has moved) */

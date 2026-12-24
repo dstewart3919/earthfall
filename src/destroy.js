@@ -10,6 +10,7 @@ import { Lamp, hit as felt } from './skyfall.js';
 import * as Trails from './trails.js';
 import { makeCollide } from './collide.js';
 import { makeSlice } from './slice.js';
+import { soften } from './gasfx.js';
 import { clone as cloneModel } from 'three/addons/utils/SkeletonUtils.js';
 import { makeCore } from './core.js';
 import { makeCutter } from './cutter.js';
@@ -93,12 +94,13 @@ function beamEnd(from, dir) {
 /** can a beam get from a to b without going through ground? */
 function clearWay(a, b) { const len = a.distanceTo(b); for (let i = 1; i <= 34; i++) { const back = 40 + (i / 34) ** 1.6 * Math.min(len, R * 2.2); if (back >= len) break; _be.copy(b).lerp(a, back / len); const l = _be.length(); if (l > TOP) continue; if (Deform.inTunnel(_be) >= 0) continue; if (l < R + Earth.groundAt(_be.divideScalar(l)) - 25) return false; } return true; }
 const _be = new V3(), _bf = new V3();
+const HOMEW = B; // in the beams, B is the beam
 let lift = 1; // how far below the eye a held beam starts: closer in when the rim of a deep hole is in the way
 
 const HEALTH = 5; // how much punishment the planet takes (1 = the old amount)
 // fire eats the ground (fire.js) and the one deformation record hands that to the terrain and the ship
-Deform.extra = (x, y, z, lo, la) => Fire.meltAt(x, y, z, lo, la);
-Fire.onMelt = (dir, ang) => { Deform.melted = true; Deform.maxCut = Math.max(Deform.maxCut, 120); Earth.invalidate(_a.set(dir.x, dir.y, dir.z), ang); };
+if (!B.gas) Deform.extra = (x, y, z, lo, la) => Fire.meltAt(x, y, z, lo, la);
+if (B.gas) soften(B); else Fire.onMelt = (dir, ang) => { Deform.melted = true; Deform.maxCut = Math.max(Deform.maxCut, 120); Earth.invalidate(_a.set(dir.x, dir.y, dir.z), ang); };
 function hurt(amount) { if (state.phase !== 'alive') return; state.integ = Math.max(0, state.integ - amount / HEALTH); if (state.integ < 1e-6) { state.integ = 0; state.phase = 'cracking'; crackT = -(ignite = 5.2 * (1 - 0.5 * Math.min(1, Fire.burning))); Fire.eat = false; if (!plan) planFracture(); } }
 /** a shockwave over the ground (waves.js): size is how far it runs, km. from: where it starts. k: how strong */
 function shock(dir, size, col = [1, 0.42, 0.1], k = 0.8, from = size * 0.1) { B.Waves.hit(dir, from / R, Math.min(3.0, size / R), k, col, 1); }
@@ -122,7 +124,8 @@ function impactAt(dir, radiusKm, damage, depthKm = radiusKm * 0.2, gouge = false
   else if (radiusKm > 25) Fire.bleed(at, radiusKm * 1.3 / R, 0.05 + radiusKm * 3.6 / R, state.t, { fuel: 1.5 + radiusKm / 400, tau: 5 + radiusKm / 130 }); // from there it bleeds outwards, further the bigger the hit
   if (radiusKm > 30) { Earth.scarAt(dir, radiusKm, 1, 1); Earth.scarAt(dir, radiusKm * 2.2, 0.35, 0.5); } // the orbit-scale mark
   fireball(dir, radiusKm * 1.3); shock(dir, gouge ? R * 3 : radiusKm * 9, undefined, gouge ? 1.3 : clamp(0.45 + radiusKm / 700, 0, 1.1), radiusKm * 0.8); Weather.hit(dir, radiusKm); boom(dir, radiusKm);
-  if (radiusKm > 30 && state.phase === 'alive') { const D = rubble(), n = Math.min(MOBILE ? 14 : 26, 6 + radiusKm / 25); // blocks of crust thrown out of the hole
+  if (B.gas) { for (let k = 0; k < 14; k++) { const d = _b.randomDirection().addScaledVector(dir, 0.9).normalize(); Billow.add(_a.copy(gnd(dir)).addScaledVector(d, radiusKm * 0.5), _e.copy(d).multiplyScalar(rand(160, 620)), radiusKm * 0.12, radiusKm * rand(0.25, 0.6), rand(1.6, 3.6), rand(0.35, 0.9), 1.1, rand(0.5, 1.3)); } }
+  else if (radiusKm > 30 && state.phase === 'alive') { const D = rubble(), n = Math.min(MOBILE ? 14 : 26, 6 + radiusKm / 25); // blocks of crust thrown out of the hole
     for (let k = 0; k < n; k++) { const d = _b.randomDirection().addScaledVector(dir, 1.1).normalize(); D.spawn(_a.copy(dir).multiplyScalar(R + 20 + Math.max(-R * 0.9, Earth.groundAt(dir))).addScaledVector(d, radiusKm * 0.5), _e.copy(d).multiplyScalar(rand(90, 330)), Math.min(210, radiusKm * rand(0.07, 0.24)), 1); } }
   const near = clamp(1 - (eye.distanceTo(gnd(dir)) - radiusKm) / (radiusKm * 40 + 200), 0, 1); // how much the camera feels it
   state.shake = Math.max(state.shake, 0.7 * near); hurt(damage);
@@ -236,6 +239,7 @@ const Weapons = {
     const from = start(lift).clone(), hit = stopped ? dir.clone().multiplyScalar(SHIELD_R) : beamEnd(from, dir);
     const bw = (30 + 8 * Math.sin(state.t * 50)) * K.w; if (!stopped) hit.addScaledVector(_a.copy(hit).sub(from).normalize(), bw * 4); const d = hit.clone().sub(from), len = d.length(); /* it runs on a little under the ground, so the ground itself cuts it off */ B.position.copy(from).addScaledVector(d, 0.5).sub(eye); B.quaternion.setFromUnitVectors(new V3(0, 1, 0), d.normalize()); B.scale.set(bw, len, bw);
     if (state.phase === 'gone') return; if (stopped) { if (Math.random() < dt * 8) shieldHit(dir); return; }
+    { const s = 420 * HOMEW.s * K.w, c = K.col, m = Math.max(...c); Lamp.sky(HOMEW.toWorld(_a.copy(dir).multiplyScalar(floor.length() + 260 * K.w), new V3()), 1.5 * s * s * (0.85 + 0.15 * Math.sin(state.t * 47)), s * 0.55, [c[0] / m, c[1] / m, c[2] / m]); } // it lights the land in its own colour
     hitDir.copy(dir); if (Math.random() < dt * 5) shock(dir, K.r * 3.3, K.col.map(v => v / 7), 0.35);
     if (K.dig) { const c = Deform.bore(dir, K.r, K.dig * dt, state.t); if (c.through && !c.tube) { c.tube = true; Earth.addTunnel(c); } }
     if (!K.cold && (this.meltT = (this.meltT || 0) - dt) < 0) { this.meltT = 0.4; Lava.hit(dir, K.r * 1.6, 0.8); Fire.bleed(dir, K.fire, K.fire * 2.4, state.t, { fuel: 1.6, tau: 6 }); }
@@ -331,7 +335,7 @@ const Weapons = {
         else { hitDir.copy(dir); const c = Deform.drill(o, d, RHO, s1, state.t); c.core = core ? Core.CORE_R : 0; tube = Earth.addTunnel(c); if (core) Earth.capTunnel(tube, Core.view()); Earth.reachTunnel(tube, s0); mouth(entry.clone().normalize(), false); state.shake = Math.max(state.shake, 0.6); hurt(0.5); } }
       lay(beams[0], from, tube ? entry : hit, w, 1.6 * fade);
       if (tube) { if (!done) { Earth.reachTunnel(tube, front); state.shake = Math.max(state.shake, 0.3); } lay(beams[1], entry, at(cut < 1 ? front : core ? s1 : -s0 + R * 5 * Math.min(1, (t - CHARGE - CUT) * 4)), w * 0.8, 1.6 * fade);
-        if (cut >= 1 && !done) { done = true; Earth.reachTunnel(tube, core ? s1 : 1e8); if (!core) mouth(at(-s0).normalize(), true); } }
+        if (cut >= 1 && !done) { done = true; if (B.gas) { const T = tube, m0 = entry.clone().normalize(), m1 = at(-s0).clone().normalize(); later(6, () => { Earth.closeTunnel(T); B.Gas.hit(m0, RHO * 1.6, 700); if (!core) B.Gas.hit(m1, RHO * 1.6, 700); }); } Earth.reachTunnel(tube, core ? s1 : 1e8); if (!core) mouth(at(-s0).normalize(), true); } }
       if (fade <= 0) { beams.forEach(m => { group.remove(m); m.material.dispose(); }); return false; } } });
   },
   cracker(dir) {
@@ -528,7 +532,7 @@ function shedEmbers(dt) {
 function update(dt, camera) {
   state.shake = Math.max(0, state.shake - dt * 1.2);
   for (let i = items.length - 1; i >= 0; i--) if (items[i].update(dt) === false) items.splice(i, 1);
-  light.position.copy(B.sun).multiplyScalar(10); Core.tick(dt); B.Waves.update(dt); Earth.coolScars(dt); Earth.setHeat(Deform.list, state.t); if (state.phase !== 'gone') Fire.update(dt, state.t); else Fire.fade(dt); Billow.update(dt, camera); Embers.update(dt, state.t, innerHeight * Math.min(devicePixelRatio, 1.5) * 0.5 * camera.projectionMatrix.elements[5] * B.s); if (state.phase === 'alive') flooding = Deform.flood(dt); if (flooding) for (const c of flooding) Earth.invalidate(_a.set(c.x, c.y, c.z), c.a * 2.2);
+  light.position.copy(B.sun).multiplyScalar(10); Core.tick(dt); B.Waves.update(dt); if (B.Gas) B.Gas.update(dt); Earth.coolScars(dt); Earth.setHeat(Deform.list, state.t); if (state.phase !== 'gone') Fire.update(dt, state.t); else Fire.fade(dt); Billow.update(dt, camera); Embers.update(dt, state.t, innerHeight * Math.min(devicePixelRatio, 1.5) * 0.5 * camera.projectionMatrix.elements[5] * B.s); if (state.phase === 'alive') flooding = Deform.flood(dt); if (flooding) for (const c of flooding) Earth.invalidate(_a.set(c.x, c.y, c.z), c.a * 2.2);
   for (const c of group.children) if (c.material && c.material.userData.late) c.layers.set(LATE.LAYER);
   Smoke.update(dt, camera, innerHeight * Math.min(devicePixelRatio, 1.5), flooding); flooding = null; if (debris && state.phase !== 'gone') debris.update(dt, 4e8, groundR); // rubble thrown up by impacts falls back
   if (state.phase === 'cracking') {

@@ -14,6 +14,7 @@ import { makeJobs } from './groundjobs.js';
 import { squash } from './squash.js';
 import { NOISE_GLSL, tNz } from './noise.js';
 import { CUT_GLSL, cutUniforms } from './slice.js';
+import { GAS_GLSL, GAS_SWIRL, gasUniforms, makeGas } from './gasfx.js';
 import { Lamp, LAMP_GLSL } from './skyfall.js';
 import { U as STORM, STORM_GLSL, BOLT_GLSL } from './storms.js';
 import { R, HEIGHT_EXAG, MOBILE, V3, sunDir, clamp, loadImage, imagePixels, LOG_PARS_V, LOG_V, LOG_PARS_F, LOG_F } from './world.js';
@@ -34,7 +35,7 @@ function setMap(e, w, h) { E = e; H.setMap(e, w, h); Jobs.map({ airless: cfg.air
 const _g = new V3();
 let surface = null; // set while live map tiles are showing: the ground comes from them instead
 function setSurface(fn) { surface = fn; }
-function groundAt(dir) { return surface ? surface(dir) : heightAt(dir.x, dir.y, dir.z, 0.008); }
+function groundAt(dir) { return surface ? surface(dir) : heightAt(dir.x, dir.y, dir.z, 0.008) + (B.Gas && B.Gas.busy ? B.Gas.heightAt(dir.x, dir.y, dir.z) : 0); }
 /** height of point p (world) above the terrain */
 function altitude(p) { const r = p.length(), wall = r < R + 60 ? Deform.inTunnel(p) : -1; if (wall >= 0) return wall; _g.copy(p).divideScalar(r); return r - R - groundAt(_g); }
 
@@ -42,7 +43,7 @@ function altitude(p) { const r = p.length(), wall = r < R + 60 ? Deform.inTunnel
 const NCR = 12;
 const scar = document.createElement('canvas'); scar.width = 1024; scar.height = 512;
 const scarCtx = scar.getContext('2d');
-const U = { tNz, ...cutUniforms(), ...Lamp.U, ...STORM, uFireOn: { value: 0 },
+const U = { tNz, ...(cfg.gas ? gasUniforms() : {}), ...cutUniforms(), ...Lamp.U, ...STORM, uFireOn: { value: 0 },
   tDay: { value: null }, ...B.Waves.U, ...B.Lava.U, ...B.Sea.U, tNight: { value: null }, tRing: { value: null }, tWater: { value: null }, tCloudMap: { value: null }, ...W, tGround: { value: null }, tRock,
   tScar: { value: new THREE.CanvasTexture(scar) }, tCity: { value: null },
   // New York inset (NASA HLS, 30 m): centre longitude, half width (radians), centre and half height in Mercator y
@@ -60,7 +61,8 @@ const VERT = LOG_PARS_V + `
 attribute float aH, aCut, aBurn; varying vec2 vUv; varying vec3 vN, vP, vDir; varying float vH, vDist, vCut, vBurn; uniform vec3 uEyeUp;
 ${SEA_GLSL}
 ${WAVE_V}
-void main(){ vUv=uv; vec3 position=position; if(uWvN>0) position+=normalize(position+uEyeUp)*waveLift(normalize(position+uEyeUp))*clamp(length((modelViewMatrix*vec4(position,1.0)).xyz)*${(1 / B.s).toFixed(6)}/2500.0,0.0,1.0);   // the swell of a shockwave, not under your nose
+${cfg.gas ? GAS_GLSL : ''}
+void main(){ vUv=uv; vec3 position=position; ${cfg.gas ? 'if(uGsN>0){ vec3 u=normalize(position+uEyeUp); float g=gasH(u); position+=u*g; }' : ''} if(uWvN>0) position+=normalize(position+uEyeUp)*waveLift(normalize(position+uEyeUp))*clamp(length((modelViewMatrix*vec4(position,1.0)).xyz)*${(1 / B.s).toFixed(6)}/2500.0,0.0,1.0);   // the swell of a shockwave, not under your nose
   if(uSeaOn>0.5 && aH<0.003 && aH>-0.5 && aCut<0.02) position+=normalize(position+uEyeUp)*texture2D(tSea,uv).r*6.0;   // big waves lift the sea itself
   vN=normal; vP=position; vH=aH; vCut=aCut; vBurn=aBurn; vec4 mv=modelViewMatrix*vec4(position,1.0); vDist=length(mv.xyz)*${(1 / B.s).toFixed(6)};
   vDir=normalize(((modelMatrix*vec4(position,1.0)).xyz-cameraPosition)*mat3(modelMatrix)); gl_Position=projectionMatrix*mv; ` + LOG_V + `}`;
@@ -115,6 +117,8 @@ ${STORM_GLSL}
 #endif
 #ifdef GAS
 ${BOLT_GLSL}
+${GAS_GLSL}
+${GAS_SWIRL}
 #endif
 float gShade=1.0;                    // shadow of other pieces of the planet, set by the pieces' own shader
 // Each layer of the fire is turned its own way, so the square grid the noise is made on never shows
@@ -127,7 +131,10 @@ vec3 shadeGround(vec2 uv, vec3 N, vec3 up, vec3 localP, float h, float dist, vec
 #ifdef GAS
   // bands sliding past each other: the map is carried along by winds that change with latitude, two copies half a cycle apart fading into each other, with curls where the winds shear
   vec3 sat; { float la=up.z, jet=(sin(la*31.0)*0.6+sin(la*17.0+1.3)*0.4)*0.020*(1.0-la*la), f0=fract(uTime/70.0), f1=fract(uTime/70.0+0.5); vec3 cu=vno4(up*vec3(9.0,9.0,26.0)).xyz-0.5, cv=vno4(up*vec3(38.0,38.0,90.0)+cu*2.0).xyz-0.5; vec2 cur=(cu.xy*0.006+cv.xy*0.0024)*vec2(1.0,0.45);
-    vec2 u0=uv+vec2(jet*(f0-0.5),0.0)+cur*(f0-0.5)*2.0, u1=uv+vec2(jet*(f1-0.5),0.0)+cur*(f1-0.5)*2.0; sat=mix(texture(tDay,u0).rgb,texture(tDay,u1).rgb,abs(f0*2.0-1.0)); sat=pow(sat,vec3(2.2));
+    vec2 u0=uv+vec2(jet*(f0-0.5),0.0)+cur*(f0-0.5)*2.0, u1=uv+vec2(jet*(f1-0.5),0.0)+cur*(f1-0.5)*2.0; sat=mix(texture(tDay,u0).rgb,texture(tDay,u1).rgb,abs(f0*2.0-1.0));
+    if(uGsN>0){ float st, kp; vec3 u2=gasTurn(up,uTime,st,kp); if(kp>0.003){ vec2 du=vec2((atan(u2.y,u2.x)-atan(up.y,up.x))/6.2831853,(asin(clamp(u2.z,-1.0,1.0))-asin(clamp(up.z,-1.0,1.0)))/3.14159265); du.x-=floor(du.x+0.5); vec3 tw=mix(texture(tDay,u0+du).rgb,texture(tDay,u1+du).rgb,abs(f0*2.0-1.0)); sat=mix(sat,tw,min(kp*1.3,1.0)); sat*=mix(vec3(1.0),vec3(0.30,0.20,0.15),st*0.88); }
+      float e=0.004; vec3 g1=normalize(cross(up,abs(up.z)<0.9 ? vec3(0.0,0.0,1.0) : vec3(1.0,0.0,0.0))), g2=cross(up,g1); float h0=gasH(up), hx=(gasH(normalize(up+g1*e))-h0)/(e*${R}.0), hy=(gasH(normalize(up+g2*e))-h0)/(e*${R}.0); N=normalize(N-g1*hx*4.5-g2*hy*4.5); sat*=clamp(1.0+h0*0.0026,0.72,1.35); cut=max(cut,-h0-105.0); }
+    sat=pow(sat,vec3(2.2));
     float cl=1.0-smoothstep(1500.0,9000.0,dist); if(cl>0.0){ vec3 q=up*vec3(1.0,1.0,2.6); float a=vno(q*420.0+cv*3.0), b=vno(q*1500.0+a*2.0), c=1.0-abs(vno(q*160.0+cu*4.0)*2.0-1.0); sat*=mix(vec3(1.0),mix(vec3(0.46,0.36,0.28),vec3(1.16,1.12,1.08),smoothstep(0.25,0.95,0.42*a+0.24*b+0.42*c*c)),cl*0.8); } float nr=1.0-smoothstep(20.0,400.0,dist); if(nr>0.0){ vec3 q=(localP+uOff); float a=vno(q*0.25+uTime*0.01), b=vno(q*0.9+a*2.0); sat*=mix(vec3(1.0),mix(vec3(0.62,0.54,0.46),vec3(1.12),smoothstep(0.25,0.75,a*0.65+b*0.35)),nr); } }
   float water=0.0;
 #else
@@ -269,7 +276,7 @@ vec3 shadeGround(vec2 uv, vec3 N, vec3 up, vec3 localP, float h, float dist, vec
   { float t=-up.z/(abs(uSun.z)<1e-3 ? 1e-3 : uSun.z); if(t>0.0){ float r=length(up+uSun*t); if(r>RING0 && r<RING1) cs*=1.0-0.86*texture(tRing,vec2((r-RING0)/(RING1-RING0),0.5)).a; } }   // the rings' shadow
 #endif
 #ifdef GAS
-  vec3 sunCol=vec3(1.0,0.97,0.93)*sL; float wr=max(dot(normalize(mix(n,up,0.35)),uSun)*0.86+0.14,0.0);
+  vec3 sunCol=vec3(1.0,0.97,0.93)*sL; float wr=max(dot(normalize(mix(n,up,uGsN>0 ? 0.12 : 0.35)),uSun)*0.86+0.14,0.0);
   vec3 col=alb*(sunCol*wr*1.25*cs*smoothstep(-0.10,0.10,dot(up,uSun))+vec3(0.055,0.06,0.07)*day);
 #elif defined(HAZY)
   vec3 sunCol=vec3(1.0,0.74,0.48)*sL; float hz=smoothstep(-0.15,0.35,dot(up,uSun));
@@ -326,11 +333,12 @@ vec3 shadeGround(vec2 uv, vec3 N, vec3 up, vec3 localP, float h, float dist, vec
   float night=max(1.0-smoothstep(-0.15,0.05,dot(up,uSun)),1.0-smoothstep(0.04,0.30,sA));
   { float nl=pow(texture(tNight,uv).r,1.6)*night*(1.0-iceK), cl=1.0-smoothstep(40.0,400.0,dist); if(cl>0.0 && nl>0.003){ vec3 q=localP+uOff; float d1=vno(q*7.0), d2=vno(q*23.0+3.0), st=max(1.0-abs(vno(q*2.3)*2.0-1.0)*9.0,0.0)*0.35; nl=mix(nl,nl*(0.012+0.75*pow(d2,7.0)*(1.0-smoothstep(2.0,40.0,dist))+0.22*pow(d1,4.0)+0.10*st),cl)*step(water,0.5); } col+=vec3(1.0,0.72,0.38)*nl*1.6; }   // close up they break into streets and windows
 #endif
-  if(uLpC[0].b>0.0 || uLpC[1].b>0.0) col+=mix(alb,vec3(0.05,0.07,0.09),water)*lamps(uTurn*(-V*dist*${B.s.toFixed(6)}),uTurn*n);   // the ship's engines and burning meteors light the land
+  if(uLpC[0].b>0.0 || uLpC[1].b>0.0 || uLpC[2].b>0.0) col+=mix(alb,vec3(0.05,0.07,0.09),water)*lamps(uTurn*(-V*dist*${B.s.toFixed(6)}),uTurn*n);   // the ship's engines and burning meteors light the land
 #if defined(DUSTY) && !defined(HAZY)
   { float far=smoothstep(60.0,700.0,dist); if(far>0.0){ vec3 q=up*vec3(9.0,9.0,12.0); float a=vno(q+vec3(uTime*0.02,0.0,0.0)), b=vno(q*4.3+a*2.5-vec3(0.0,uTime*0.05,0.0)), e=vno(q*17.0+b*2.0+uTime*0.04); float s=stormAt(up,(a-0.5)*0.75+(b-0.5)*0.35)*(1.0-uTe.w); if(s>0.0){ float puff=0.45+0.55*b+0.35*(e-0.5); col=mix(col,vec3(0.62,0.40,0.235)*(sunCol*max(dot(up,uSun)+0.10*(b-e),0.0)*1.15+vec3(0.02))*(0.30+1.05*puff),clamp(s*(0.62+0.9*puff),0.0,0.97)*far); } } }   // a dust storm from above
 #endif
 #ifdef GAS
+  if(cut>60.0){ float dp=cut/${R}.0, a=vno(up*19.0+vec3(0.0,uTime*0.05,uTime*0.03)), b=1.0-abs(vno(up*52.0+a*4.0-uTime*0.06)*2.0-1.0), k=smoothstep(0.035,0.30,dp)*(0.10+1.25*a*a*b); emit(col,mix(vec3(0.75,0.10,0.012),vec3(2.1,0.80,0.15),min(k*1.3,1.0))*k*1.5); }   // the heat of the deep, shining up through the pit
   for(int i=0;i<2;i++) if(uBolt[i].w>0.004){ float d=length(up-uBolt[i].xyz); col+=vec3(0.75,0.80,1.0)*uBolt[i].w*(exp(-d*d*1500.0)*1.8+exp(-d*d*130.0)*0.4)*(0.4+1.2*vno(up*90.0))*(1.0-0.85*day); }
 #endif
   if(molten>0.0){ float m1=vno(up*26.0+vec3(0.0,uTime*0.05,0.0)), m2=1.0-abs(vno(up*60.0+m1*3.0-uTime*0.08)*2.0-1.0), mh=clamp(0.25+0.55*m1+0.55*m2*m2-0.2*vno(up*170.0),0.0,1.2); emit(col,mix(vec3(0.55,0.05,0.005),vec3(2.6,0.95,0.13),mh*mh)*molten); }
@@ -397,7 +405,7 @@ class Node {
     this.children = null; this.mesh = null; this.queued = false; this.job = 0; // job: the number of the work under way for it in the worker
     this.dir = this.point(a + this.size / 2, b + this.size / 2, new V3());
     this.width = (R * Math.PI / 2) / (1 << level); // approximate edge length in km
-    this.center = this.dir.clone().multiplyScalar(R + (E ? groundAt(this.dir) : 0));
+    this.center = this.dir.clone().multiplyScalar(R + (E ? (cfg.gas ? heightAt(this.dir.x, this.dir.y, this.dir.z, 0.008) : groundAt(this.dir)) : 0));
   }
   point(a, b, out) { const [n, u, v] = FACES[this.face]; return out.set(n[0] + a * u[0] + b * v[0], n[1] + a * u[1] + b * v[1], n[2] + a * u[2] + b * v[2]).normalize(); }
   get order() { return { face: this.face, a: this.a, b: this.b, size: this.size, width: this.width, C: this.center.toArray(), dir: this.dir.toArray() }; }
@@ -409,7 +417,7 @@ class Node {
   drop() { const g = this.mesh.geometry; g.setIndex(null); g.dispose(); } // the shared list must outlive it
   take(p) {
     const C = this.center, geo = new THREE.BufferGeometry(), put = (k, a, n) => geo.setAttribute(k, new THREE.BufferAttribute(a, n)); put('position', p.pos, 3); put('normal', p.nor, 3); put('uv', p.uv, 2); put('aH', p.aH, 1); put('aCut', p.aCut, 1); put('aBurn', p.aBurn, 1);
-    geo.setIndex(index); geo.boundingSphere = new THREE.Sphere(new V3(), p.far);
+    geo.setIndex(index); geo.boundingSphere = new THREE.Sphere(new V3(), p.far + (cfg.gas ? 2400 : 0)); // a giant's clouds heave (gasfx.js)
     if (this.mesh) { this.drop(); this.mesh.geometry = geo; return; } // rebuilt after the ground changed
     const m = this.mesh = new THREE.Mesh(geo, material); m.matrixAutoUpdate = false; m.visible = false;
     const off = new V3(((C.x % P) + P) % P, ((C.y % P) + P) % P, ((C.z % P) + P) % P), up = C.clone();
@@ -422,8 +430,9 @@ class Node {
 let roots = [], queue = [], asked = 0, sync = false; const done = [], AHEAD = 30; // done: patches back from the worker. AHEAD: how many it is given at a time
 const stats = { patches: 0, building: 0 };
 
+const lodEye = new V3();
 function visit(n, eyeLen, eyeDirV) {
-  const d = _a.subVectors(n.center, eye).length();
+  const d = _a.subVectors(n.center, lodEye).length();
   // behind the horizon? (angle between patch and camera vs how far the camera can see)
   const ang = Math.acos(clamp(n.dir.dot(eyeDirV), -1, 1)), horizon = Math.acos(clamp((R - Deform.maxCut) / (eyeLen + 2), 0, 1)) + (Deform.maxCut > 1 ? Math.acos(1 - Deform.maxCut / R) : 0) + (B.cut ? 0.6 : 0.035) + (n.width * 0.8) / R;
   const hidden = n.level > 1 && ang > horizon + 0.05;
@@ -438,6 +447,7 @@ function visit(n, eyeLen, eyeDirV) {
   } else if (n.children) { n.children.forEach(c => c.dispose()); n.children = null; }
   if (n.mesh) { n.mesh.visible = !hidden; n.mesh.position.subVectors(n.center, eye); n.mesh.updateMatrix(); n.mesh.matrixWorldNeedsUpdate = true; if (!hidden) stats.patches++; }
 }
+if (cfg.gas) B.Gas = makeGas(U);
 let zoomed = 1; const _fw = new V3(), _ed = new V3(), _mt = new THREE.Matrix4();
 /** is the ground in view as fine as it should be? */
 const ready = () => !queue.length && !Jobs.busy;
@@ -449,7 +459,8 @@ function update(budgetMs = 5) {
   if (!group.visible) return;
   stats.patches = 0; let came = 0;
   { const t0 = performance.now(); while (done.length && (sync || came < 2 || performance.now() - t0 < 2.5)) { const [n, p, job] = done.shift(); if (n.gone || n.job !== job) continue; n.job = 0; n.take(p); came++; } } // back from the worker: in before the walk, so the next level down is asked for straight away
-  const el = eye.length(); _ed.copy(eye).divideScalar(el); zoomed = state.zoom; if (zoomed > 1.3) B.inw(state.look, _fw);
+  lodEye.copy(eye); if (B.Gas && B.Gas.busy) { _ed.copy(eye).normalize(); lodEye.addScaledVector(_ed, -B.Gas.heightAt(_ed.x, _ed.y, _ed.z)); } /* down in a pit, the clouds under you are as near as ever */
+  const el = lodEye.length(); _ed.copy(eye).divideScalar(el); zoomed = state.zoom; if (zoomed > 1.3) B.inw(state.look, _fw);
   for (const r of roots) visit(r, el, _ed);
   // the most urgent missing patches first: from the worker if there is one, or here, within the time budget
   queue = queue.filter(n => !n.gone && (!n.parent || (n.parent.children && n.parent.children.includes(n))) && (!n.mesh || n.dirty));
@@ -528,11 +539,13 @@ function setHeat(craters, now) {
   for (let i = 0; i < NCR; i++) { const o = hot[i]; if (o) { U.uCr.value[i].set(o.c.x, o.c.y, o.c.z, o.c.a); U.uCrH.value[i].x = o.h; } else U.uCrH.value[i].x = 0; }
 }
 /** put the planet back as it was */
-function restore() { Fire.reset(); B.Waves.clear(); B.Lava.clear(); B.Sea.clear(); Deform.clear(); tubes.children.forEach(m => m.geometry.dispose()); tubes.clear(); slots.fill(null); nextTun = 0; U.uTun.value.forEach(v => v.set(0, 0, 0, 0)); U.uTunO.value.forEach(v => v.set(0, 0, 0, 1e9)); resetScars(); roots.forEach(r => r.dispose()); queue = []; roots = FACES.map((_, f) => new Node(f, 0, -1, -1, null)); roots.forEach(r => r.build()); setHeat([], 0); }
+/** let a shaft close behind the drill */
+function closeTunnel(m) { const c = m.userData.c; if (slots[c.slot] !== m) return; slots[c.slot] = null; Deform.tunnels = Deform.tunnels.filter(q => q !== c); for (const q of [m, m.userData.cap]) if (q) { tubes.remove(q); q.geometry.dispose(); } U.uTun.value[c.slot].set(0, 0, 0, 0); U.uTunO.value[c.slot].set(0, 0, 0, 1e9); }
+function restore() { if (B.Gas) B.Gas.clear(); Fire.reset(); B.Waves.clear(); B.Lava.clear(); B.Sea.clear(); Deform.clear(); tubes.children.forEach(m => m.geometry.dispose()); tubes.clear(); slots.fill(null); nextTun = 0; U.uTun.value.forEach(v => v.set(0, 0, 0, 0)); U.uTunO.value.forEach(v => v.set(0, 0, 0, 1e9)); resetScars(); roots.forEach(r => r.dispose()); queue = []; roots = FACES.map((_, f) => new Node(f, 0, -1, -1, null)); roots.forEach(r => r.build()); setHeat([], 0); }
 
 /* ---------- damage ---------- */
 /** molten (blue channel): this is a fissure, open to the melt below */
-function scarAt(dir, radiusKm, heat = 1, scorch = 1, molten = 0) {
+function scarAt(dir, radiusKm, heat = 1, scorch = 1, molten = 0) { if (cfg.gas && state.phase !== 'cracking') return; // cloud does not char
   const u = (Math.atan2(dir.y, dir.x) / (2 * Math.PI) + 0.5) * scar.width, v = (0.5 - Math.asin(clamp(dir.z, -1, 1)) / Math.PI) * scar.height;
   const ry = (radiusKm / (Math.PI * R)) * scar.height, rx = ry / Math.max(0.15, Math.sqrt(1 - dir.z * dir.z));
   scarCtx.globalCompositeOperation = 'lighter';
@@ -563,9 +576,9 @@ async function initMoon(onProgress, renderer) {
 /* rings: a flat sheet round the equator, lit through and through, dark where the planet's shadow falls. Close up it breaks into grains */
 let extra = null;
 async function makeRings() { const r = cfg.rings, t = await new THREE.TextureLoader().loadAsync(r.map); t.generateMipmaps = false; t.minFilter = THREE.LinearFilter; U.tRing.value = t; const g = new THREE.RingGeometry(r.r0 * R, r.r1 * R, 180, 12);
-  const m = new THREE.Mesh(g, new THREE.ShaderMaterial({ uniforms: { tRing: U.tRing, uSun: U.uSun, uEyeL: { value: worldEye }, tNz }, side: THREE.DoubleSide, transparent: true, depthWrite: false, vertexShader: LOG_PARS_V + `varying vec3 vP, vW; void main(){ vP=position; vec4 w=modelMatrix*vec4(position,1.0); vW=w.xyz; gl_Position=projectionMatrix*viewMatrix*w; ` + LOG_V + `}`,
-    fragmentShader: LOG_PARS_F + NOISE_GLSL + `uniform sampler2D tRing; uniform vec3 uSun, uEyeL; varying vec3 vP, vW; void main(){ ` + LOG_F + ` float r=length(vP.xy)/${R}.0, x=(r-${r.r0.toFixed(4)})/${(r.r1 - r.r0).toFixed(4)}; vec4 c=texture2D(tRing,vec2(x,0.5)); float d=length(vP-uEyeL); c.a*=smoothstep(1.2,9.0,d); float fine=1.0-smoothstep(300.0,6000.0,d); if(fine>0.0) c.a*=mix(1.0,0.45+1.1*vno(vec3(r*9000.0,0.0,0.0))*(0.88+0.24*vno(vec3(vP.xy*0.09,2.0))),fine);
-      vec3 p=vP/${R}.0; float b=dot(p,uSun), sh=b<0.0 ? smoothstep(0.985,1.01,length(p-uSun*b)) : 1.0; float same=step(0.0,uEyeL.z*uSun.z), mu=dot(normalize(vP-uEyeL),uSun); vec3 k=pow(c.rgb*1.5,vec3(1.6)); gl_FragColor=vec4(k*(same>0.5 ? 1.15 : 0.55+0.5*(1.0-c.a))*(1.0+0.9*pow(max(mu,0.0),8.0))*(sh*0.985+0.015),clamp(c.a,0.0,1.0)*(1.0-0.0*sh)); }` }));
+  const m = new THREE.Mesh(g, new THREE.ShaderMaterial({ uniforms: { tRing: U.tRing, uSun: U.uSun, uEyeL: { value: worldEye }, tNz, uLpP: Lamp.U.uLpP, uLpC: Lamp.U.uLpC }, side: THREE.DoubleSide, transparent: true, depthWrite: false, vertexShader: LOG_PARS_V + `varying vec3 vP, vW; void main(){ vP=position; vec4 w=modelMatrix*vec4(position,1.0); vW=w.xyz; gl_Position=projectionMatrix*viewMatrix*w; ` + LOG_V + `}`,
+    fragmentShader: LOG_PARS_F + NOISE_GLSL + `uniform sampler2D tRing; uniform vec3 uSun, uEyeL; uniform vec4 uLpP[3]; uniform vec3 uLpC[3]; varying vec3 vP, vW; void main(){ ` + LOG_F + ` float r=length(vP.xy)/${R}.0, x=(r-${r.r0.toFixed(4)})/${(r.r1 - r.r0).toFixed(4)}; vec4 c=texture2D(tRing,vec2(x,0.5)); float d=length(vP-uEyeL); c.a*=smoothstep(1.2,9.0,d); float fine=1.0-smoothstep(300.0,6000.0,d); if(fine>0.0) c.a*=mix(1.0,0.45+1.1*vno(vec3(r*9000.0,0.0,0.0))*(0.88+0.24*vno(vec3(vP.xy*0.09,2.0))),fine);
+      vec3 p=vP/${R}.0; float b=dot(p,uSun), sh=b<0.0 ? smoothstep(0.985,1.01,length(p-uSun*b)) : 1.0; float same=step(0.0,uEyeL.z*uSun.z), mu=dot(normalize(vP-uEyeL),uSun); vec3 k=pow(c.rgb*1.5,vec3(1.6)); gl_FragColor=vec4(k*(same>0.5 ? 1.15 : 0.55+0.5*(1.0-c.a))*(1.0+0.9*pow(max(mu,0.0),8.0))*(sh*0.985+0.015),clamp(c.a,0.0,1.0)*(1.0-0.0*sh)); if(uLpC[2].b>0.0){ vec3 q=uLpP[2].xyz-vW; vec3 F=uLpC[2]/(dot(q,q)+uLpP[2].w); gl_FragColor.rgb+=k*F/max(1.0,max(F.r,F.b)/1.6)*0.9; } }` }));
   m.frustumCulled = false; m.renderOrder = 4; extra = new THREE.Group(); extra.add(m); m.onBeforeRender = () => {}; extra.userData.place = () => { m.position.copy(worldEye).negate(); }; }
 async function init(onProgress, renderer) {
   if (cfg.airless) return initMoon(onProgress, renderer);
@@ -587,5 +600,5 @@ async function init(onProgress, renderer) {
 let seaAt = -1e4; function setSea(v) { seaAt = v; H.setSea(v); Jobs.sea(v); invalidate(worldEye.clone().normalize(), 4); }
 /** new maps for the same body (exo.js). Rebuild it afterwards */
 function remake(renderer) { const P = B.paint(renderer); U.tDay.value = P.day; if (!cfg.gas) { setMap(P.elev, P.w, P.h); api.levels = null; } }
-const api = { remake, setSea, get sea() { return seaAt; }, natural: H.natural, init, ready, get extra() { return extra; }, Jobs, bed: H.bed, sampleGround, isSea, heightAt, setSurface, groundAt, altitude, U, GROUND_GLSL, group, stats, update, settle, invalidate, addTunnel, capTunnel, reachTunnel, setHeat, restore, scarAt, coolScars, resetScars }; return api;
+const api = { remake, setSea, get sea() { return seaAt; }, natural: H.natural, init, ready, get extra() { return extra; }, Jobs, bed: H.bed, sampleGround, isSea, heightAt, setSurface, groundAt, altitude, U, GROUND_GLSL, group, stats, update, settle, invalidate, addTunnel, capTunnel, reachTunnel, closeTunnel, setHeat, restore, scarAt, coolScars, resetScars }; return api;
 }

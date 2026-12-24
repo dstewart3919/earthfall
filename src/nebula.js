@@ -7,21 +7,24 @@ import * as THREE from 'three';
 import { MOBILE, V3, eye, state, sstep, clamp, SUN_AT, LATE, GLOW, LOG_PARS_V, LOG_V, LOG_PARS_F, LOG_F, loadImage, imagePixels } from './world.js';
 import { NEBULA } from './worlds.js';
 import { W } from './weather.js';
+import * as Live from './neblive.js';
+export { Live };
 export const Remnant = { r: 0, k: 0, heat: 0, gold: 0, axis: new V3(0, 0, 1) }; // gold: 1 if two stars collided: then it is a ring round this axis (pair.js). the sun's wreck: how far it has got (km), how bright, how hot
 const N = 128, STARS = [[0.02, 0.05, 0.02, 1], [0.09, -0.03, 0.06, 0.55], [-0.06, 0, -0.05, 0.5], [0.04, 0.11, -0.04, 0.4], [-0.10, 0.08, 0.05, 0.35], [0.33, -0.30, 0.18, 0.30], [-0.36, 0.22, -0.24, 0.28]];
 export const heart = new V3(0.02, 0.05, 0.02);
-const U = { tV: { value: null }, tNoise: { value: W.tNoise.value }, uO: { value: new V3() }, uX: { value: new V3() }, uY: { value: new V3() }, uZ: { value: new V3() }, uT: { value: 0 }, uK: { value: 1 }, uHeat: { value: 0 }, uGold: { value: 0 }, uAx: { value: Remnant.axis } };
+const U = { tV: { value: null }, tNoise: { value: W.tNoise.value }, uO: { value: new V3() }, uX: { value: new V3() }, uY: { value: new V3() }, uZ: { value: new V3() }, uT: { value: 0 }, uK: { value: 1 }, uHeat: { value: 0 }, uGold: { value: 0 }, uAx: { value: Remnant.axis }, ...Live.U };
 const HEAD = `precision highp float; precision highp sampler3D; uniform sampler3D tV, tNoise; uniform vec3 uO, uX, uY, uZ; uniform float uT, uK, uHeat, uGold; uniform vec3 uAx; varying vec2 vUv;
 float nz(vec3 p){ return texture(tNoise,p).r; } float ign(){ return fract(52.9829189*fract(dot(gl_FragCoord.xy,vec2(0.06711056,0.00583715)))); }\n`;
-export const NEB_FS = HEAD + `
+export const NEB_FS = HEAD + Live.GLSL + `
 void main(){ vec3 rd=normalize(uZ+(vUv.x*2.0-1.0)*uX+(vUv.y*2.0-1.0)*uY), iv=1.0/rd, a=(-1.0-uO)*iv, b=(1.0-uO)*iv, lo=min(a,b), hi=max(a,b); float t0=max(max(lo.x,max(lo.y,lo.z)),0.0), t1=min(hi.x,min(hi.y,hi.z)); if(t1<=t0){ gl_FragColor=vec4(0.0,0.0,0.0,1.0); return; }
   const int NS=${MOBILE ? 76 : 120}; float ln=t1-t0, T=1.0, t=t0+ln*ign()*0.8/float(NS), was=0.0; int fine=0; vec3 c=vec3(0.0);
   for(int i=0;i<NS;i++){ float base=ln/float(NS), dt=min(base,0.010+(t-t0)*0.045); if(ln<0.6) dt=base; else dt=mix(dt,base,0.55); if(fine>0){ dt*=0.30; fine--; } vec3 p=uO+rd*t; vec3 m=texture(tV,p*0.5+0.5).rgb; if(fine==0 && m.r-was>0.16 && t>dt){ t-=dt*0.75; fine=9; was=m.r; continue; } was=m.r; float d=m.r*m.r*sqrt(m.r)*0.55+m.r*0.45; 
-    if(m.r>0.02 || m.b>0.02){ float near=1.0-smoothstep(0.05,0.55,t); vec3 q=p+vec3(uT*0.0004); float n1=nz(q*2.6+0.3), n2=nz(q*7.1+n1*0.35), n3=near>0.0 ? nz(q*21.0+n2*0.5) : 0.5, n4=near>0.3 ? nz(q*64.0+n3) : 0.5; float rg=1.0-abs(n2*2.0-1.0); d=max(0.0,d*(0.55+1.0*n1+0.75*rg*rg)-(0.16+0.34*(1.0-n1))*(1.0-0.75*m.r)-(n3-0.42)*0.30*near-(n4-0.45)*0.12*near)*2.3;
+    float gone=0.0, more=0.0; vec3 lit=vec3(0.0); if(uBn>0 || uWc.w>0.0) lit=stirred(p,gone,more);
+    if(m.r>0.02 || m.b>0.02 || more>0.02){ float near=1.0-smoothstep(0.05,0.55,t); vec3 q=p+vec3(uT*0.0004); float n1=nz(q*2.6+0.3), n2=nz(q*7.1+n1*0.35), n3=near>0.0 ? nz(q*21.0+n2*0.5) : 0.5, n4=near>0.3 ? nz(q*64.0+n3) : 0.5; float rg=1.0-abs(n2*2.0-1.0); d=max(0.0,d*(0.55+1.0*n1+0.75*rg*rg)-(0.16+0.34*(1.0-n1))*(1.0-0.75*m.r)-(n3-0.42)*0.30*near-(n4-0.45)*0.12*near)*2.3; d=d*(1.0-gone*0.96)+more*(0.10+0.75*rg*rg*n2)*(0.35+2.0*m.r);
       float L=m.g/max(1.02-m.g,0.02)*1.6, sig=d*d*26.0+d*6.0, a_=1.0-exp(-sig*dt), hot=smoothstep(0.3,5.0,L);
       vec3 red=mix(vec3(0.60,0.055,0.095),vec3(1.0,0.26,0.17),hot), gold=vec3(1.0,0.62,0.30), teal=vec3(0.10,0.62,0.66), blue=vec3(0.16,0.30,0.85);
       vec3 em=(red*min(L,3.0)*0.46*(0.30+0.95*rg)+gold*pow(min(L,4.0),1.2)*0.13*n1+blue*0.30*(1.0-hot)*(0.25+n2)*min(L*2.0,1.0));                              // red where hydrogen glows, gold where dust is lit, blue where it only scatters
-      em*=mix(1.15,0.16,smoothstep(0.35,1.5,d)); c+=T*a_*em; c+=T*dt*(teal*m.b*m.b*(0.04+1.3*n1*rg*rg)*min(L,1.6)*0.36+red*m.r*min(L,1.5)*0.06); T*=1.0-a_; if(T<0.015) break; }
+      em*=mix(1.15,0.16,smoothstep(0.35,1.5,d)); c+=T*a_*em; c+=T*dt*(teal*m.b*m.b*(0.04+1.3*n1*rg*rg)*min(L,1.6)*0.36+red*m.r*min(L,1.5)*0.06)+T*dt*lit*(0.12+5.0*pow(rg,5.0)*(0.3+n1))*(0.35+1.2*m.r); T*=1.0-a_; if(T<0.015) break; } else if(uBn>0) c+=T*dt*lit*0.12;
     t+=dt; if(t>t1) break; }
   float pk=max(c.r,max(c.g,c.b)); c*=0.62; pk*=0.62; c*=(0.35+0.65*smoothstep(0.0,0.55,pk))/(1.0+pk*0.55); c=max(mix(vec3(dot(c,vec3(0.3,0.5,0.2))),c,1.35),0.0); gl_FragColor=vec4(c*uK*1.25,T); }`;
 /* the wreck: lengths in shell radii. Threads of gas on a ragged hollow ball, folded by two sizes of noise */

@@ -11,10 +11,10 @@ import { generateRock } from './vendor/rock-smasher/js/rock.js';
 const NOISE = `uniform sampler2D tN; vec3 tw(vec3 n){ vec3 w=pow(abs(n),vec3(4.0)); return w/(w.x+w.y+w.z); }
 float nz(vec3 p, vec3 w){ return texture2D(tN,p.yz).r*w.x+texture2D(tN,p.zx).r*w.y+texture2D(tN,p.xy).r*w.z; }
 vec3 melt(float T){ return vec3(1.9,0.20,0.015)*smoothstep(0.05,0.5,T)+vec3(2.2,0.95,0.08)*smoothstep(0.42,0.9,T)+vec3(1.6,1.6,0.8)*smoothstep(0.85,1.35,T); }\n`;
-const maps = {}; const mapOf = f => maps[f] || (maps[f] = (() => { const t = new THREE.TextureLoader().load(f); t.wrapS = THREE.RepeatWrapping; t.anisotropy = 4; return t; })());
-const orb = new THREE.SphereGeometry(1, 128, 96);
+const maps = {}; export const mapOf = f => maps[f] || (maps[f] = (() => { const t = new THREE.TextureLoader().load(f); t.wrapS = THREE.RepeatWrapping; t.anisotropy = 4; return t; })());
+export const orb = new THREE.SphereGeometry(1, 128, 96);
 /** uTo: where the target is, seen from the planet's middle, in its own radii; uRt: the target's radius in the same; uPull: tides, uHot: how molten */
-const bodyMat = map => new THREE.ShaderMaterial({ uniforms: { t: { value: map }, tN: { value: noiseTex() }, uSun: { value: sunDir }, uTo: { value: new V3() }, uRt: { value: 1 }, uPull: { value: 0 }, uHot: { value: 0 }, uT: { value: 0 }, uGone: { value: 0 } },
+export const bodyMat = map => new THREE.ShaderMaterial({ uniforms: { t: { value: map }, tN: { value: noiseTex() }, uSun: { value: sunDir }, uTo: { value: new V3() }, uRt: { value: 1 }, uPull: { value: 0 }, uHot: { value: 0 }, uT: { value: 0 }, uGone: { value: 0 } },
   vertexShader: LOG_PARS_V + `uniform vec3 uTo; uniform float uRt, uPull; varying vec3 vO, vN, vW; varying float vQ; void main(){ vO=position; vec3 d=normalize(uTo), p=position; float a=dot(p,d); vec3 side=p-d*a; float k=uPull*(a>0.0 ? 0.55*a*a+0.10 : 0.22*a*a); p=side*(1.0-0.20*uPull*(0.4+0.6*a*a))+d*(a+(a>0.0 ? k : -k));                       // drawn out along the line between them
   vec3 q=p-uTo; float l=length(q), inn=uRt*1.004-l; vQ=0.0; if(inn>-0.10){ vec3 n=q/max(l,1e-5), tn=n+d; tn-=n*dot(tn,n); float tl=length(tn); float push=max(inn,0.0); vQ=smoothstep(-0.10,0.12,inn); if(push>0.0){ q=n*(uRt*1.004)+(tl>1e-4 ? tn/tl : vec3(0.0))*push*0.85; q=normalize(q)*(uRt*1.004+0.035*push+0.012); p=q+uTo; } }              // what would be inside the other runs out over it
   vN=normalize(mat3(modelMatrix)*normalize(mix(position,normalize(p-uTo*0.0),0.6))); vec4 w=modelMatrix*vec4(p,1.0); vW=w.xyz; gl_Position=projectionMatrix*viewMatrix*w; ` + LOG_V + `}`,
@@ -60,7 +60,7 @@ export function makeCollide(H) {
         for (let i = 0; i < (MOBILE ? 26 : 44); i++) { _a.randomDirection().addScaledVector(dir, -_a.dot(dir)).normalize(); H.Billow.add(_b.copy(dir).multiplyScalar(R * 1.01).addScaledVector(_a, rp * rand(0.5, 1.0)), _c.copy(dir).multiplyScalar(rand(300, 1500)).addScaledVector(_a, rand(500, 1900)), rp * 0.12, rp * rand(0.3, 0.6), rand(2, 4.5), rand(0.9, 1.3), rand(0, 1.4), 0.9, rand(0, 1.6)); }
         if (!deadly) { const Z = _a.copy(dir).cross(side).normalize().clone().addScaledVector(dir, 0.12).normalize(), X = dir.clone().addScaledVector(Z, -dir.dot(Z)).normalize(), Y = new V3().crossVectors(Z, X); const g = new THREE.Mesh(ringGeo(), ringMat()), V = g.material.uniforms; g.frustumCulled = false; group.add(g); V.uX.value.copy(X); V.uY.value.copy(Y); V.uZ.value.copy(Z); V.uAt.value.copy(dir); const M = newMoon(X, Y, clamp(q * 0.36, 0.07, 0.2), 0); items.push({ update() { V.uT.value = M.t; V.uE.value.copy(eye); V.uMoon.value.copy(where(M, _a)); if (M.t > GATHER + SPAN + 8) { group.remove(g); g.geometry.dispose(); return false; } } }); } }
       if (hit) { const h = t - ts; cr.visible = h < 4.2; if (cr.visible) { rel(cr, _a.copy(dir).multiplyScalar(R)); cr.material.uniforms.uK.value = h / 4.2; }
-        if (!deadly && state.phase === 'alive') { H.Fire.engulf(clamp(h / 5.5, 0, 1), game.t, false, dir); }
+        if (!deadly && state.phase === 'alive' && !B.gas) { H.Fire.engulf(clamp(h / 5.5, 0, 1), game.t, false, dir); }
         spill += dt * (h < 3 ? 26 : 0); while (spill > 1) { spill--; _a.randomDirection().addScaledVector(dir, -_a.dot(dir)).normalize(); H.Embers.add(_b.copy(dir).multiplyScalar(R * 1.03).addScaledVector(_a, rp * rand(0.4, 1.1)), _c.copy(dir).multiplyScalar(rand(400, 1800)).addScaledVector(_a, rand(200, 1200)), rand(40, 110), rand(2, 5)); }
         if (h > 6.2) { group.remove(m, cr); m.material.dispose(); return false; } } } });
   };
