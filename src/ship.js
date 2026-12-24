@@ -31,7 +31,7 @@ export const Ship = {
   pos: new V3(), q: new THREE.Quaternion(), f: new V3(), u: new V3(), r: new V3(),
   speed: 0, throttle: 0, boost: false, alt: 0, heat: 0, landed: true,
   stick: { x: 0, y: 0 }, auto: null, // 'launch' | 'return' | null
-  at: EARTH, camPos: new V3(), camQ: new THREE.Quaternion(), push: 0, trail: null, fell: 0, boom: 0, inside: false, lookX: 0, lookY: 0, lookT: 9, /* inside: the pilot's seat. lookX, lookY: looking around, radians; lookT: seconds since the last drag */ burn: 0.35, swell: 1, hard: false, glow: 0, belly: 0, bank: 0, pitchVis: 0, ready: false,
+  at: EARTH, camPos: new V3(), camQ: new THREE.Quaternion(), push: 0, trail: null, fell: 0, boom: 0, inside: false, lookX: 0, lookY: 0, lookT: 9, /* inside: the pilot's seat. lookX, lookY: looking around, radians; lookT: seconds since the last drag */ burn: 0.35, swell: 1, hard: false, scuff: 0, /* how scratched the glass is, 0 to 1: each knock adds to it, and it clears in half a minute (main.js) */ glow: 0, belly: 0, bank: 0, pitchVis: 0, ready: false,
 
   async init(onProgress) {
     const g = await new GLTFLoader().loadAsync('assets/dagger.glb'); onProgress();

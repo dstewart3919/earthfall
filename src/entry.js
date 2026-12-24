@@ -104,7 +104,9 @@ export function heatHull(model) {
     o.geometry.setAttribute('aLead', new THREE.BufferAttribute(L, 4)); o.onBeforeRender = () => { U.uSkin.value = now; }; o.onAfterRender = () => { U.uSkin.value = 0; };
     for (const m of [o.material].flat()) { if (done.has(m)) continue; done.add(m); m.customProgramCacheKey = () => 'hot-hull'; m.onBeforeCompile = s => { Object.assign(s.uniforms, U);
       s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nattribute vec4 aLead; varying vec4 vLead;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvLead=aLead;');
-      s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nuniform float uSkin; uniform sampler2D tHotN; varying vec4 vLead;\n' + HEAT).replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+      s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nuniform float uSkin; uniform sampler2D tHotN; varying vec4 vLead;\n' + HEAT).replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
+        { vec3 g=reflectedLight.directSpecular; float l=max(g.r,max(g.g,g.b)); if(l>0.5) reflectedLight.directSpecular=g*(0.5+1.5*(1.0-exp(-(l-0.5)*0.35)))/l; } // the sun's shine on the hull stays a shine: past a point it would burn a whole wing out to white
+`).replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
         if(uSkin>0.01){ float hn=texture2D(tHotN,vLead.yw*vec2(0.045,0.012)).r; float hT=uSkin*(vLead.x*1.25+(hn-0.5)*0.40*min(1.0,vLead.x*4.0)); totalEmissiveRadiance+=heatCol(hT)*0.55*smoothstep(0.02,0.3,hT); }`); }; m.needsUpdate = true; } });
   return k => { now = k; };
 }

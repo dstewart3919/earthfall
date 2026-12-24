@@ -1,0 +1,5 @@
+await ef('__ef.warm.then(()=>1)'); await steps(3); await ef("document.querySelectorAll('body>div').forEach(e=>e.style.visibility='hidden')")
+await ef("__ef.place(38.5,-105,600);__ef.Ship.landed=false;__ef.Ship.throttle=0"); await steps(3)
+await ef("(()=>{const S=__ef.Ship,s=__ef.WORLDS[10],to=(s.C||new __ef.V3()).clone().sub(S.pos).normalize(),u=S.pos.clone().normalize(),r=to.clone().cross(u).normalize(),v=r.clone().cross(to);__ef.face(S.pos.clone().addScaledVector(to.addScaledVector(r,.25).addScaledVector(v,-.2),1e5))})()"); await steps(30,1/30); await ef("__ef.settle()"); await shot('s0')
+names=await ef("(()=>{window.G=[];__ef.world.traverse?__ef.world.traverse(o=>{if((o.isMesh||o.isPoints||o.isLine)&&o.visible){let p=o,v=true;while(p){v=v&&p.visible;p=p.parent}if(v)G.push(o)}}):0;return G.map((o,i)=>i+':'+(o.name||'')+(o.parent&&o.parent.name||'')+' ro'+o.renderOrder+' '+((o.material.fragmentShader||o.material.type||'')+'').match(/uniform [^;]*;/g)?.slice(-2).join('').slice(0,110))})()") if await ef("!!__ef.world") else 'no world'
+print(names)
