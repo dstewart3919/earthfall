@@ -19,6 +19,7 @@ import { makeSmoke } from './smoke.js';
 import { makeBillow } from './billow.js';
 import { makeDoom } from './doom.js';
 import { makeSkyglow } from './skyglow.js';
+import { makeRuin } from './ruin.js';
 import { makeEmbers } from './embers.js';
 import { S as SHADE, SHADE_V, SHADE_F, LAYER } from './shadow.js';
 import { dent, ballHitsMesh, rayHitsMesh, Debris, Dust } from './shards.js';
@@ -267,6 +268,8 @@ const Weapons = {
   throwvenus(dir) { if (state.phase === 'alive') smash(dir, { map: 'assets/venus_color.webp', r: 6051.8 }); },
   comet(dir) { this.asteroid(dir, null, 330, 0.12); },
   moon(dir) { this.asteroid(dir, null, 900, 0.5); },
+  burnsky(dir) { if (!Ruin.can) { impactAt(dir, 330, 0.06, 130); return; } this.missile(dir, { col: [5, 2.4, 1.2], size: 80, hit: d => { impactAt(d, 420, 0.05, 220); Ruin.ignite(d.clone()); } }); },
+  spinapart(dir) { Ruin.spin(dir.clone()); },
   antimatter(dir) { this.missile(dir, { col: [4, 3.4, 5], size: 70, hit: dir => impactAt(dir, 750, 0.3, 650) }); },
   /** it sits on the surface and swallows the ground round it for seven seconds */
   blackhole(dir) {
@@ -544,7 +547,7 @@ function update(dt, camera) {
     crackT += dt; state.crack = clamp(crackT / 5, 0, 1); prepare(dt); ahead(); if (!COLD) Fire.engulf(clamp(1 + crackT / ignite, 0, 1), state.t, false, hitDir); state.shake = Math.max(state.shake, state.crack * (COLD ? 0.5 : 0.8), 0.12); burnUp(dt);
     { const held = clamp((crackT - (END - 0.75)) / 0.6, 0, 1), swell = clamp(crackT / 2.5, 0, 1) * (1 - held); Earth.U.uHeave.value = (COLD ? 34 : 105) * swell * swell * (0.35 + 0.65 * clamp((crackT - 3) / 4, 0, 1)); state.shake *= 1 - 0.7 * held; /* it holds its breath */ Doom.before(state.t, clamp(1 + crackT / ignite, 0, 1), state.crack, held, plan && plan.sites, PX(camera)); if (B.air) state.atmoK = Math.min(state.atmoK, 1 - 0.55 * state.crack); }
     if (crackT > END && ready()) { Earth.U.uHeave.value = 0; if (!COLD) { Fire.engulf(1, state.t, true, hitDir); Fire.upload(); } state.phase = 'gone'; goneT = 0; chunks = buildChunks(); rubble(); if (!dust) dust = new Dust(group, SUNW, eye, B.s); if (!crumbs) makeCrumbs();
-      if (COLD) for (const c of chunks) c.v.multiplyScalar(0.62); B.wreck = { g: 0, chunks, flash: Doom.flash, cold: COLD }; Core.start(group); core = true; startBlast(); }
+      if (COLD) for (const c of chunks) c.v.multiplyScalar(0.62); Ruin.throwPieces(chunks); B.wreck = { g: 0, chunks, flash: Doom.flash, cold: COLD }; Core.start(group); core = true; startBlast(); }
   }
   if (state.phase === 'gone') {
     goneT += dt; if (B.wreck) { B.wreck.g = goneT; B.wreck.chunks = chunks; } Doom.after(state.t, dt, goneT, chunks, PX(camera)); state.atmoK = Math.min(state.atmoK, Math.max(0, 1 - goneT / 1.5)); const hot = Math.max(0, 1 - goneT / 14) * (COLD ? 0.30 : 1); chunkMat.uniforms.uHot.value = hot; chunkMat.uniforms.uWarm.value = 0.05 + 0.95 * Math.exp(-goneT / 32) * (COLD ? 0.30 : 1); { const c = clamp((goneT - 5) / 45, 0, 1); chunkMat.uniforms.uSkinCool.value = c * c * (3 - 2 * c); } chunkMat.uniforms.uCrack.value = goneT < 14 ? Math.max(0, 1 - goneT / 14) : 0;
@@ -596,11 +599,13 @@ const slicer = makeSlice({ Ship, B, group, items, eye, state, orbit, Earth, Defo
 function beamMatMesh(r, g, b) { const m = new THREE.Mesh(beamGeo, beamMat(r, g, b)); m.frustumCulled = false; m.renderOrder = 8; m.visible = false; return m; }
 /** the comet, steered into this world (comet.js). rk: its radius in true km */
 function cometHit(dir, rk) { const r = clamp(rk / B.s * 9, 380, 1450); if (shielded(dir)) { shieldHit(dir); return; } impactAt(dir, r, 0.42, r * 0.55); shock(dir, R * 3, undefined, 1.4); Fire.bleed(dir, 0.5, 2.6, state.t, { fuel: 4, sea: true, tau: 14 }); state.shake = 1.6; }
-const Skyglow = makeSkyglow(B, group); Doom.parts; const fixtures = new Set(group.children); // what is always there; everything else in the group belongs to a weapon or an effect
+const Skyglow = makeSkyglow(B, group); const Ruin = makeRuin({ B, group, items, state, orbit, HEALTH, ground: Earth.U, now: () => state.t, px: () => innerHeight * Math.min(devicePixelRatio, 1.5) * 0.5 / Math.tan(0.52), hurt, die(d) { hitDir.copy(d); Fire.order = null; state.integ = 1e-6; hurt(1); },
+  close(d) { shock(d, R * 3, [1, 0.5, 0.15], 1.3); B.Waves.pulse(gnd(d), 1.1); state.shake = Math.max(state.shake, 1.3); if (B.closed) B.closed(); for (let k = 0; k < (MOBILE ? 26 : 44); k++) { const v = new V3().randomDirection().multiplyScalar(0.55).addScaledVector(d, 1).normalize(); Billow.add(gnd(d).clone().addScaledVector(d, 60), v.multiplyScalar(rand(500, 1900)), 160, rand(420, 900), rand(1.6, 3.4), rand(0.9, 1.25), k & 1 ? 1.8 : 0, 1.3, rand(0, 0.35)); } },
+  ship(da, w) { if (Ship.at === B && Ship.alt < 60 && w > 0.35 && !Ship.toss) Ship.blast(0.9, Ship.pos.clone().sub(B.C).normalize(), B.R * 0.12); } }); Ruin.parts; Doom.parts; const fixtures = new Set(group.children); // what is always there; everything else in the group belongs to a weapon or an effect
 function rebuild() {
   slicer.clear(); items.length = 0; shields.length = 0; Weapons.beam = null; // whatever is still falling, burning or flying is called off
   if (chunks) { chunks.forEach(c => { group.remove(c.m); c.m.geometry.dispose(); }); chunks = null; } if (core) { Core.stop(group); core = null; } if (debris) { debris.dispose(); debris = null; } if (crumbs) { crumbs.dispose(); crumbs = null; }
-  Doom.clear(); Skyglow.clear(); Earth.blackout(null); B.wreck = null; Earth.U.uHeave.value = 0; dropAhead(); if (dust) { dust.dispose(); dust = null; } Billow.clear(); Embers.clear(); plan = null; Cutter.cancel(); Earth.U.uN1.value = 0; state.integ = 1; state.phase = 'alive'; state.crack = 0; state.atmoK = 1; Weather.clear(); Smoke.clear(); Earth.restore();
+  Doom.clear(); Ruin.clear(); Skyglow.clear(); Earth.blackout(null); B.wreck = null; Earth.U.uHeave.value = 0; dropAhead(); if (dust) { dust.dispose(); dust = null; } Billow.clear(); Embers.clear(); plan = null; Cutter.cancel(); Earth.U.uN1.value = 0; state.integ = 1; state.phase = 'alive'; state.crack = 0; state.atmoK = 1; Weather.clear(); Smoke.clear(); Earth.restore();
   for (const c of [...group.children]) if (!fixtures.has(c)) group.remove(c);
 }
 /** one of everything that is only drawn once something has been hit, or once the world has burst. main.js draws them once, out of sight,

@@ -26,7 +26,8 @@ export function around(k, jd, o, E0) { const T = (jd - 2451545) / 36525, q = EL[
 export function moon(jd, o) { const d = jd - 2451545, L = 218.316 + 13.17639648 * d, M = (134.963 + 13.06499295 * d) * D, F = (93.272 + 13.22935024 * d) * D, S = (357.529 + 0.98560028 * d) * D, E = (297.850 + 12.19074912 * d) * D, s = Math.sin, c = Math.cos;
   const lo = (L + 6.289 * s(M) + 1.274 * s(2 * E - M) + 0.658 * s(2 * E) + 0.214 * s(2 * M) - 0.186 * s(S) - 0.114 * s(2 * F)) * D, la = (5.128 * s(F) + 0.281 * s(M + F) + 0.278 * s(M - F) + 0.173 * s(2 * E - F)) * D, r = 385001 - 20905 * c(M) - 3699 * c(2 * E - M) - 2956 * c(2 * E) - 570 * c(2 * M); return eq(r * c(la) * c(lo), r * c(la) * s(lo), r * s(la), o); }
 /** how far round the Earth has turned at a date, radians: "ours" is "still" turned back by this about z */
-export const turn = jd => (((280.46061837 + 360.98564736629 * (jd - 2451545)) % 360) + 360) % 360 * D;
+export const spun = { earth: 0 }; // how much further than it should the Earth has been turned (ruin.js), radians
+export const turn = jd => (((280.46061837 + 360.98564736629 * (jd - 2451545)) % 360) + 360) % 360 * D + spun.earth;
 export const POLE = eq(0, 0, 1, {}); // straight up from the plane of the Earth's orbit, still frame
 /** how a world stands, as angles: [turn about z, tilt about x, spin about z], still frame */
 export const stand = (k, jd) => { const [ra, dec, w0, w1] = AX[k]; return [(ra + 90) * D, (90 - dec) * D, ((w0 + w1 * (jd - 2451545)) % 360) * D]; };

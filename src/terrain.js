@@ -55,17 +55,18 @@ const U = { tNz, ...(cfg.gas ? gasUniforms() : {}), ...cutUniforms(), ...Lamp.U,
   uTunO: { value: Array.from({ length: NT }, () => new THREE.Vector4(0, 0, 0, 1e9)) }, // a point on the axis, how far along it the hole reaches
   uCr: { value: Array.from({ length: NCR }, () => new THREE.Vector4()) }, uCrH: { value: Array.from({ length: NCR }, () => new THREE.Vector4()) },
   uCity: { value: new THREE.Vector4(-1.2908448330057671, 0.008436894333371027, 0.7792622402459056, 0.007669903939428124) },
-  uSun: { value: B.sun }, ...B.light, uMoon: { value: MOONWARD }, uTurn: { value: TURN }, uTe: { value: new THREE.Vector4(-1e4, 0, 0, 0) }, uOff: { value: new V3() }, uEyeUp: { value: new V3() }, uTime: { value: 0 }, uCrack: { value: 0 }, uHeave: { value: 0 }, uCold: { value: 0 }, uBo: { value: Array.from({ length: 10 }, () => new THREE.Vector4()) }, uBoT: { value: new Float32Array(10) }, uBoN: { value: 0 }
+  uSun: { value: B.sun }, ...B.light, uMoon: { value: MOONWARD }, uTurn: { value: TURN }, uTe: { value: new THREE.Vector4(-1e4, 0, 0, 0) }, uOff: { value: new V3() }, uEyeUp: { value: new V3() }, uTime: { value: 0 }, uCrack: { value: 0 }, uHeave: { value: 0 }, uFlat: { value: 0 }, uBurnt: { value: new THREE.Vector4() }, uCold: { value: 0 }, uBo: { value: Array.from({ length: 10 }, () => new THREE.Vector4()) }, uBoT: { value: new Float32Array(10) }, uBoN: { value: 0 }
 };
 // places where the city lights have gone out: middle, how far (km), and for how long. They go area by area, flickering, the near ones first
 let boAt = 0; function blackout(dir, r) { if (!dir) { U.uBoN.value = boAt = 0; return; } const L = U.uBo.value, T = U.uBoT.value, n = U.uBoN.value; for (let i = 0; i < n; i++) { const d = Math.hypot(L[i].x - dir.x, L[i].y - dir.y, L[i].z - dir.z) * R; if (d < L[i].w * 0.4) { if (r > L[i].w) { T[i] = Math.min(T[i], 0.8); L[i].w = r; } else L[i].w = Math.min(4200, L[i].w * 1.004); return; } } const i = n < 10 ? n : boAt++ % 10; L[i].set(dir.x, dir.y, dir.z, r); T[i] = 0; U.uBoN.value = Math.min(10, n + 1); }
 const lamps = dt => { const T = U.uBoT.value; for (let i = 0; i < U.uBoN.value; i++) T[i] += dt; };
 const VERT = LOG_PARS_V + `
-attribute float aH, aCut, aBurn; varying vec2 vUv; varying vec3 vN, vP, vDir; varying float vH, vDist, vCut, vBurn; uniform vec3 uEyeUp; uniform float uHeave, uTime;
+attribute float aH, aCut, aBurn; varying vec2 vUv; varying vec3 vN, vP, vDir; varying float vH, vDist, vCut, vBurn; uniform vec3 uEyeUp; uniform float uHeave, uTime, uFlat;
 ${SEA_GLSL}
 ${WAVE_V}
 ${cfg.gas ? GAS_GLSL : ''}
 void main(){ vUv=uv; vec3 position=position; ${cfg.gas ? 'if(uGsN>0){ vec3 u=normalize(position+uEyeUp); float g=gasH(u); position+=u*g; }' : ''} if(uWvN>0) position+=normalize(position+uEyeUp)*waveLift(normalize(position+uEyeUp))*clamp(length((modelViewMatrix*vec4(position,1.0)).xyz)*${(1 / B.s).toFixed(6)}/2500.0,0.0,1.0);   // the swell of a shockwave, not under your nose
+  if(uFlat>0.0){ vec3 a_=position+uEyeUp; position=vec3(a_.xy*(1.0+0.27*uFlat),a_.z*(1.0-0.33*uFlat))-uEyeUp; }   // spun so fast that it flattens
   if(uHeave!=0.0){ vec3 u=normalize(position+uEyeUp); float t=uTime*1.7, w=0.55*sin(dot(u,vec3(2.1,1.3,-1.7))*1.6+t)+0.45*sin(dot(u,vec3(-1.4,2.3,1.1))*2.3-t*1.31)+0.30*sin(dot(u,vec3(1.1,-0.7,2.6))*4.1+t*1.9); position+=u*uHeave*w*clamp(length((modelViewMatrix*vec4(position,1.0)).xyz)*${(1 / B.s).toFixed(6)}/3500.0-0.03,0.0,1.0); }   // a dying world heaves
   if(uSeaOn>0.5 && aH<0.003 && aH>-0.5 && aCut<0.02) position+=normalize(position+uEyeUp)*texture2D(tSea,uv).r*6.0;   // big waves lift the sea itself
   vN=normal; vP=position; vH=aH; vCut=aCut; vBurn=aBurn; vec4 mv=modelViewMatrix*vec4(position,1.0); vDist=length(mv.xyz)*${(1 / B.s).toFixed(6)};
@@ -76,7 +77,7 @@ ${ROCK_GLSL}
 ${GROUND_POM_GLSL}
 ${WEATHER_GLSL}
 ${SEA_GLSL}
-uniform vec3 uSun, uOff; uniform vec4 uBo[10]; uniform float uBoT[10]; uniform int uBoN;
+uniform vec3 uSun, uOff; uniform vec4 uBurnt, uBo[10]; uniform float uBoT[10]; uniform int uBoN;
 float vno(vec3 p);
 float lampsOn(vec3 u){ float on=1.0; for(int i=0;i<10;i++){ if(i>=uBoN) break; float d=length(u-uBo[i].xyz)*6371.0/uBo[i].w; if(d<1.15){ float h=clamp((vno(u*95.0)*0.6+vno(u*260.0)*0.4-0.25)*2.0,0.0,1.0), a=uBoT[i]-d*1.9-h*1.6; float o=a<0.0 ? 1.0 : a<0.45 ? step(0.45,fract(a*8.0+h*7.0)) : 0.0; on=min(on,mix(o,1.0,smoothstep(0.72,0.98,d+(h-0.5)*0.30))); } } return on; }
 uniform float uTime, uCrack, uCold; uniform float uFireOn; // uFireOn: something has burned here since the world was whole
@@ -376,6 +377,7 @@ vec3 shadeGround(vec2 uv, vec3 N, vec3 up, vec3 localP, float h, float dist, vec
       if(fire>0.0){ vec3 fq3=up*(1.0-cut/${R}.0)*fq; float I=fire*flameI(fq3); if(kf>0.001) I=mix(I,fire*flameI(fq3*0.216),kf); // by position, so flames do not stretch down the walls of a hole
         vec3 fc=mix(vec3(0.9,0.09,0.01),vec3(1.0,0.42,0.05),smoothstep(0.12,0.5,I)); fc=mix(fc,vec3(1.0,0.82,0.3),smoothstep(0.6,1.1,I));
         col=mix(col,col*0.25,fire*0.6); col+=fc*I*(1.0-water*0.2*(1.0-uCrack)); col+=alb*vec3(1.0,0.4,0.1)*fire*0.25; } } }
+  if(uBurnt.w>0.0){ float kb=smoothstep(0.05,0.45,uBurnt.w-acos(clamp(dot(up,uBurnt.xyz),-1.0,1.0))+0.25*(vno(up*9.0)-0.5)), lb=dot(col,vec3(0.3,0.5,0.2)); col=mix(col,mix(vec3(0.95,0.64,0.46)*lb*(0.45+0.9*vno(up*46.0)*vno(up*170.0)*2.0),col*vec3(0.62,0.58,0.60),water),kb*0.95); }   // where the sky has burned off: no green left, a dull sea
   // damage: scorched, glowing scars, and the cracks that open before the end
   vec4 sc=texture(tScar,uv);
   col=mix(col,col*0.12,clamp(sc.g*1.2,0.0,1.0)*(1.0-0.75*farHotK)*(1.0-water*(1.0-uCrack)));
