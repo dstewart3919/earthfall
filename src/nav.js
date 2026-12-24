@@ -42,6 +42,8 @@ export function panel(open, go, from = null, fly = true) {
   const p = $('dest'); p.hidden = !open; if (!open) return; const box = $('destRows'); box.textContent = ''; $('destTitle').textContent = fly ? 'Where to?' : 'Which world?'; p.classList.toggle('pick', !fly);
   for (const [d, w] of WORLDS.filter(w => w !== from).map(w => [far(w), w]).sort((a, b) => a[0] - b[0])) { const row = document.createElement('div'); row.className = 'drow'; const n = document.createElement('div'), b = document.createElement('b'), s = document.createElement('span'); b.textContent = w.title; s.textContent = fmtKm(d); n.append(b, s); row.append(n);
     for (const [k, label, note] of fly ? [['fly', 'Fly', cruise(d)], ['jump', 'Jump', 'seconds']] : [['look', 'View', '']]) { const q = document.createElement('button'); q.dataset.go = k; q.append(label); if (note) { const i = document.createElement('i'); i.textContent = note; q.append(i); } if (k !== 'fly') q.className = 'hot'; q.onclick = () => { p.hidden = true; go(k, w); }; row.append(q); }
-    box.append(row); } }
+    box.append(row); if (fly && w.rings) box.append(ringRow(w, p, go)); }
+  if (fly && from && from.rings) box.prepend(ringRow(from, p, go)); }
+function ringRow(w, p, go) { const row = document.createElement('div'); row.className = 'drow'; const n = document.createElement('div'), b = document.createElement('b'), s = document.createElement('span'), q = document.createElement('button'), i = document.createElement('i'); b.textContent = w.title + "'s rings"; s.textContent = 'fly among the ice'; n.append(b, s); i.textContent = 'seconds'; q.append('Jump', i); q.className = 'hot'; q.onclick = () => { p.hidden = true; go('jump', w, 'rings'); }; row.append(n, document.createElement('span'), q); return row; }
 /** roughly how long the autopilot takes over a distance */
 const cruise = d => { const v = d > 5e6 ? 270000 : 60000; return 'about ' + fmtSecs(d / v + (d > 5e6 ? 90 : 25)); };

@@ -18,6 +18,8 @@ import * as Trails from './trails.js';
 import * as Skyfall from './skyfall.js';
 import * as Wash from './wash.js';
 import { Sound, makeSound } from './sound.js';
+import * as Ice from './ringrocks.js';
+import * as Storms from './storms.js';
 
 let aim = EARTH; // the world that strike view looks at
 const here = () => (state.mode === 'flight' ? Ship.at : aim);
@@ -43,7 +45,7 @@ void main(){ ` + LOG_F + ` vec3 d=normalize(vD); const mat3 T=mat3(0.55,-0.31,0.
   vec3 mw=textureLod(tMw,vec2(atan(g.y,g.x)/6.2831853+0.5,asin(clamp(g.z,-1.0,1.0))/3.14159265+0.5),0.0).rgb; float band=exp(-g.z*g.z*14.0);
   vec3 c=stars(d,46.0,0.93,2.2)+stars(d,95.0,0.90,0.8)*0.8+stars(d,210.0,1.0-0.03-0.22*band,0.3)*0.55; c+=pow(mw,vec3(1.5))*vec3(0.62,0.58,0.58)*0.36+vec3(0.013,0.012,0.017)*band; gl_FragColor=vec4(c*uK,1.0); }` }));
 sky.renderOrder = -10; sky.frustumCulled = false;
-world.add(sky, Sun.group, Trails.mesh, Skyfall.group, Wash.mesh, Orbs.group);
+world.add(sky, Sun.group, Trails.mesh, Skyfall.group, Wash.mesh, Orbs.group, Ice.group, Storms.group);
 
 const fx = { sunAngR: 0.04, rays: 1, flare: 1, heat: 0, exposure: 1 };
 let scale = 1, fov = 58;
@@ -73,7 +75,7 @@ function bindStick() {
 }
 /** the panel's two ways of getting to a world: fly there on the autopilot, or jump. From low down it climbs clear of the air first */
 const clear = w => (w.air ? 130 : 25);
-function go(kind, w) { if (state.mode !== 'flight' || Jump.on) return; if (kind === 'fly') { Jump.wait = null; if (Ship.auto !== w.name) auto(w.name); return; }
+function go(kind, w, spot = null) { if (state.mode !== 'flight' || Jump.on) return; Jump.spot = spot; if (kind === 'fly') { Jump.wait = null; if (Ship.auto !== w.name) auto(w.name); return; }
   if (Ship.landed || Ship.alt < clear(Ship.at)) { Jump.wait = w; if (Ship.auto !== 'launch') auto('launch'); tip('Climbing clear of ' + Ship.at.the + ', then jumping to ' + w.the + '.'); } else Jump.start(w, Ship.at); }
 function auto(kind) { if (state.mode !== 'flight' || Jump.on) return; if (kind !== 'launch') Jump.wait = null; Ship.auto = Ship.auto === kind ? null : kind; if (Ship.auto) Ship.landed = false; syncAuto(); }
 function syncAuto() { $('bWorld').classList.toggle('on', state.mode === 'flight' && !!(Ship.goal() || Jump.wait || Jump.on)); $('hud').classList.toggle('jumping', Jump.on); $('bLaunch').classList.toggle('on', Ship.auto === 'launch'); $('bReturn').classList.toggle('on', Ship.auto === 'return' || Ship.auto === 'land'); }
@@ -139,7 +141,7 @@ function step(dt) {
   // one world: the ship keeps flying and rocks keep falling whichever camera is in use
   if (state.mode === 'flight') readInput(dt);
   if (Jump.wait) { if (Ship.auto !== 'launch' && Ship.alt < clear(Ship.at)) Jump.wait = null; else if (Ship.alt >= clear(Ship.at)) { const w = Jump.wait; Ship.auto = null; Jump.start(w, Ship.at); } } // taking the stick calls it off
-  if (Jump.on) { Jump.update(dt, w => { Ship.arrive(w); state.shake = 0; }, () => Ship.at.awake && Ship.at.ground.ready()); if (Jump.phase === 'charge') state.shake = Math.max(state.shake, 0.55 * Jump.push); else if (Jump.phase === 'tunnel') state.shake = Math.max(state.shake, 0.10 + 0.6 * Math.exp(-Jump.t * 3)); else if (Jump.phase === 'out' && !Jump.rang) { Jump.rang = true; state.shake = 0.8; const w = Ship.at; w.Waves.pulse(w.toLocal(_up.copy(Ship.pos).addScaledVector(Ship.f, 2), _e2).clone(), 0.9); } if (Jump.phase !== 'out') Jump.rang = false; }
+  if (Jump.on) { Jump.update(dt, (w, spot) => { Ship.arrive(w, spot); state.shake = 0; }, () => Ship.at.awake && Ship.at.ground.ready()); if (Jump.phase === 'charge') state.shake = Math.max(state.shake, 0.55 * Jump.push); else if (Jump.phase === 'tunnel') state.shake = Math.max(state.shake, 0.10 + 0.6 * Math.exp(-Jump.t * 3)); else if (Jump.phase === 'out' && !Jump.rang) { Jump.rang = true; state.shake = 0.8; const w = Ship.at; w.Waves.pulse(w.toLocal(_up.copy(Ship.pos).addScaledVector(Ship.f, 2), _e2).clone(), 0.9); } if (Jump.phase !== 'out') Jump.rang = false; }
   Ship.update(dt);
   if (state.mode === 'flight') { eye.copy(Ship.camPos); camera.quaternion.copy(Ship.camQ); }
   else { const D = aim.end; D.cameraUpdate(camera); camera.updateMatrixWorld(); if (HOLD(weapon) && aim.state.phase === 'gone') { const q = holding && [...ptrs.values()][0]; D.beamPiece(q ? D.pickPiece(aim.eye, screenDir(q.x, q.y)) : null, dt, camera, weapon); }
@@ -151,6 +153,7 @@ function step(dt) {
   camera.position.set(0, 0, 0); camera.updateMatrixWorld(true); for (const w of made()) Nav.place(w); Orbs.update(Nav.swell); { const g = Ship.at, near = Jump.to || Ship.goal() || g; for (const w of [g, near]) if (!w.awake && !w.coming && w !== failed) w.raise().catch(() => { failed = w; setTimeout(() => (failed = null), 8000); }); } // a world is made when you set off for it
   { const h = here(); for (const w of made()) if (w.ground.group.visible || w === h) w.ground.update(w === h ? (Jump.full ? 14 : MOBILE ? 4 : 6) : 0.5); } Tiles.update();
   { const fl = state.mode === 'flight', w = Ship.at, look = _e2.set(0, 0, -1).applyQuaternion(camera.quaternion); Skyfall.update(dt, w, Ship.alt, look, fl && !Jump.on); Skyfall.hits(dt, (k, km, d) => { if (fl && !Jump.on) { state.shake = Math.max(state.shake, 1.1 * k); } const out = !fl, loud = out ? clamp(0.25 + km / 500, 0.25, 0.9) : clamp(k * 1.3, 0.05, 1); if (!Jump.on) Sound.boom(loud, clamp(1.2 + Math.log10(1 + km * 4) * 1.3, 1.2, 5), out ? 0.62 : clamp(Math.log10(1 + d) * 0.38, 0.05, 0.85)); }, !fl);
+    if (w.awake) Storms.update(dt, w, Ship, fl); if (w.state.phase !== 'gone') Ice.update(dt); else Ice.group.visible = false; if (Ship.struck) { const s = Ship.struck; Ship.struck = 0; state.shake = Math.max(state.shake, 0.9); Sound.boom(clamp(0.25 + s * 2, 0.25, 0.8), 0.8, 0.35); }
     Wash.update(dt, Ship, fl ? Ship.burn : 0, Ship.alt, 0.006); Trails.update(innerHeight * 0.5 / Math.tan(camera.fov * Math.PI / 360));
     if (Ship.boom) { Ship.boom = 0; if (fl) { Sound.sonic(); Ship.vapour(); state.shake = Math.max(state.shake, 0.6); w.Waves.pulse(w.toLocal(Ship.pos, _up).clone(), 0.5); } } }
   placeSun(); Sun.update(dt, renderer.domElement.height);
@@ -159,7 +162,7 @@ function step(dt) {
   sky.material.uniforms.uK.value = 1 - 0.985 * Math.min(1, air * 1.4) * sstep(-0.32, 0.02, sw.eye.clone().normalize().dot(sunDir)); sky.material.uniforms.uT.value = state.t % 1000; sky.material.uniforms.uTw.value = air;
   fx.sunAngR = SUN_R / eye.distanceTo(sunPos); fx.heat = state.mode === 'flight' ? Ship.heat * 0.3 : 0;
   const facing = Math.max(0, _up.set(0, 0, -1).applyQuaternion(camera.quaternion).dot(_e2.subVectors(sunPos, eye).normalize()));
-  fx.exposure = (1.0 - 0.25 * air * day + 0.9 * (1 - day) * Math.exp(-alt / 200) * (sw.air ? 1 : 0.4)) / (1 + Math.pow(fx.sunAngR * 11 * facing, 2)); // the eye adapts near the sun
+  fx.exposure = (1.0 - 0.25 * air * day + 0.9 * (1 - day) * Math.exp(-alt / 200) * (sw.air ? 1 : 0.4)) * (state.mode === 'flight' ? 1 - 0.42 * Storms.now.wind : 1) / (1 + Math.pow(fx.sunAngR * 11 * facing, 2)); // the eye adapts near the sun
   for (const w of made()) { w.Lava.update(dt, renderer); w.Sea.update(dt, renderer); }
   if (state.mode === 'flight' && Ship.inside) { const w = Nav.target(); Ship.dash(dt, { alt: fmtAlt(Ship.alt), spd: Jump.phase === 'tunnel' ? 'Hyper' : fmtSpd(Ship.speed), regime: Ship.regime(), target: w ? w.title : '', dist: w ? Nav.fmtKm(Nav.far(w)) : '', burn: Ship.burn, heat: Ship.glow, ship: Ship, jump: Jump.on }); }
   hud(dt); Nav.draw(camera, dt); hear();
@@ -168,7 +171,8 @@ function step(dt) {
 let heard = 'alive', heardAt = null;
 function hear() { const w = here(), fl = state.mode === 'flight', a = fl && w.air && w.state.phase !== 'gone' ? Math.exp(-Math.max(0, Ship.alt) / (w === EARTH ? 14 : 9)) * (w === EARTH ? 1 : 0.55) : 0, ph = w.state.phase, B = { laser: 1, powerful: 0.8, mega: 0.6, cryo: 1.7, arc: 1.3 };
   if (w !== heardAt) { heardAt = w; heard = ph; } if (ph !== heard) { if (ph === 'gone') for (const [l, s, d, t] of [[1, 5.5, 0.3, 0], [0.7, 4, 0.55, 0.5], [0.6, 5, 0.6, 1.3], [0.45, 5, 0.7, 2.6]]) Sound.boom(l, s, d, t); heard = ph; }
-  Sound.update({ fly: fl ? 1 : 0, burn: Ship.burn, landed: Ship.landed, air: fl ? a : 0, wind: a * clamp(Ship.speed / 1.2, 0, 1), heat: fl ? Ship.heat : 0, beam: !fl && holding && pointerDir && HOLD(weapon) ? B[weapon] : null, fire: ph === 'alive' ? clamp(w.Fire.burning * 2, 0, 0.5) * (fl ? 0.4 : 1) : ph === 'cracking' ? 0.6 : 0, crack: ph === 'cracking' ? 0.25 + 0.75 * w.state.crack : 0, jump: Jump.phase, push: Jump.push }); }
+  Sound.update({ fly: fl ? 1 : 0, burn: Ship.burn, landed: Ship.landed, air: fl ? a : 0, wind: Math.max(a * clamp(Ship.speed / 1.2, 0, 1), fl ? Storms.now.wind * 1.3 : 0), heat: fl ? Ship.heat : 0, beam: !fl && holding && pointerDir && HOLD(weapon) ? B[weapon] : null, fire: ph === 'alive' ? clamp(w.Fire.burning * 2, 0, 0.5) * (fl ? 0.4 : 1) : ph === 'cracking' ? 0.6 : 0, crack: ph === 'cracking' ? 0.25 + 0.75 * w.state.crack : 0, jump: Jump.phase, push: Jump.push }); }
+Storms.events.thunder = d => Sound.boom(clamp(9 / d, 0.10, 0.6), 3.6, clamp(d / 90, 0.25, 0.75), Math.min(7, d / 12));
 Skyfall.events.bang = d => Sound.boom(clamp(26 / d, 0.08, 0.6), 3.4, 0.6, Math.min(6, d / 22));
 const _up = new V3(), _e2 = new V3(), _q = new THREE.Quaternion(), _e = new THREE.Euler();
 function render() { Post.render(world, front, camera, fx, here()); }
@@ -192,6 +196,7 @@ async function warmUp(w, all) {
     for (const o of kit.children) o.visible = false; for (const o of [...kit.children]) { o.visible = true; const t = renderer.getRenderTarget(); renderer.setRenderTarget(rt); renderer.render(sc, cam); renderer.setRenderTarget(t); o.visible = false; await nap(); }
     kit.children[0].visible = true; Shadow.warm(renderer, sc); w.end.warmDone(); await nap(); w.Lava.warm(renderer); await nap(); w.Sea.warm(renderer); await nap();
   }
+  if (w.rings || w.name === 'mars' || w.name === 'venus') { const sc = new THREE.Scene(); sc.add(new THREE.DirectionalLight()); const g = w.rings ? Ice.warm() : Storms.group; g.traverse(o => { if (o.isMesh) { const q = new THREE.Mesh(o.geometry, o.material); q.frustumCulled = false; sc.add(q); } }); const t = renderer.getRenderTarget(); renderer.setRenderTarget(rt); const b = renderer.compileAsync(sc, cam); renderer.setRenderTarget(t); try { await b; } catch (e) { /* later */ } }
   if (all) { const sc = new THREE.Scene(); sc.add(new THREE.DirectionalLight()); for (const m of [Trails.mesh, Wash.mesh]) { const q = new THREE.Mesh(m.geometry, m.material); q.frustumCulled = false; sc.add(q); } const t = renderer.getRenderTarget(); renderer.setRenderTarget(rt); renderer.render(sc, cam); Post.warm(rt); renderer.setRenderTarget(t); await nap(); }
   if (all) await Ship.warm(renderer, cam, rt);
   rt.dispose();
@@ -234,7 +239,7 @@ async function start() {
   const Destroy = EARTH.end, Earth = EARTH.ground, Deform = EARTH.Deform;
   window.__ef = { noiseInfo, squashInfo, squashTest, Post, renderer, V3, THREE, eye, camera, WORLDS, look, here, face(target) { Ship.q.setFromRotationMatrix(new THREE.Matrix4().lookAt(Ship.pos, target, Ship.pos.clone().sub(Ship.at.C).normalize())); Ship.snapCamera(); },
     place(lat, lon, alt, w = EARTH) { const d = new V3(Math.cos(lat * Math.PI / 180) * Math.cos(lon * Math.PI / 180), Math.cos(lat * Math.PI / 180) * Math.sin(lon * Math.PI / 180), Math.sin(lat * Math.PI / 180)); Ship.pos.copy(d).multiplyScalar(w.R + w.groundAt(d) + alt).add(w.C); Ship.at = w; Ship.landed = false; Ship.speed = 0; Ship.snapCamera(); },
-    step(n = 1, dt = 1 / 60) { for (let i = 0; i < n; i++) step(dt); }, render, settle: () => { WORLDS.forEach(w => w.track()); made().forEach(w => w.ground.settle()); }, raise: async i => { await WORLDS[i].raise(); WORLDS[i].track(); WORLDS[i].ground.settle(); }, Ship, state, Destroy, Earth, Post, fx, setMode, auto, go, Jump, Nav, Skyfall, Trails, Sound, makeSound, sunPos, fire: (w, d) => here().end.Weapons[w](d || here().eye.clone().normalize()), fireFromShip, Deform,
+    step(n = 1, dt = 1 / 60) { for (let i = 0; i < n; i++) step(dt); }, render, settle: () => { WORLDS.forEach(w => w.track()); made().forEach(w => w.ground.settle()); }, raise: async i => { await WORLDS[i].raise(); WORLDS[i].track(); WORLDS[i].ground.settle(); }, Ship, state, Destroy, Earth, Post, fx, setMode, auto, go, Jump, Nav, Skyfall, Trails, Ice, Storms, Sound, makeSound, sunPos, fire: (w, d) => here().end.Weapons[w](d || here().eye.clone().normalize()), fireFromShip, Deform,
     info: () => ({ alt: Ship.alt, spd: Ship.speed, regime: Ship.regime(), auto: Ship.auto, landed: Ship.landed, patches: here().ground.stats.patches, building: here().ground.stats.building, phase: here().state.phase, integ: here().state.integ, vis: Post.vis }) };
   window.__ef.warm = new Promise(f => setTimeout(() => warmUp(EARTH, true).catch(e => console.warn('warm-up', e)).then(f), 600));
   window.__ef.warm.then(() => { new THREE.TextureLoader().load('assets/milkyway.webp', t => { t.generateMipmaps = false; t.minFilter = THREE.LinearFilter; t.wrapS = THREE.RepeatWrapping; sky.material.uniforms.tMw.value = t; }); if (!MANUAL) setTimeout(() => MOON.raise().catch(() => {}), 1500); }); // once you are flying: the galaxy, then the Moon

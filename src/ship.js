@@ -7,6 +7,7 @@ import { makeThrust } from './thrust.js';
 import { makeEntry, heatHull } from './entry.js';
 import { Jump } from './jump.js';
 import { makeCockpit } from './cockpit.js';
+import * as Ice from './ringrocks.js';
 import * as Trails from './trails.js';
 import { Lamp } from './skyfall.js';
 
@@ -99,11 +100,11 @@ export const Ship = {
     this.q.normalize(); this.axes();
     this.bank += (yaw * 0.6 - this.bank) * Math.min(1, dt * 3); this.pitchVis += (pitch * 0.12 - this.pitchVis) * Math.min(1, dt * 3);
     // speed
-    let top = this.vmax(Math.max(0, this.alt)), most = 1e9;
+    let top = this.vmax(Math.max(0, this.alt)), most = 1e9; const ice = !this.auto && w.rings ? Ice.by(this.pos) : null; this.ice = ice !== null && Math.abs(ice) < 6 && w.state.phase !== 'gone'; if (ice !== null) { top = Math.min(top, 0.5 + Math.abs(ice) * 0.35 + ice * ice * 0.002); if (this.speed > top * 3) this.speed += (top * 3 - this.speed) * Math.min(1, dt * 4); } // near the rings, height over the ice sets the pace
     if (sh && Math.abs(this.f.dot(sh.ax)) > 0.5) { top = Math.max(top, clamp(sh.len / (sh.core ? 12 : 20), 60, 550) * w.s); if (sh.core && this.f.dot(sh.ax) > 0) most = (Math.max(0, sh.c.s1 - 170 - sh.k) * 0.8 + 1) * w.s; } // through a shaft in about 20 s, 7 with boost; easing off above the core
     const target = Math.min(most, thr * top * (boost ? 3 : 1)); if (this.speed > most) this.speed = most;
     this.speed += (target - this.speed) * (1 - Math.exp(-dt * (target > this.speed ? 0.9 : 1.6)));
-    this.pos.addScaledVector(this.f, this.speed * dt);
+    this.pos.addScaledVector(this.f, this.speed * dt); if (this.ice) { const hit = Ice.bump(this.pos, 0.022); if (hit) { if (state.t - (this.hitT || -9) > 0.7) { this.struck = hit; this.speed *= 0.55; } this.hitT = state.t; } /* one knock, then it slides along */ }
     // ground: skim, and settle when slow
     if (sh && sh.inside) this.holdInShaft(sh, w);
     this.alt = altitude(this.pos);
@@ -121,7 +122,9 @@ export const Ship = {
   },
   /** the world the autopilot is making for, if it is flying between them */
   /** come out of a jump: over the sunlit side, with the world ahead and a little below */
-arrive(w) {
+arrive(w, spot) {
+    if (spot === 'rings') { // among the ice, over the bright middle ring, on the sunlit side, with the planet off to one side
+      const o = _a.copy(sunDir).setZ(0).normalize().applyAxisAngle(_Z, 0.9), r = w.R * 1.80, along = _b.crossVectors(_Z, o).normalize(), ahead = _d.copy(along).addScaledVector(o, -2.0).addScaledVector(_Z, -0.05).normalize(); this.pos.copy(w.C).addScaledVector(o, r).addScaledVector(_Z, 2.4); this.q.setFromRotationMatrix(_m.lookAt(new V3(), ahead, _Z)); this.axes(); this.at = w; this.sh = null; this.auto = null; this.landed = false; this.throttle = 0.25; this.speed = 2; this.heat = this.glow = 0; this.alt = w.altitude(this.pos); this.lookX = this.lookY = 0; this.snapCamera(); return; }
     const n = _a.copy(w.from || w.home).normalize().multiplyScalar(w.from ? 0.85 : 0.75).addScaledVector(sunDir, w.from ? 0.45 : 0.75).normalize(), north = _c.set(0, 0, 1).addScaledVector(n, -n.z).normalize();
     if (!w.from) n.addScaledVector(north, 0.18).normalize(), north.set(0, 0, 1).addScaledVector(n, -n.z).normalize(); // north is up, so the bands of a giant lie level
     this.pos.copy(w.C).addScaledVector(n, w.R * (w.rings ? 4.4 : 2.5)); const ahead = _d.copy(n).negate().addScaledVector(north, w.rings ? 0.10 : 0.24).normalize(); this.q.setFromRotationMatrix(_m.lookAt(new V3(), ahead, north)); this.axes(); this.at = w; this.sh = null; this.auto = null; this.landed = false; this.throttle = 0; this.speed = w.R * 0.16; this.heat = this.glow = 0; this.alt = w.altitude(this.pos); this.lookX = this.lookY = 0; this.snapCamera(); },
@@ -205,8 +208,8 @@ arrive(w) {
   dash(dt, d) { if (pit.root.visible) pit.update(dt, d, this.face ? this.face.roll : 0, this.face ? this.face.pitch : 0); },
   setVisible(v) { holder.visible = v; },
   /** where am I? a short label for the HUD */
-  regime() { const a = this.alt, sh = this.sh; if (sh && sh.inside) return sh.core && sh.c.s1 - sh.k < 200 ? 'At the core' : 'In a shaft'; if (this.at !== EARTH) return this.landed ? (this.at.gas ? 'Floating over ' + this.at.title : 'Landed on ' + this.at.the) : a < 100 ? this.at.title + (this.at.air && a > 12 ? ', in the haze' : ', low pass') : a < this.at.R * 3.6 ? this.at.title + ' orbit' : 'Deep space'; return this.landed ? 'Landed' : a < 12 ? 'Troposphere' : a < 50 ? 'Stratosphere' : a < 100 ? 'Mesosphere' : a < 160 ? 'Kármán line' : a < 2000 ? 'Low orbit' : a < 36000 ? 'High orbit' : 'Deep space'; }
+  regime() { const a = this.alt, sh = this.sh; if (sh && sh.inside) return sh.core && sh.c.s1 - sh.k < 200 ? 'At the core' : 'In a shaft'; if (this.ice) return "In Saturn's rings"; if (this.at !== EARTH) return this.landed ? (this.at.gas ? 'Floating over ' + this.at.title : 'Landed on ' + this.at.the) : a < 100 ? this.at.title + (this.at.air && a > 12 ? ', in the haze' : ', low pass') : a < this.at.R * 3.6 ? this.at.title + ' orbit' : 'Deep space'; return this.landed ? 'Landed' : a < 12 ? 'Troposphere' : a < 50 ? 'Stratosphere' : a < 100 ? 'Mesosphere' : a < 160 ? 'Kármán line' : a < 2000 ? 'Low orbit' : a < 36000 ? 'High orbit' : 'Deep space'; }
 };
 const NOSE_TURN = Math.PI; // set after checking which way the model's nose points
 const GEAR = 0.006, gear = w => (w.floor || GEAR); // over a giant there is nothing to stand on: the ship floats this high above its clouds
-const _up = new V3(), _a = new V3(), _b = new V3(), _c = new V3(), _d = new V3(), _e = new V3(), _q = new THREE.Quaternion(), _q2 = new THREE.Quaternion(), _m = new THREE.Matrix4(), _X = new V3(1, 0, 0), _Y = new V3(0, 1, 0);
+const _Z = new V3(0, 0, 1), _up = new V3(), _a = new V3(), _b = new V3(), _c = new V3(), _d = new V3(), _e = new V3(), _q = new THREE.Quaternion(), _q2 = new THREE.Quaternion(), _m = new THREE.Matrix4(), _X = new V3(1, 0, 0), _Y = new V3(0, 1, 0);

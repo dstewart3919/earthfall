@@ -9,6 +9,7 @@ import { noiseTex } from './billow.js';
 import { makeReader } from './gpuread.js';
 import { Jump, HYPER_FS } from './jump.js';
 import { CLOUD_FS, CLOUD_UP } from './clouds.js';
+import { U as STORM, BOLT_GLSL, now as storm } from './storms.js';
 import { R, ATMO_TOP, MOBILE, V3, eye, sunDir, sunPos, state, clamp, LATE } from './world.js';
 
 const tri = new THREE.BufferGeometry();
@@ -40,7 +41,9 @@ ${CLOUD_UP}
 const float R=${R}.0, RA=${R + ATMO_TOP}.0, RC0=${R + 2.5}, RC1=${R + 9.5};
 // the air of the world in view (worlds.js): uBR gas, uBM dust or mist, uMc its colour, uHs how high each reaches; uWs: the world's scale
 // Venus: a lid of cloud (uShell: height, how solid, on). Seen from above it is a bright planet; from below, a glowing orange ceiling
-vec3 lid(vec3 p, bool under){ vec3 n=normalize(p); float mu=dot(n,uSun); vec3 c=pow(texture(tShell,vec2(atan(n.y,n.x)/6.2831853+0.5+uTime*0.0006,asin(clamp(n.z,-1.0,1.0))/3.14159265+0.5)).rgb,vec3(2.2)); if(under) return vec3(1.0,0.52,0.20)*(0.12+0.75*c.r)*smoothstep(-0.2,0.6,mu)*0.62; return c*(max(mu,0.0)*0.9+0.1*smoothstep(-0.2,0.2,mu))*2.0; }
+${BOLT_GLSL}
+vec3 lit_(vec3 n, vec3 c, bool up_){ vec3 s=vec3(0.0); for(int i=0;i<2;i++) if(uBolt[i].w>0.004){ float d=length(n-uBolt[i].xyz); s+=vec3(0.95,0.80,1.0)*uBolt[i].w*(exp(-d*d*(up_ ? 60000.0 : 1600.0))*2.4+exp(-d*d*(up_ ? 6000.0 : 160.0))*(up_ ? 0.22 : 0.6))*(0.3+c.r); } return s; }
+vec3 lid(vec3 p, bool under){ vec3 n=normalize(p); float mu=dot(n,uSun); vec3 c=pow(texture(tShell,vec2(atan(n.y,n.x)/6.2831853+0.5+uTime*0.0006,asin(clamp(n.z,-1.0,1.0))/3.14159265+0.5)).rgb,vec3(2.2)); if(under) return vec3(1.0,0.52,0.20)*(0.12+0.75*c.r)*smoothstep(-0.2,0.6,mu)*0.34+lit_(n,c,true)*1.6; return c*(max(mu,0.0)*0.9+0.1*smoothstep(-0.2,0.2,mu))*2.0+lit_(n,c,false)*(1.0-0.8*smoothstep(-0.1,0.2,mu)); }
 Wx wx0(vec3 n){ if(uClouds>0.5) return wxAt(n); Wx w; w.off=vec3(0.0); w.clear=w.pile=w.lift=0.0; return w; }
 vec2 rsi(vec3 o, vec3 d, float r){ float b=dot(o,d), c=dot(o,o)-r*r, h=b*b-c; if(h<0.0) return vec2(1e9,-1e9); h=sqrt(h); return vec2(-b-h,-b+h); }
 float hash(vec2 p){ return fract(sin(dot(p,vec2(12.9898,78.233)))*43758.5453); }
@@ -179,7 +182,7 @@ export const Post = {
   init(r, cloudTex) {
     renderer = r;
     this.uA = { tColor: { value: null }, tDepth: { value: null }, tCloudMap: { value: cloudTex }, tFire: { value: EARTH.Fire.tex }, ...W, uEye: { value: new V3() }, uSun: { value: sunDir },
-      uCamX: { value: new V3() }, uCamY: { value: new V3() }, uCamZ: { value: new V3() }, uLogFar: { value: 1 }, uTime: { value: 0 }, uAtmoK: { value: 1 }, uClouds: { value: 1 }, uMs: { value: new V3() }, uShell: { value: new V3() }, uOz: { value: 0 }, tShell: { value: null }, uWs: { value: 1 }, uBase: { value: -1.5 }, uBR: { value: new V3() }, uBM: { value: new V3() }, uMc: { value: new V3() }, uHs: { value: new THREE.Vector2() }, uGone: { value: 0 } };
+      uCamX: { value: new V3() }, uCamY: { value: new V3() }, uCamZ: { value: new V3() }, uLogFar: { value: 1 }, uTime: { value: 0 }, uAtmoK: { value: 1 }, uClouds: { value: 1 }, ...STORM, uMs: { value: new V3() }, uShell: { value: new V3() }, uOz: { value: 0 }, tShell: { value: null }, uWs: { value: 1 }, uBase: { value: -1.5 }, uBR: { value: new V3() }, uBM: { value: new V3() }, uMc: { value: new V3() }, uHs: { value: new THREE.Vector2() }, uGone: { value: 0 } };
     this.uA.tCl0 = { value: null }; this.uA.tCl1 = { value: null }; this.uA.uHalf = { value: 0 };
     this.atmo = mat(ATMO_FS, this.uA); this.cloud = mat(CLOUD_FS, this.uA, { glslVersion: THREE.GLSL3 });
     this.down = mat(DOWN_FS, { t: { value: null }, px: { value: new THREE.Vector2() }, thr: { value: 0 } });
@@ -238,7 +241,7 @@ export const Post = {
     const t = Math.tan((camera.fov * Math.PI) / 360), e = camera.matrixWorld.elements;
     A.uCamX.value.set(e[0], e[1], e[2]).multiplyScalar(t * camera.aspect); A.uCamY.value.set(e[4], e[5], e[6]).multiplyScalar(t); A.uCamZ.value.set(-e[8], -e[9], -e[10]);
     A.tColor.value = this.scene.texture; A.tDepth.value = this.scene.depthTexture; A.uLogFar.value = camera.far; A.uTime.value = state.t;
-    { const w = at.air ? at : EARTH, q = w.air; A.uEye.value.copy(w.eye); A.uWs.value = w.s; A.uAtmoK.value = w.state.atmoK; arr3(A.uBR, q.R); arr3(A.uBM, q.M); arr3(A.uMc, q.Mc); A.uHs.value.set(q.H[0], q.H[1]); A.uClouds.value = q.clouds; A.uBase.value = q.base; arr3(A.uMs, q.ms); A.uOz.value = q.ozone ? 1 : 0; const sh = q.shell; if (sh && sh.tex) { A.uShell.value.set(sh.h, sh.k, 1); A.tShell.value = sh.tex; } else A.uShell.value.z = 0; A.tFire.value = w.Fire.tex; } // the air of the world you are at
+    { const w = at.air ? at : EARTH, q = w.air; A.uEye.value.copy(w.eye); A.uWs.value = w.s; A.uAtmoK.value = w.state.atmoK; arr3(A.uBR, q.R); arr3(A.uBM, q.M); if (storm.wind > 0.005 && w.name === 'mars') { A.uBM.value.multiplyScalar(1 + 75 * storm.wind * storm.wind); } arr3(A.uMc, q.Mc); A.uHs.value.set(q.H[0], q.H[1]); A.uClouds.value = q.clouds; A.uBase.value = q.base; arr3(A.uMs, q.ms); A.uOz.value = q.ozone ? 1 : 0; const sh = q.shell; if (sh && sh.tex) { A.uShell.value.set(sh.h, sh.k, 1); A.tShell.value = sh.tex; } else A.uShell.value.z = 0; A.tFire.value = w.Fire.tex; } // the air of the world you are at
     { const w = at.air ? at : EARTH, half = w.air.clouds > 0 && w.state.atmoK > 0.001 && w.eye.length() < R + 900; A.uHalf.value = half ? 1 : 0; if (half) pass(this.cloud, this.cl); A.tCl0.value = this.cl.textures[0]; A.tCl1.value = this.cl.textures[1]; }
     pass(this.atmo, this.lit); } else { r.setRenderTarget(this.lit); r.clear(); }
     // the ship and its effects, on top

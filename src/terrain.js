@@ -13,6 +13,7 @@ import { makeJobs } from './groundjobs.js';
 import { squash } from './squash.js';
 import { NOISE_GLSL, tNz } from './noise.js';
 import { Lamp, LAMP_GLSL } from './skyfall.js';
+import { U as STORM, STORM_GLSL, BOLT_GLSL } from './storms.js';
 import { R, HEIGHT_EXAG, MOBILE, V3, sunDir, clamp, loadImage, imagePixels, LOG_PARS_V, LOG_V, LOG_PARS_F, LOG_F } from './world.js';
 
 export function makeTerrain(B, cfg) {
@@ -36,7 +37,7 @@ function altitude(p) { const r = p.length(), wall = r < R + 60 ? Deform.inTunnel
 const NCR = 12;
 const scar = document.createElement('canvas'); scar.width = 1024; scar.height = 512;
 const scarCtx = scar.getContext('2d');
-const U = { tNz, ...Lamp.U, uFireOn: { value: 0 },
+const U = { tNz, ...Lamp.U, ...STORM, uFireOn: { value: 0 },
   tDay: { value: null }, ...B.Waves.U, ...B.Lava.U, ...B.Sea.U, tNight: { value: null }, tRing: { value: null }, tWater: { value: null }, tCloudMap: { value: null }, ...W, tGround: { value: null }, tRock,
   tScar: { value: new THREE.CanvasTexture(scar) }, tCity: { value: null },
   // New York inset (NASA HLS, 30 m): centre longitude, half width (radians), centre and half height in Mercator y
@@ -101,6 +102,12 @@ ${WAVE_GLSL}
 #endif
 ${LAVA_GLSL}
 ${LAMP_GLSL}
+#if defined(DUSTY) && !defined(HAZY)
+${STORM_GLSL}
+#endif
+#ifdef GAS
+${BOLT_GLSL}
+#endif
 float gShade=1.0;                    // shadow of other pieces of the planet, set by the pieces' own shader
 // Each layer of the fire is turned its own way, so the square grid the noise is made on never shows
 const mat3 FA=mat3(0.36,0.48,-0.80, -0.80,0.60,0.00, 0.48,0.64,0.60), FB=mat3(0.60,0.00,0.80, 0.64,0.60,-0.48, -0.48,0.80,0.36);
@@ -239,7 +246,7 @@ vec3 shadeGround(vec2 uv, vec3 N, vec3 up, vec3 localP, float h, float dist, vec
   vec3 col=alb*(sunCol*wr*1.25*cs*smoothstep(-0.10,0.10,dot(up,uSun))+vec3(0.055,0.06,0.07)*day);
 #elif defined(HAZY)
   vec3 sunCol=vec3(1.0,0.74,0.48); float hz=smoothstep(-0.15,0.35,dot(up,uSun));
-  vec3 col=alb*(sunCol*(0.35+0.65*max(dot(n,normalize(uSun+up)),0.0))*hz*1.05+vec3(0.08,0.045,0.02)*hz);   // light that has come through the clouds: from everywhere at once, and orange
+  vec3 col=alb*(sunCol*(0.35+0.65*max(dot(n,normalize(uSun+up)),0.0))*hz*0.60+vec3(0.05,0.028,0.012)*hz);   // light that has come through the clouds: from everywhere at once, and orange
 #elif defined(DUSTY)
   vec3 sunCol=mix(vec3(0.95,0.72,0.55),vec3(1.0,0.93,0.84),smoothstep(0.0,0.4,dot(up,uSun)));
   vec3 col=alb*(sunCol*max(ndl,0.0)*1.85*cs*smoothstep(-0.02,0.06,dot(up,uSun))+vec3(0.21,0.135,0.085)*day);   // the dusty sky lights the shadows
@@ -282,6 +289,12 @@ vec3 shadeGround(vec2 uv, vec3 N, vec3 up, vec3 localP, float h, float dist, vec
   col+=vec3(1.0,0.72,0.38)*pow(texture(tNight,uv).r,1.6)*night*1.6;
 #endif
   if(uLpC[0].b>0.0 || uLpC[1].b>0.0) col+=mix(alb,vec3(0.05,0.07,0.09),water)*lamps(-V*dist*${B.s.toFixed(6)},n);   // the ship's engines and burning meteors light the land
+#if defined(DUSTY) && !defined(HAZY)
+  { float far=smoothstep(60.0,700.0,dist); if(far>0.0){ vec3 q=up*vec3(9.0,9.0,12.0); float a=vno(q+vec3(uTime*0.02,0.0,0.0)), b=vno(q*4.3+a*2.5-vec3(0.0,uTime*0.05,0.0)), e=vno(q*17.0+b*2.0+uTime*0.04); float s=stormAt(up,(a-0.5)*0.75+(b-0.5)*0.35); if(s>0.0){ float puff=0.45+0.55*b+0.35*(e-0.5); col=mix(col,vec3(0.62,0.40,0.235)*(sunCol*max(dot(up,uSun)+0.10*(b-e),0.0)*1.15+vec3(0.02))*(0.30+1.05*puff),clamp(s*(0.62+0.9*puff),0.0,0.97)*far); } } }   // a dust storm from above
+#endif
+#ifdef GAS
+  for(int i=0;i<2;i++) if(uBolt[i].w>0.004){ float d=length(up-uBolt[i].xyz); col+=vec3(0.75,0.80,1.0)*uBolt[i].w*(exp(-d*d*1500.0)*1.8+exp(-d*d*130.0)*0.4)*(0.4+1.2*vno(up*90.0))*(1.0-0.85*day); }
+#endif
   if(molten>0.0){ float m1=vno(up*26.0+vec3(0.0,uTime*0.05,0.0)), m2=1.0-abs(vno(up*60.0+m1*3.0-uTime*0.08)*2.0-1.0), mh=clamp(0.25+0.55*m1+0.55*m2*m2-0.2*vno(up*170.0),0.0,1.2); emit(col,mix(vec3(0.55,0.05,0.005),vec3(2.6,0.95,0.13),mh*mh)*molten); }
   // heat: fresh craters glow with slowly flowing lava and throw firelight on the ground around them
   float hot=0.0, fireLight=0.0;
@@ -511,7 +524,7 @@ async function initMoon(onProgress, renderer) {
 let extra = null;
 async function makeRings() { const r = cfg.rings, t = await new THREE.TextureLoader().loadAsync(r.map); t.generateMipmaps = false; t.minFilter = THREE.LinearFilter; U.tRing.value = t; const g = new THREE.RingGeometry(r.r0 * R, r.r1 * R, 180, 12);
   const m = new THREE.Mesh(g, new THREE.ShaderMaterial({ uniforms: { tRing: U.tRing, uSun: U.uSun, uEyeL: { value: eye }, tNz }, side: THREE.DoubleSide, transparent: true, depthWrite: false, vertexShader: LOG_PARS_V + `varying vec3 vP, vW; void main(){ vP=position; vec4 w=modelMatrix*vec4(position,1.0); vW=w.xyz; gl_Position=projectionMatrix*viewMatrix*w; ` + LOG_V + `}`,
-    fragmentShader: LOG_PARS_F + NOISE_GLSL + `uniform sampler2D tRing; uniform vec3 uSun, uEyeL; varying vec3 vP, vW; void main(){ ` + LOG_F + ` float r=length(vP.xy)/${R}.0, x=(r-${r.r0.toFixed(4)})/${(r.r1 - r.r0).toFixed(4)}; vec4 c=texture2D(tRing,vec2(x,0.5)); float d=length(vP-uEyeL); float fine=1.0-smoothstep(300.0,6000.0,d); if(fine>0.0) c.a*=mix(1.0,0.45+1.1*vno(vec3(r*9000.0,0.0,0.0))*(0.6+0.8*vno(vec3(vP.xy*0.09,2.0))),fine); float gr=1.0-smoothstep(2.0,90.0,d); if(gr>0.0) c.a*=mix(1.0,smoothstep(0.42,0.72,vno(vec3(vP.xy*2.3,1.0)))*1.5,gr);
+    fragmentShader: LOG_PARS_F + NOISE_GLSL + `uniform sampler2D tRing; uniform vec3 uSun, uEyeL; varying vec3 vP, vW; void main(){ ` + LOG_F + ` float r=length(vP.xy)/${R}.0, x=(r-${r.r0.toFixed(4)})/${(r.r1 - r.r0).toFixed(4)}; vec4 c=texture2D(tRing,vec2(x,0.5)); float d=length(vP-uEyeL); c.a*=smoothstep(1.2,9.0,d); float fine=1.0-smoothstep(300.0,6000.0,d); if(fine>0.0) c.a*=mix(1.0,0.45+1.1*vno(vec3(r*9000.0,0.0,0.0))*(0.88+0.24*vno(vec3(vP.xy*0.09,2.0))),fine);
       vec3 p=vP/${R}.0; float b=dot(p,uSun), sh=b<0.0 ? smoothstep(0.985,1.01,length(p-uSun*b)) : 1.0; float same=step(0.0,uEyeL.z*uSun.z), mu=dot(normalize(vW),uSun); vec3 k=pow(c.rgb*1.5,vec3(1.6)); gl_FragColor=vec4(k*(same>0.5 ? 1.15 : 0.55+0.5*(1.0-c.a))*(1.0+0.9*pow(max(mu,0.0),8.0))*(sh*0.985+0.015),clamp(c.a,0.0,1.0)*(1.0-0.0*sh)); }` }));
   m.frustumCulled = false; m.renderOrder = 4; extra = new THREE.Group(); extra.add(m); m.onBeforeRender = () => {}; extra.userData.place = () => { m.position.copy(eye).negate(); }; }
 async function init(onProgress, renderer) {

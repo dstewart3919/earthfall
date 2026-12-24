@@ -10,7 +10,7 @@ const CHARGE = 2.6, TUNNEL = 5.6, OUT = 1.9;
 /* the colour of the way to each world */
 const HUE = { earth: [0.32, 0.62, 1.0], moon: [0.62, 0.70, 0.95], mars: [1.0, 0.42, 0.20], mercury: [0.95, 0.72, 0.48], venus: [1.0, 0.74, 0.28], jupiter: [1.0, 0.58, 0.34], saturn: [1.0, 0.80, 0.48], uranus: [0.35, 0.95, 0.95], neptune: [0.28, 0.42, 1.0] };
 export const Jump = {
-  phase: null, t: 0, to: null, wait: null, // wait: a world to jump to as soon as the ship is clear of the air
+  phase: null, t: 0, to: null, wait: null, spot: null, // wait: a world to jump to as soon as the ship is clear of the air
   U: { tN: { value: null }, uT: { value: 0 }, uIn: { value: 0 }, uOut: { value: 0 }, uAsp: { value: 1 }, uGo: { value: 0 }, uTint: { value: new THREE.Vector3(0.45, 0.6, 1) }, uFrom: { value: new THREE.Vector3(0.45, 0.6, 1) }, tBack: { value: null } },
   start(w, from) { const H = HUE[w.name], F = HUE[from ? from.name : 'earth']; this.U.uTint.value.set(...H); this.U.uFrom.value.set(...F); this.U.uGo.value = 0; this.wait = null; this.phase = 'charge'; this.t = 0; this.to = w; this.moved = false; this.U.tN.value = noiseTex(); this.U.uIn.value = this.U.uOut.value = 0; },
   stop() { this.phase = this.wait = this.to = null; },
@@ -26,7 +26,7 @@ export const Jump = {
   update(dt, arrive, ready) {
     if (!this.phase) return; this.t += dt; const U = this.U; U.uT.value = (U.uT.value + dt * (0.4 + 0.6 * this.push)) % 512;
     if (this.phase === 'charge') { U.uIn.value = Math.pow(clamp(this.t / CHARGE, 0, 1), 2) * 0.55; if (this.t >= CHARGE) { this.phase = 'tunnel'; this.t = 0; } }
-    else if (this.phase === 'tunnel') { U.uGo.value = sstep(0.8, TUNNEL * 0.8, this.t); U.uIn.value = 0.55 + 0.45 * sstep(0, 0.6, this.t); if (!this.moved && this.t > 0.75) { this.moved = true; arrive(this.to); } if (this.t >= TUNNEL && (ready() || this.t > TUNNEL + 25)) { this.phase = 'out'; this.t = 0; } }
+    else if (this.phase === 'tunnel') { U.uGo.value = sstep(0.8, TUNNEL * 0.8, this.t); U.uIn.value = 0.55 + 0.45 * sstep(0, 0.6, this.t); if (!this.moved && this.t > 0.75) { this.moved = true; arrive(this.to, this.spot); } if (this.t >= TUNNEL && (ready() || this.t > TUNNEL + 25)) { this.phase = 'out'; this.t = 0; } }
     else { U.uOut.value = clamp(this.t / OUT, 0, 1); if (this.t >= OUT) { this.phase = this.to = null; U.uIn.value = U.uOut.value = 0; } } }
 };
 /* The picture. Everything is worked out from how deep each point of the tunnel is (z) and the angle round it (a). The tunnel bends, so the middle of the far end wanders
