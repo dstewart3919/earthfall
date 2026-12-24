@@ -36,7 +36,7 @@ function makeWorld(o) {
   B.track = () => { if (!o.first) B.toLocal(eye, B.eye); B.aimSun(); }; // call when the camera has moved
   B.Waves = makeWaves(); B.ground = B.end = B.Lava = B.Sea = null; const _l = new V3();
   B.groundAt = up => (B.awake ? B.ground.groundAt(up) * B.s : 0); // true km above the sphere
-  B.altitude = p => (B.state.phase === 'gone' || !B.awake ? p.distanceTo(B.C) - (B.awake ? 0 : B.R) : B.ground.altitude(B.toLocal(p, _l)) * B.s); // of a point in space, true km
+  B.altitude = p => (B.state.phase === 'gone' || !B.awake ? p.distanceTo(B.C) - (B.awake ? 0 : B.R) : (B.cut && B.cut.on ? B.cut.alt : B.ground.altitude)(B.toLocal(p, _l)) * B.s); // of a point in space, true km
   /** make the world itself. Safe to call again: gives the same promise until it is there, and tries again if the maps could not be fetched */
   B.raise = (tick = () => {}) => B.coming || (B.coming = (async () => { B.Lava = makeLava(B); B.Sea = makeSea(B); B.ground = makeTerrain(B, o); const got = await B.ground.init(tick, ctx.renderer); B.end = ctx.end(B); ctx.scene.add(B.ground.group, B.end.group); if (B.ground.extra) ctx.scene.add(B.ground.extra); B.track(); B.awake = true; if (!o.first) await ctx.warm(B); return got; })().catch(e => { B.coming = null; if (!B.awake) B.ground = B.end = null; throw e; }));
   return B;

@@ -5,12 +5,13 @@
      after     no sun: every world is dark but for its own lights, and freezes over (light.js, terra.js)
    Rebuild puts the sun, Mercury and Venus back. Everything is in the sun's own units (its radius is always R). */
 import * as THREE from 'three';
-import { R, V3, eye, state as game, sunDir, SUN_AT, SUN_KM, clamp, sstep, rand, LATE, GLOW, LOG_PARS_V, LOG_V, LOG_PARS_F, LOG_F } from './world.js';
-import { SUN, WORLDS, EARTH, up, hereabouts } from './worlds.js';
+import { R, V3, eye, state as game, sunDir, sunPos, SUN_AT, SUN_KM, clamp, sstep, rand, LATE, GLOW, LOG_PARS_V, LOG_V, LOG_PARS_F, LOG_F } from './world.js';
+import { SUN, WORLDS, EARTH, up, hereabouts, sunView } from './worlds.js';
 import { Light } from './light.js';
 import * as Sun from './sun.js';
 import { Remnant } from './nebula.js';
 import { setCold } from './terra.js';
+import * as Duo from './pair.js';
 const S = SUN.state, group = SUN.end.group; group.scale.setScalar(SUN.s); const orbit = { yaw: 0, pitch: 0.15, dist: R * 3.4 }, items = [], _a = new V3(), _b = new V3(), _c = new V3(), _m = new THREE.Matrix4(), camQ = new THREE.Quaternion(), Y = new V3(0, 1, 0);
 const BIG = 161, SWELL = 11, SHAKE = 2.4, FALL = 2.1; // how many times its size it reaches (112 million km), and how long each part of the end takes
 let t = 0, gone = 0, eaten = []; export const events = { burst() {}, fall() {}, eat() {} };
@@ -34,6 +35,8 @@ const Weapons = {
   cracker(d) { let q = 0, fired = false; items.push({ update(dt) { q += dt; const from = SUN.eye.clone().addScaledVector(_a.set(0, -1, 0).applyQuaternion(camQ), orbit.dist * 0.22); lay(from, d.clone().multiplyScalar(R), 260 * Math.min(1, q * 3) * Math.min(1, (3.4 - q) * 2), [0.6, 3.2, 0.9]); if (q > 0.5 && !fired) { fired = true; strike(d, 130, 1, 0.12); } if (q > 0.5) hurt(0.055 * dt); if (q > 3.4 || S.phase !== 'alive') { beam.visible = false; return false; } } }); },
   /** it sits on the surface and drinks. Nothing is left where it sat */
   blackhole(d) { const m = dot(2, 1, 1, 1); let q = 0, next = 0; items.push({ update(dt) { q += dt; const k = Math.min(1, q / 1.4) * Math.min(1, (9 - q) / 0.8); rel(m, _b.copy(d).multiplyScalar(R * 1.10)); m.scale.setScalar(R * 0.42 * Math.max(0.01, k)); m.material.uniforms.uT.value = q; m.material.uniforms.uK.value = k; game.shake = Math.max(game.shake, 0.10); hurt(0.028 * dt); next -= dt; if (next < 0) { next = 0.9; Sun.wound(d, 40 + q * 9, 0.6); } if (q > 9 || S.phase !== 'alive') { group.remove(m); m.material.dispose(); if (S.phase === 'alive') strike(d, 110, 0.9, 0.02); return false; } } }); },
+  /** another star, thrown at it: they circle, melt together and tear apart (pair.js) */
+  throwstar() { if (S.phase !== 'alive' || Duo.Pair.on) return; Duo.start(group, SUN.eye, Sun.isHot()); S.phase = 'cracking'; t = 0; eaten = []; beam.visible = false; },
   laser(d, dt = 0, camera, kind = 'laser') { if (!d || S.phase !== 'alive') { if (!items.length || !dt) beam.visible = false; return; } const b = BEAMS[kind] || BEAMS.laser; lay(SUN.eye.clone().addScaledVector(_a.set(0, -1, 0).applyQuaternion(camQ), orbit.dist * 0.25), d.clone().multiplyScalar(R), 55 * b[1] * (orbit.dist / R / 3.4), b[0]); hurt(b[2] * dt); burnT -= dt; if (burnT < 0) { burnT = 0.22; Sun.wound(d, 17 * b[1], 0.35, true); } game.shake = Math.max(game.shake, 0.05); }
 };
 function lay(a, b, w, col) { const d = _b.copy(b).sub(a), len = d.length(), mid = _c.copy(a).addScaledVector(d, 0.5); d.divideScalar(len); const out = mid.clone().sub(SUN.eye).normalize(), x = d.clone().cross(out).normalize(), z = x.clone().cross(d).normalize(); beam.position.copy(mid).sub(SUN.eye); beam.quaternion.setFromRotationMatrix(_m.makeBasis(x, d, z)); beam.scale.set(w, len, 1); beam.material.uniforms.uCol.value.set(...col); beam.material.uniforms.uT.value = game.t % 100; beam.visible = true; }
@@ -41,26 +44,38 @@ function lay(a, b, w, col) { const d = _b.copy(b).sub(a), len = d.length(), mid 
 export const works = k => !!Weapons[k] || k in BEAMS;
 const pick = (o, dir) => { if (S.phase !== 'alive') return null; const r = R * SUN.G, b = o.dot(dir), h = b * b - o.lengthSq() + r * r; if (h < 0 || b > 0) return null; return o.clone().addScaledVector(dir, -b - Math.sqrt(h)).normalize(); };
 let nova = null; const g0 = () => SUN.G0 || 1, most = () => Math.max(Math.min(BIG * Math.max(g0(), 0.3), BIG * 1.2), g0() * 1.4); // how big it is to begin with (other stars differ: exo.js), and how big it swells
-function cameraUpdate(camera) { orbit.pitch = clamp(orbit.pitch, -1.45, 1.45); orbit.dist = clamp(orbit.dist, R * 1.3 * Math.max(1, SUN.G), R * 12 * Math.max(1, SUN.G, S.phase !== 'alive' ? 60 : 1)); const c = Math.cos(orbit.pitch); _a.set(Math.cos(orbit.yaw) * c, Math.sin(orbit.yaw) * c, Math.sin(orbit.pitch)).multiplyScalar(orbit.dist); SUN.setEye(_a); camera.quaternion.setFromRotationMatrix(_m.lookAt(_a, _b.set(0, 0, 0), _b.clone().set(0, 0, 1))); }
+function cameraUpdate(camera) { orbit.pitch = clamp(orbit.pitch, -1.45, 1.45); orbit.dist = clamp(orbit.dist, R * 1.3 * Math.max(1, SUN.G), R * 12 * Math.max(1, SUN.G, S.phase !== 'alive' ? 60 * Math.max(1, g0()) : 1)); const c = Math.cos(orbit.pitch); _a.set(Math.cos(orbit.yaw) * c, Math.sin(orbit.yaw) * c, Math.sin(orbit.pitch)).multiplyScalar(orbit.dist); SUN.setEye(_a); camera.quaternion.setFromRotationMatrix(_m.lookAt(_a, _b.set(0, 0, 0), _b.clone().set(0, 0, 1))); }
 /** worlds it has grown over are gone */
 function swallow(r) { for (const w of WORLDS) { if (w.star || !hereabouts(w) || w.state.phase !== 'alive' || w === EARTH) continue; if (w.C.distanceTo(SUN_AT) < r) { w.state.phase = 'gone'; w.state.integ = 0; w.state.atmoK = 0; eaten.push(w); events.eat(w); } } }
+let goldHome = 0;
+/** you jump away: what two stars left behind stays behind. home: it is our own sun you leave */
+SUN.leave = home => { if (Duo.Pair.on) { S.phase = 'gone'; S.integ = 0; gone = 60; SUN.G = 0.03; Remnant.gold = 1; Remnant.axis.copy(Duo.Pair.axis); Remnant.from = SUN_KM; } if (home) goldHome = S.phase === 'gone' ? Remnant.gold : 0; Duo.clear(); Remnant.k = 0; Remnant.gold = 0; if (nova) nova.visible = false; };
+/** back at the sun */
+SUN.back = () => { Duo.clear(); Remnant.k = 0; Remnant.gold = goldHome; Remnant.from = SUN_KM; if (nova) nova.visible = false; };
+const nearer = () => { const d = eye.distanceTo(SUN_AT), a = eye.distanceTo(sunPos) / d; return S.phase === 'gone' ? [Math.min(1, 1.6e8 / d), Math.min(1, 1.6e8 / d)] : [a, sunView.scale / SUN.G]; };
 let scorched = false;
 /** ship: kept ahead of the fire */
 export function update(dt, camera, ship) {
   camQ.copy(camera.quaternion); SUN.Waves.update(dt); for (let i = items.length - 1; i >= 0; i--) if (items[i].update(dt) === false) items.splice(i, 1);
   Sun.tune(1 - S.integ); const L = Light.col;
-  if (S.phase === 'cracking') { t += dt; beam.visible = false; const was = SUN.G;
+  if (S.phase === 'cracking' && Duo.Pair.on) { t += dt; const done = Duo.step(dt), hot = sstep(0.7, 1, t / Duo.LENGTH), base = g0(); L.set(1 + 0.25 * hot, 1 + 0.22 * hot, 1 + 0.35 * hot); SUN.G = base;
+    { const far = R * base * clamp(2.95 / (0.554 * Math.min(1.6, innerWidth / innerHeight)), 6, 12.5); if (orbit.dist < far) orbit.dist += (far - orbit.dist) * (1 - Math.exp(-dt * 0.9)); }
+    { const lim = SUN_KM * base * (1.3 + 3.6 * sstep(0, 5, t)); _a.subVectors(ship.pos, SUN_AT); const l = _a.length(); if (l < lim && ship.at !== EARTH) { _b.copy(_a).multiplyScalar(lim / l - 1); ship.pos.add(_b); ship.camPos.add(_b); ship.landed = false; } }
+    if (done) { S.integ = 0; Duo.burst(); S.phase = 'gone'; gone = 0; Remnant.gold = 1; Remnant.axis.copy(Duo.Pair.axis); Remnant.from = SUN_KM * base; SUN.G = 0.03; nova = nova || dot(1, 1, 1, 1); game.shake = 1.8; events.burst(); } }
+  else if (S.phase === 'cracking') { t += dt; beam.visible = false; const was = SUN.G;
     if (t < SWELL) { const e = sstep(0, 1, t / SWELL), k = e * (0.55 + 0.45 * t / SWELL); SUN.G = g0() * Math.exp(Math.log(most() / g0()) * k); L.set(1 + 0.55 * e, 1 - 0.30 * e, 1 - 0.66 * e); Sun.look(Math.min(1, e * 1.6), 0); game.shake = Math.max(game.shake, 0.10 + 0.25 * e); }
     else if (t < SWELL + SHAKE) { const q = (t - SWELL) / SHAKE; SUN.G = most() * (1 + 0.035 * Math.sin(q * q * 26)); game.shake = Math.max(game.shake, 0.3 + 0.4 * q); if (!scorched) { scorched = true; for (const w of up()) if (w.state.phase === 'alive' && !w.gas && !w.small && w.C.distanceTo(SUN_AT) < 3e8) w.Fire.bleed(w.sun.clone(), 0.95, 0.42, game.t, { fuel: 5, sea: false, tau: 13 }); } } // the near side of whatever is left catches fire
     else { const q = Math.min(1, (t - SWELL - SHAKE) / FALL); SUN.G = most() * Math.pow(1 - q, 1.6) * (1 - q * 0.6) + 0.03; const d = 1 - sstep(0, 0.9, q); L.set(0.12 + 1.43 * d, 0.14 + 0.56 * d, 0.24 + 0.10 * d); Sun.look(1 - q, sstep(0.25, 1, q)); game.shake = Math.max(game.shake, 0.7);
-      if (q >= 1) { S.phase = 'gone'; gone = 0; SUN.G = 0.03; nova = nova || dot(1, 1, 1, 1); game.shake = 1.8; events.burst(); } }
+      if (q >= 1) { S.phase = 'gone'; gone = 0; Remnant.gold = 0; SUN.G = 0.03; nova = nova || dot(1, 1, 1, 1); game.shake = 1.8; events.burst(); } }
     if (SUN.G > was) swallow(SUN_KM * SUN.G); if (SUN.G > 1.2 || was > 1.2) { const k = orbit.dist / was; orbit.dist = k * SUN.G; if (t > SWELL + SHAKE) orbit.dist = Math.max(orbit.dist, R * most() * 2.6); }
     const lim = SUN_KM * SUN.G * 1.35; _a.subVectors(ship.pos, SUN_AT); const l = _a.length(); if (l < lim && ship.at !== EARTH) { _b.copy(_a).multiplyScalar(lim / l - 1); ship.pos.add(_b); ship.camPos.add(_b); ship.landed = false; } } // it carries you out in front of it
   if (S.phase === 'gone') { gone += dt; const g = gone; Remnant.r = 2.5e6 + 2.3e8 * (1 - Math.exp(-g / 17)) * Math.min(1, 0.4 + g / 5) + 2.5e5 * g; Remnant.heat = Math.exp(-g / 3.2); Remnant.k = Math.min(1, g / 0.7) * (0.17 + 1.05 * Math.exp(-g / 5.5)) * (0.6 + 0.4 * Math.exp(-Math.max(0, g - 40) / 80));
     const f = Math.min(1, g / 0.9) * Math.exp(-Math.max(0, g - 0.9) / 5), w = Math.exp(-g / 40); L.set((0.12 + 0.72 * f) * w, (0.13 + 0.80 * f) * w, (0.17 + 1.05 * f) * w); if (g > 110) L.set(0.008, 0.009, 0.012); // a hard blue light for a few seconds (no brighter than day: the picture must never go white), then for good nothing
-    setCold(sstep(10, 60, g)); if (nova) { const k = Math.min(1, g / 0.5) * Math.exp(-g / 2.6); nova.visible = k > 0.01; if (nova.visible) { rel(nova, _c.set(0, 0, 0)); nova.scale.setScalar(nova.position.length() * 0.34 * (0.6 + 0.4 * k)); nova.material.uniforms.uCol.value.set(1.2, 1.35, 1.7); nova.material.uniforms.uK.value = k * 0.75; } } }
-  else if (S.phase === 'alive' && Remnant.k > 0) { Remnant.k = Math.max(0, Remnant.k - dt * 0.7); }
+    if (Remnant.gold) { Remnant.r = Remnant.from * (0.9 + 1.5 * Math.min(g, 40)) + 1.5e8 * (1 - Math.exp(-(g ** 1.35) / 34)) + 2e5 * g; Remnant.heat = Math.exp(-g / 2.4); Remnant.k = Math.min(1, g / 0.5) * (0.42 + 0.75 * Math.exp(-g / 9)) * (0.6 + 0.4 * Math.exp(-Math.max(0, g - 40) / 80)); if (g < 110) L.set((0.12 + 0.95 * f) * w, (0.13 + 0.74 * f) * w, (0.17 + 0.42 * f) * w); if (g < 15) { const far = R * Remnant.r / SUN_KM * 2.7; if (orbit.dist < far) orbit.dist += (Math.min(far, R * Math.max(480, 62 * g0())) - orbit.dist) * (1 - Math.exp(-dt * 0.8)); } }
+    setCold(sstep(10, 60, g)); if (nova) { const k = Math.min(1, g / 0.5) * Math.exp(-g / 2.6); nova.visible = k > 0.01; if (nova.visible) { rel(nova, _c.set(0, 0, 0)); nova.scale.setScalar(nova.position.length() * 0.34 * (0.6 + 0.4 * k)); nova.material.uniforms.uCol.value.set(...(Remnant.gold ? [1.6, 1.3, 0.85] : [1.2, 1.35, 1.7])); nova.material.uniforms.uK.value = k * 0.75; } } }
+  else if (S.phase === 'alive' && Remnant.k > 0) { Remnant.k = Math.max(0, Remnant.k - dt * 0.7); if (!Remnant.k) Remnant.gold = 0; }
+  Duo.draw(SUN.eye, camQ, R * g0(), S.phase === 'gone' ? gone : -1, S.phase === 'gone' ? Remnant.r / SUN_KM / g0() : 0, ...nearer());
   void eye; void sunDir; void rand; void Y; }
-function rebuild() { S.phase = 'alive'; S.integ = 1; SUN.G = SUN.G0 || 1; Light.col.set(1, 1, 1); setCold(0); Sun.look(0, 0); Sun.heal(); scorched = false; if (nova) nova.visible = false; orbit.dist = R * 3.4; for (const w of eaten) { w.state.phase = 'alive'; w.state.integ = 1; w.state.atmoK = 1; if (w.awake) w.end.rebuild(); } eaten = []; }
+function rebuild() { Duo.clear(); S.phase = 'alive'; S.integ = 1; SUN.G = SUN.G0 || 1; Light.col.set(1, 1, 1); setCold(0); Sun.look(0, 0); Sun.heal(); scorched = false; if (nova) nova.visible = false; orbit.dist = R * 3.4; for (const w of eaten) { w.state.phase = 'alive'; w.state.integ = 1; w.state.atmoK = 1; if (w.awake) w.end.rebuild(); } eaten = []; }
 Object.assign(SUN.end, { orbit, Weapons, cameraUpdate, pick, rebuild, startOrbitFrom(p) { const d = p.clone().normalize(); orbit.yaw = Math.atan2(d.y, d.x) + 0.35; orbit.pitch = clamp(Math.asin(d.z) * 0.6 + 0.1, -1, 1); orbit.dist = R * (S.phase === 'gone' ? 470 : 3.4 * Math.max(1, SUN.G)); }, cometHit: dir => { if (S.phase === 'alive') strike(dir, 60, 0.8, 0.06); }, beamPiece() {}, shootPiece() {}, update() {} });
-export const debug = { end() { S.integ = 0.0001; hurt(1); }, get t() { return S.phase === 'gone' ? gone : t; } };
+export const pair = Duo.Pair, warmPair = () => Duo.warm(group); export const debug = { end() { S.integ = 0.0001; hurt(1); }, get t() { return S.phase === 'gone' ? gone : t; } };

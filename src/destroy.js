@@ -9,6 +9,7 @@ import { makeEntry } from './entry.js';
 import { Lamp, hit as felt } from './skyfall.js';
 import * as Trails from './trails.js';
 import { makeCollide } from './collide.js';
+import { makeSlice } from './slice.js';
 import { clone as cloneModel } from 'three/addons/utils/SkeletonUtils.js';
 import { makeCore } from './core.js';
 import { makeCutter } from './cutter.js';
@@ -71,7 +72,7 @@ function startOrbitFrom(p) { const d = p.clone().normalize(); orbit.yaw = Math.a
 const groundR = (x, y, z) => R + Earth.heightAt(x, y, z, 0.05);
 /** where a ray meets the ground as it is now, holes and all: a direction from the planet's middle, or null */
 function pick(origin, dir) { dir = B.inw(dir);
-  if (state.phase === 'gone') return null; const top = TOP, b = origin.dot(dir), h = b * b - origin.lengthSq() + top * top; if (h < 0) return null; const far = -b + Math.sqrt(h); let t = Math.max(0, -b - Math.sqrt(h)), last = t; if (far < 0) return null;
+  if (state.phase === 'gone' || state.phase === 'cut') return null; const top = TOP, b = origin.dot(dir), h = b * b - origin.lengthSq() + top * top; if (h < 0) return null; const far = -b + Math.sqrt(h); let t = Math.max(0, -b - Math.sqrt(h)), last = t; if (far < 0) return null;
   const p = new V3(), above = t => { p.copy(origin).addScaledVector(dir, t); const r = p.length() || 1; return r - groundR(p.x / r, p.y / r, p.z / r); };
   for (let i = 0; i < 260 && t <= far; i++) { const h = above(t); if (h <= 0) { let lo = last, hi = t; for (let k = 0; k < 10; k++) { const m = (lo + hi) / 2; if (above(m) > 0) lo = m; else hi = m; } above(hi); return p.normalize(); } last = t; t += Math.max(6, h * 0.35); }
   return null; }
@@ -580,11 +581,13 @@ group.add(Smoke.mesh, Billow.mesh, Embers.mesh);
 const smash = makeCollide({ B, group, items, rel, eye, state, hurt, shock: (d, s, k) => shock(d, s, undefined, k), boom, Billow, Embers, Fire, orbit,
   wound(dir, r, depth) { hitDir.copy(dir); felt(B, dir, r); Deform.add(dir, r, depth, state.t, false, true); Deform.mold(dir, Math.min(2600, r * 1.9), depth * 0.35, state.t); B.Lava.hit(dir, r, 1.3); Earth.invalidate(dir, r * 5.3 / R); Earth.scarAt(dir, r, 1, 1); Weather.hit(dir, r * 1.2); Fire.ignite(dir, r * 1.4 / R, 2, state.t); },
   slay(dir) { hitDir.copy(dir); state.integ = 1e-6; hurt(1); } });
+const slicer = makeSlice({ Ship, B, group, items, eye, state, orbit, Earth, Deform, Fire, Billow, Embers, Weather, hurt, rubble, beam: beamMatMesh, camQ: () => camQ, watched: () => B.watched, shock: (d, s, k) => shock(d, s, undefined, k), pulse: (d, k) => B.Waves.pulse(gnd(d), k), hit(d) { hitDir.copy(d); } });
+function beamMatMesh(r, g, b) { const m = new THREE.Mesh(beamGeo, beamMat(r, g, b)); m.frustumCulled = false; m.renderOrder = 8; m.visible = false; return m; }
 /** the comet, steered into this world (comet.js). rk: its radius in true km */
 function cometHit(dir, rk) { const r = clamp(rk / B.s * 9, 380, 1450); if (shielded(dir)) { shieldHit(dir); return; } impactAt(dir, r, 0.42, r * 0.55); shock(dir, R * 3, undefined, 1.4); Fire.bleed(dir, 0.5, 2.6, state.t, { fuel: 4, sea: true, tau: 14 }); state.shake = 1.6; }
 const fixtures = new Set(group.children); // what is always there; everything else in the group belongs to a weapon or an effect
 function rebuild() {
-  items.length = 0; shields.length = 0; Weapons.beam = null; // whatever is still falling, burning or flying is called off
+  slicer.clear(); items.length = 0; shields.length = 0; Weapons.beam = null; // whatever is still falling, burning or flying is called off
   if (chunks) { chunks.forEach(c => { group.remove(c.m); c.m.geometry.dispose(); }); chunks = null; } if (core) { Core.stop(group); core = null; } if (debris) { debris.dispose(); debris = null; } if (crumbs) { crumbs.dispose(); crumbs = null; }
   dropAhead(); if (dust) { dust.dispose(); dust = null; } Billow.clear(); Embers.clear(); plan = null; Cutter.cancel(); Earth.U.uN1.value = 0; state.integ = 1; state.phase = 'alive'; state.crack = 0; state.atmoK = 1; Weather.clear(); Smoke.clear(); Earth.restore();
   for (const c of [...group.children]) if (!fixtures.has(c)) group.remove(c);
@@ -595,8 +598,8 @@ let kit = null;
 function warmKit() {
   kit = new THREE.Group(); const tiny = new THREE.BufferGeometry(); for (const [n, k] of [['position', 3], ['normal', 3], ['uv', 2], ['aSkin', 1], ['aQ', 3], ['aBurn', 1]]) tiny.setAttribute(n, new THREE.BufferAttribute(new Float32Array(3 * k).fill(0.5), k));
   const add = (g, m) => { const o = new THREE.Mesh(g, m); o.layers.enable(LAYER); kit.add(o); }; add(tiny, chunkMat); add(Billow.mesh.geometry, Billow.mesh.material); kit.add(new THREE.Points(tiny, Embers.mesh.material)); add(ball, diskMat); add(ball, glow(1, 1, 1)); add(ball, rockMat); for (const k of ['ship', 'ball']) { const f = makeEntry(k); f.set(1); f.mesh.traverse(o => o.layers.enable(LAYER)); kit.add(f.mesh); } add(new THREE.CylinderGeometry(1, 1, 1, 6, 1, true), glow(1, 1, 1)); add(beamGeo, beamMat(1, 1, 1));
-  new Debris(kit, Earth.U.tGround, SUNW, eye); new Dust(kit, SUNW, eye, B.s); Core.start(kit); kit.traverse(o => { o.frustumCulled = false; }); return kit;
+  slicer.warm(kit); new Debris(kit, Earth.U.tGround, SUNW, eye); new Dust(kit, SUNW, eye, B.s); Core.start(kit); kit.traverse(o => { o.frustumCulled = false; }); return kit;
 }
 const warmDone = () => Core.stop(kit); // the rest stays, unseen, so the shaders are not thrown away
-return { warmKit, warmDone, group, orbit, cameraUpdate, startOrbitFrom, pick, impactAt, cometHit, Weapons, showShip, pickPiece, shootPiece, burnPiece, beamPiece, update, blowUp, stats, rebuild };
+return { slicer, warmKit, warmDone, group, orbit, cameraUpdate, startOrbitFrom, pick, impactAt, cometHit, Weapons, showShip, pickPiece, shootPiece, burnPiece, beamPiece, update, blowUp, stats, rebuild };
 }

@@ -241,7 +241,8 @@ export const Post = {
   render(world, front, camera, fx, at) {
     const r = renderer, A = this.uA, deep = Jump.full; if (!deep) Shadow.draw(r, world, at); // inside the tunnel there is no world to draw
     if (!deep) {
-    r.setRenderTarget(this.scene); r.clear(); r.render(world, camera);
+    r.setRenderTarget(this.scene); r.clear(); const C2 = at.cut && at.cut.on ? at.cut : null, g2 = C2 && at.ground.group; if (C2) C2.dress(0, g2); r.render(world, camera);
+    if (C2) { C2.dress(1, g2); r.autoClear = false; r.render(g2, camera); r.autoClear = true; C2.undress(g2); } // a world cut in two: the ground once more, for its other half (slice.js)
     // atmosphere and clouds
     const t = Math.tan((camera.fov * Math.PI) / 360), e = camera.matrixWorld.elements;
     A.uCamX.value.set(e[0], e[1], e[2]).multiplyScalar(t * camera.aspect); A.uCamY.value.set(e[4], e[5], e[6]).multiplyScalar(t); A.uCamZ.value.set(-e[8], -e[9], -e[10]);
