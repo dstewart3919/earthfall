@@ -26,6 +26,7 @@ export const state = {
   atmoK: 1, // atmosphere strength (fades when the planet is destroyed)
   shake: 0,
   look: new V3(0, 0, -1), zoom: 1, // the telescope (scope.js): how many times closer everything looks
+  fields: (() => { try { return localStorage.getItem('earthfall-fields') === 'on'; } catch (e) { return false; } })(), // the planets' magnetic fields and the radiation in them (spaceweather.js)
   big: (() => { try { return localStorage.getItem('earthfall-sky') === 'big'; } catch (e) { return false; } })() // the sun, Moon and planets drawn larger than life in the sky, as they were before v46
 };
 
