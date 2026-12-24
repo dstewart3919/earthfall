@@ -5,7 +5,7 @@ import * as THREE from 'three';
 import { V3, eye, state, clamp } from './world.js';
 import { up, hereabouts } from './worlds.js';
 import { Lamp } from './skyfall.js';
-const since = new Map(), _c = [1, 0.5, 0.2], _d = new V3(); export const Glare = { w: null, col: new V3(), at: new V3() };
+export const since = new Map(); /* seconds since each world blew apart */ const _c = [1, 0.5, 0.2], _d = new V3(); export const Glare = { w: null, col: new V3(), at: new V3() };
 export function update(dt) { Glare.w = null; for (const w of up()) { if (!hereabouts(w)) continue; const S = w.state; let g = since.get(w) || 0; g = S.phase === 'gone' ? g + dt : 0; since.set(w, g); const burn = S.phase === 'cut' ? 0.5 : Math.min(0.35, (w.Fire.burning || 0) * 0.7), k = S.phase === 'gone' ? 2.0 * Math.exp(-g / 5) + 0.55 * Math.exp(-g / 32) : S.phase === 'cracking' ? 0.35 + 0.75 * S.crack : burn; if (k < 0.02) continue; const d = eye.distanceTo(w.C); if (d < w.R * 1.5 || (S.phase === 'gone' && g > 150)) continue;
     const hot = S.phase === 'gone' ? Math.exp(-g / 6) : 0.2, fl = 0.93 + 0.07 * Math.sin(state.t * 7.3) * Math.sin(state.t * 4.1); _c[0] = 1; _c[1] = 0.40 + 0.32 * hot; _c[2] = 0.12 + 0.34 * hot; if (Lamp.far(w.C, k * fl * (55 * w.R) ** 2, w.R * 6, _c)) Glare.w = w; } }
 /** how much of it falls on a point (true km): the colour, and the way it comes from */

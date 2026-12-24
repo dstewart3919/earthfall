@@ -13,6 +13,7 @@ import { makeReader } from './gpuread.js';
 import { Jump, HYPER_FS } from './jump.js';
 import { CLOUD_FS, CLOUD_UP } from './clouds.js';
 import { U as STORM, BOLT_GLSL, now as storm } from './storms.js';
+import * as Heat from './heatwave.js';
 import { R, ATMO_TOP, MOBILE, V3, eye, sunDir, sunPos, state, clamp, LATE } from './world.js';
 
 const tri = new THREE.BufferGeometry();
@@ -152,11 +153,11 @@ uniform sampler2D tHot, tNoise; uniform float uHaze;
 // so it follows fire, lava and the core by itself and dies away as they cool
 vec2 haze(vec2 uv){ vec3 b=texture2D(tHot,uv).rgb; float h=smoothstep(0.03,0.45,b.r-b.b*1.25)*uHaze; if(h<0.004) return vec2(0.0); vec2 p=uv*vec2(uAspect,1.0);
   vec2 n=(texture2D(tNoise,p*0.95+vec2(0.0,-uTime*0.085)).rg-0.5)*1.0+(texture2D(tNoise,p*2.4+vec2(0.37+uTime*0.02,-uTime*0.24)).gr-0.5)*0.62; vec2 e=min(uv,1.0-uv); return n*vec2(0.75,1.0)*0.090*h*smoothstep(0.0,0.04,min(e.x,e.y)); }
-vec2 mir(vec2 p){ return 1.0-abs(1.0-abs(p)); }   // past the edge of the picture: mirrored, not smeared
+${Heat.GLSL}vec2 mir(vec2 p){ return 1.0-abs(1.0-abs(p)); }   // past the edge of the picture: mirrored, not smeared
 float ring(vec2 p, float r, float w){ return smoothstep(w,0.0,abs(length(p)-r)); }
 void main(){
   vec2 q=vUv; vec3 c; float crest=0.0, edge=0.0;
-  if(uWvN>0 || uPuN>0 || uHaze>0.0){ vec2 o=haze(vUv); if(uPuN>0) o=pulse(vUv,uAspect,crest,edge); if(uWvN>0){ float cr; o+=warp(vUv,cr); crest+=cr; } q=mir(vUv+o); c=vec3(texture2D(tColor,mir(vUv+o*0.94)).r,texture2D(tColor,q).g,texture2D(tColor,mir(vUv+o*1.06)).b)*max(1.0+0.16*crest,0.55)+vec3(0.075,0.095,0.12)*edge; }   // a shockwave bends the light: the colours part a little along its front
+  if(uWvN>0 || uPuN>0 || uHaze>0.0 || uHwN>0){ vec2 o=haze(vUv); if(uHwN>0) o+=heatwave(vUv,uAspect,uTime); if(uPuN>0) o+=pulse(vUv,uAspect,crest,edge); if(uWvN>0){ float cr; o+=warp(vUv,cr); crest+=cr; } q=mir(vUv+o); c=vec3(texture2D(tColor,mir(vUv+o*0.94)).r,texture2D(tColor,q).g,texture2D(tColor,mir(vUv+o*1.06)).b)*max(1.0+0.16*crest,0.55)+vec3(0.075,0.095,0.12)*edge; }   // a shockwave bends the light: the colours part a little along its front
   else c=texture2D(tColor,vUv).rgb;
   c+=texture2D(tBloom,q).rgb*0.3+texture2D(tRays,vUv).rgb+texture2D(tShafts,q).rgb;
   // sparkles: only the very brightest points (glints off metal and volcanic glass, white-hot rock) throw a small four-point star
@@ -194,7 +195,7 @@ export const Post = {
     this.rays = mat(RAYS_FS, { t: { value: null }, uSunUv: { value: new THREE.Vector2() }, uAspect: { value: 1 }, uK: { value: 0 } });
     this.emit = mat(EMIT_FS, { t: { value: null }, px: { value: new THREE.Vector2() } });
     this.shaft = mat(SHAFT_FS, { t: { value: null }, uLight: { value: new THREE.Vector2() }, uDensity: { value: 1 }, uDecay: { value: 1 }, uK: { value: 1 }, uN: { value: 16 }, uBal: { value: 0 }, uAspect: { value: 1 } }); this.shaftK = 0;
-    this.uF = { tShafts: { value: null }, tColor: { value: null }, tBloom: { value: null }, tRays: { value: null }, tBright: { value: null }, uPx: { value: new THREE.Vector2() }, uSunUv: { value: new THREE.Vector2() }, uAspect: { value: 1 }, uSunVis: { value: 0 }, uTime: { value: 0 }, uHeat: { value: 0 }, uExposure: { value: 1 }, uEye: { value: null }, uCamX: { value: new V3() }, uCamY: { value: new V3() }, uCamZ: { value: new V3() }, uWv: { value: null }, uWvP: { value: null }, uWvN: { value: 0 }, uPu: { value: [0, 1, 2, 3].map(() => new THREE.Vector4()) }, uPuK: { value: [0, 0, 0, 0] }, uPuN: { value: 0 }, tHot: { value: null }, tNoise: { value: noiseTex() }, uHaze: { value: 0 } }; for (const k of ['uWv', 'uWvP', 'uWvN', 'uEye']) this.uF[k].value = k === 'uEye' ? EARTH.eye : EARTH.Waves.U[k].value;
+    this.uF = { ...Heat.U, tShafts: { value: null }, tColor: { value: null }, tBloom: { value: null }, tRays: { value: null }, tBright: { value: null }, uPx: { value: new THREE.Vector2() }, uSunUv: { value: new THREE.Vector2() }, uAspect: { value: 1 }, uSunVis: { value: 0 }, uTime: { value: 0 }, uHeat: { value: 0 }, uExposure: { value: 1 }, uEye: { value: null }, uCamX: { value: new V3() }, uCamY: { value: new V3() }, uCamZ: { value: new V3() }, uWv: { value: null }, uWvP: { value: null }, uWvN: { value: 0 }, uPu: { value: [0, 1, 2, 3].map(() => new THREE.Vector4()) }, uPuK: { value: [0, 0, 0, 0] }, uPuN: { value: 0 }, tHot: { value: null }, tNoise: { value: noiseTex() }, uHaze: { value: 0 } }; for (const k of ['uWv', 'uWvP', 'uWvN', 'uEye']) this.uF[k].value = k === 'uEye' ? EARTH.eye : EARTH.Waves.U[k].value;
     this.hyper = mat(HYPER_FS, Jump.U, { transparent: true, blending: THREE.CustomBlending, blendEquation: THREE.AddEquation, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor, blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor });
     this.final = mat(FINAL_FS, this.uF); this.fxaa = mat(FXAA_FS, { t: { value: null }, px: { value: new THREE.Vector2() } });
     this.vis = 0; this.sunRead = makeReader(4, 4, true); this.sunSeen = 0; this.probeRT = new THREE.WebGLRenderTarget(4, 4, { type: THREE.FloatType, depthBuffer: false });
@@ -279,7 +280,7 @@ export const Post = {
     this.rays.uniforms.t.value = C[0].texture; this.rays.uniforms.uSunUv.value.copy(su); this.rays.uniforms.uAspect.value = camera.aspect; this.rays.uniforms.uK.value = edge * fx.rays * clamp(this.vis * 4, 0, 1); // no sun in sight, no rays
     pass(this.rays, this.raysRT);
     this.shafts(camera, fx, at);
-    const F = this.uF; F.tShafts.value = this.sh[this.shaftOn ? 1 : 2].texture; F.tColor.value = this.lit.texture; F.tBloom.value = C[1].texture; F.tBright.value = C[0].texture; F.uPx.value.set(1 / C[0].width, 1 / C[0].height); F.tRays.value = this.raysRT.texture; F.uAspect.value = camera.aspect; F.uSunVis.value = this.vis * fx.flare; F.uTime.value = state.t; F.uHeat.value = fx.heat; F.uExposure.value = fx.exposure; const lit = at.state.phase !== 'alive' || at.Fire.burning > 0 || at.Deform.list.length ? 1 : 0; const now = state.t, gone_ = Math.max(0, now - (this.hazeT ?? -100)); this.hazeT = now; this.hazeK = (this.hazeK || 0) + (lit - (this.hazeK || 0)) * (1 - Math.exp(-gone_ * 1.5)); F.uHaze.value = this.hazeK > 0.01 ? this.hazeK : 0; F.tHot.value = C[Math.min(n - 2, 2) * 2 + 1].texture; this.ripples(camera, at); F.uEye.value = at.eye; for (const k of ['uWv', 'uWvP', 'uWvN']) F[k].value = at.Waves.U[k].value;
+    const F = this.uF; F.tShafts.value = this.sh[this.shaftOn ? 1 : 2].texture; F.tColor.value = this.lit.texture; F.tBloom.value = C[1].texture; F.tBright.value = C[0].texture; F.uPx.value.set(1 / C[0].width, 1 / C[0].height); F.tRays.value = this.raysRT.texture; F.uAspect.value = camera.aspect; F.uSunVis.value = this.vis * fx.flare; F.uTime.value = state.t; F.uHeat.value = fx.heat; F.uExposure.value = fx.exposure; const lit = at.state.phase !== 'alive' || at.Fire.burning > 0 || at.Deform.list.length ? 1 : 0; const now = state.t, gone_ = Math.max(0, now - (this.hazeT ?? -100)); this.hazeT = now; this.hazeK = (this.hazeK || 0) + (lit - (this.hazeK || 0)) * (1 - Math.exp(-gone_ * 1.5)); F.uHaze.value = this.hazeK > 0.01 ? this.hazeK : 0; F.tHot.value = C[Math.min(n - 2, 2) * 2 + 1].texture; if (fx.noHeat) Heat.U.uHwN.value = 0; else Heat.update(camera, at); this.ripples(camera, at); F.uEye.value = at.eye; for (const k of ['uWv', 'uWvP', 'uWvN']) F[k].value = at.Waves.U[k].value;
     { const e = camera.matrixWorld.elements, t = Math.tan((camera.fov * Math.PI) / 360); F.uCamX.value.set(e[0], e[1], e[2]).multiplyScalar(t * camera.aspect); F.uCamY.value.set(e[4], e[5], e[6]).multiplyScalar(t); F.uCamZ.value.set(-e[8], -e[9], -e[10]); if (!at.first) for (const k of CAMS) F[k].value.applyQuaternion(at.Qi); } pass(this.final, this.ldr); this.fxaa.uniforms.t.value = this.ldr.texture; this.fxaa.uniforms.px.value.set(1 / this.w, 1 / this.h); pass(this.fxaa, null);
   }
 };
