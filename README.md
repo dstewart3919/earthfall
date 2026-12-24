@@ -50,5 +50,5 @@ artifact, which may not fetch from other sites. There the built-in Earth is used
 
 Earth imagery, elevation, water mask and clouds: NASA Blue Marble / Visible Earth (via turban/webgl-earth);
 night lights: NASA Black Marble (via three.js examples). Ship: Obsidian Dagger from rig-motion-lab.
-Mars: colour map by [Solar System Scope](https://www.solarsystemscope.com/textures/) (CC BY 4.0, from NASA data; toned and
-shaded here), heights from NASA's MOLA laser altimeter (via jaanga/mars-heightmaps-128p). Moon: NASA CGI Moon Kit.
+Mercury, Venus, Mars, Jupiter, Saturn and its rings, Uranus, Neptune, Milky Way: colour maps by [Solar System Scope](https://www.solarsystemscope.com/textures/) (CC BY 4.0, from NASA data; toned and
+shaded here). Hills on Mercury and Venus are estimated from those maps. Mars heights from NASA's MOLA laser altimeter (via jaanga/mars-heightmaps-128p). Moon: NASA CGI Moon Kit.

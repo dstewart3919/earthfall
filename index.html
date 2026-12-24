@@ -21,6 +21,8 @@ button.on{border-color:var(--hot);color:var(--hot)}
 #read span{color:var(--dim);font-size:13px}
 #read #regime{color:var(--hot);font-size:15px;margin-top:6px}
 #bWorld{position:absolute;right:12px;top:calc(64px + env(safe-area-inset-top))}#bWorld.low{top:calc(104px + env(safe-area-inset-top))}
+#bView{position:absolute;right:12px;top:calc(116px + env(safe-area-inset-top))}
+#read.long b{font-size:20px;line-height:1.35}
 #top{right:12px;top:12px;display:flex;gap:8px}
 #bSound{padding:0 11px;display:grid;place-items:center}#bSound .x,#bSound.mute .w{display:none}#bSound.mute .x{display:inline}#bSound.mute{color:var(--dim)}
 #tip{left:50%;top:172px;transform:translateX(-50%);width:min(92%,520px);text-align:center;color:var(--dim);font-size:13px;pointer-events:none;text-shadow:0 1px 6px #000;transition:opacity 1s}
@@ -49,8 +51,8 @@ button.on{border-color:var(--hot);color:var(--hot)}
 #read #far{color:var(--ink);font-size:13px;margin-top:2px}
 #tags{inset:0;pointer-events:none;overflow:hidden}.tag{position:absolute;left:0;top:0;text-align:center;font-size:12px;line-height:1.2;color:var(--dim);text-shadow:0 1px 5px #000,0 0 2px #000;white-space:nowrap}.tag b{display:block;font-weight:600}.tag.aim{color:var(--hot)}
 #dest{left:50%;top:50%;transform:translate(-50%,-50%);width:min(94%,400px);background:rgba(8,12,16,.92);border:1px solid var(--line);border-radius:14px;padding:16px;z-index:3}#dest h2{margin:0 0 6px;font-size:18px}
-.drow{display:grid;grid-template-columns:1fr auto auto;gap:8px;align-items:center;padding:10px 0;border-top:1px solid var(--line)}.drow b{display:block;font-size:17px}.drow span{color:var(--dim);font-size:13px}.drow button{display:flex;flex-direction:column;align-items:center;justify-content:center;min-width:76px;min-height:52px;line-height:1.15}.drow i{font-style:normal;font-size:11px;color:var(--dim)}.drow .hot{border-color:var(--hot);color:var(--hot)}#destClose{width:100%;margin-top:8px}
-.jumping #stick,.jumping #thr,.jumping #boost,.jumping #bFire,.jumping #auto,.jumping #top,.jumping #bWorld,.jumping #tip{opacity:0!important;pointer-events:none;transition:opacity .4s}
+.drow{display:grid;grid-template-columns:1fr auto auto;gap:8px;align-items:center;padding:6px 0;border-top:1px solid var(--line)}.drow b{display:block;font-size:17px}.drow span{color:var(--dim);font-size:13px}.drow button{display:flex;flex-direction:column;align-items:center;justify-content:center;min-width:76px;min-height:46px;line-height:1.15}.drow i{font-style:normal;font-size:11px;color:var(--dim)}.drow .hot{border-color:var(--hot);color:var(--hot)}#destRows{max-height:min(56vh,520px);overflow-y:auto;-webkit-overflow-scrolling:touch;touch-action:pan-y}#destClose{width:100%;margin-top:8px}
+.jumping #stick,.jumping #thr,.jumping #boost,.jumping #bFire,.jumping #auto,.jumping #top,.jumping #bWorld,.jumping #bView,.jumping #tip{opacity:0!important;pointer-events:none;transition:opacity .4s}
 #credit{left:12px;bottom:2px;font-size:10px;color:var(--dim);pointer-events:none}
 [hidden]{display:none!important}
 @media (prefers-reduced-motion:reduce){*{transition:none!important}}
@@ -59,13 +61,14 @@ button.on{border-color:var(--hot);color:var(--hot)}
 </head>
 <body>
 <canvas id="c"></canvas>
-<div id="load"><div><h1>Earthfall</h1><p id="loadMsg">Loading the worlds…</p><div id="bar"><i></i></div></div></div>
+<div id="load"><div><h1>Earthfall</h1><p id="loadMsg">Loading the Earth…</p><div id="bar"><i></i></div></div></div>
 <div class="hud" id="hud" hidden>
   <div id="read"><span>Altitude</span><b id="alt">0 m</b><span>Speed</span><b id="spd">0 km/h</b><div id="regime">Landed</div><div id="far"></div></div>
   <div id="tags"></div>
   <div id="top"><button id="bSound" aria-label="Sound"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7.5h3l4-3.5v12l-4-3.5H3z"/><path class="w" d="M13 7.2a4 4 0 0 1 0 5.6M15.4 5a7 7 0 0 1 0 10"/><path class="x" d="M13.5 8l4 4M17.5 8l-4 4"/></svg></button><button id="bMode">Strike view</button><button id="bMenu" aria-label="Map settings">Maps</button></div>
+  <button id="bView">Cockpit</button>
   <button id="bWorld">Fly to…</button>
-  <div id="dest" hidden><h2>Where to?</h2><div id="destRows"></div><button id="destClose">Close</button></div>
+  <div id="dest" hidden><h2 id="destTitle">Where to?</h2><div id="destRows"></div><button id="destClose">Close</button></div>
   <div id="tip"></div>
   <div id="auto"><button id="bLaunch">Launch to orbit</button><button id="bReturn">Return and land</button></div>
   <div id="stick"><i></i></div>
@@ -82,7 +85,7 @@ button.on{border-color:var(--hot);color:var(--hot)}
     <input id="ckey" type="password" placeholder="Cesium ion access token" autocomplete="off" spellcheck="false" aria-label="Cesium ion access token">
     <div class="row"><button id="mGoogle">Google 3D</button><button id="mCesium">Google 3D via Cesium</button><button id="mForget">Forget keys</button></div>
     <div class="row" style="margin-top:8px"><button id="mOff">Built-in Earth</button><button id="mClose">Close</button></div>
-    <p class="k" style="margin-bottom:0">Mars colors: <a href="https://www.solarsystemscope.com/textures/" target="_blank" rel="noopener">Solar System Scope</a>, CC BY 4.0, toned and shaded here. Mars and Moon heights, Earth: NASA.</p>
+    <p class="k" style="margin-bottom:0">Planet, ring and Milky Way maps: <a href="https://www.solarsystemscope.com/textures/" target="_blank" rel="noopener">Solar System Scope</a>, CC BY 4.0, toned and shaded here. Mars and Moon heights, Earth: NASA. Hills on Mercury and Venus are estimated.</p>
   </div>
   <div id="credit"></div>
 </div>

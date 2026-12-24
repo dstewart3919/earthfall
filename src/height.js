@@ -10,7 +10,7 @@ export const FACES = [ // [normal, u axis, v axis]; u x v = normal
   [[0, 0, 1], [0, 1, 0], [-1, 0, 0]], [[0, 0, -1], [0, 1, 0], [1, 0, 0]]
 ];
 export function makeHeight(cfg, Deform) {
-const s = cfg.s, rel = cfg.relief || { lo: -9.5, span: 21, pits: 0.35, deep: 1 };
+const G = !!(cfg.relief && cfg.relief.gas), s = cfg.s, rel = cfg.relief || { lo: -9.5, span: 21, pits: 0.35, deep: 1 };
 let EW = 0, EH = 0, E = null; // elevation map, 0..255 (the Moon's: 0..65535)
 function elevTexel(x, y) { y = clamp(y, 0, EH - 1); x = ((x % EW) + EW) % EW; return E[y * EW + x]; }
 function cubic(a, b, c, d, t) { return b + 0.5 * t * (c - a + t * (2 * a - 5 * b + 4 * c - d + t * (3 * (b - c) + d - a))); }
@@ -52,6 +52,7 @@ function heightAt(x, y, z, cell = 0) { return sampleGround(x, y, z, cell, _g0).h
 /** terrain height in km above the sphere along unit direction (x,y,z). `cell` = spacing of the mesh asking,
     so detail finer than the mesh can show is left out. */
 function naturalHeight(x, y, z, cell = 0, lo, la) {
+  if (G) return cloudTop(x, y, z, cell);
   if (cfg.airless) return moonHeight(x, y, z, cell, lo, la);
   const e = elevAt(x, y, z, lo, la);
   if (e < 0.0015) return 0; // ocean
@@ -66,6 +67,8 @@ function naturalHeight(x, y, z, cell = 0, lo, la) {
   const c = x * CITY[0] + y * CITY[1] + z * CITY[2], flat = c > 0.99996 ? 1 : c < 0.99992 ? 0 : (c - 0.99992) / 0.00004;
   return Math.max(0.002, h * (1 - flat) + 0.012 * flat) * land;
 }
+/* a giant has no ground: this is the top of its clouds, heaped up in domes and long rolls along the wind */
+function cloudTop(x, y, z, cell) { let h = 0; for (let wl = 420, amp = 1.7, i = 0; i < 9 && wl > cell * 2.5; i++, wl *= 0.5, amp *= 0.52) { const f = R / wl, n = vnoise(x * f + 5.1, y * f - 3.3, z * f * 2.1 + 1.7), b = 1 - Math.abs(n * 2 - 1); h += (b * b * 0.5 + n * 0.5 - 0.5) * amp; } return h; }
 /* the Moon: measured heights (NASA LOLA), then craters of every smaller size. Each octave cuts space into cells with at most one bowl
    in each, so a crater costs one lookup; rolling regolith fills in between */
 function moonHeight(x, y, z, cell, lo, la) {

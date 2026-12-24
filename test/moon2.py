@@ -1,3 +1,4 @@
+await ef('__ef.raise(1)')
 await steps(3); await ef("__ef.setMode('strike')"); await steps(3); await ef("__ef.look(__ef.WORLDS[1]); __ef.WORLDS[1].end.orbit.dist=6371*2.6"); await steps(4); await ef('__ef.settle()'); await steps(3); await shot('m1')
 await ef("__ef.WORLDS[1].end.orbit.dist=6371*1.35;__ef.WORLDS[1].end.orbit.yaw+=0.6"); await steps(4); await ef('__ef.settle()'); await steps(3); await shot('m2')
 await ef("__ef.setMode('flight'); __ef.place(0.67,150,60,__ef.WORLDS[1]); __ef.face(__ef.Ship.pos.clone().add(new __ef.V3(0,-30,-14)))"); await steps(3); await ef('__ef.settle()'); await steps(3); await shot('m3')

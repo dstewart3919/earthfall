@@ -1,0 +1,10 @@
+# the pilot's seat: on the ground, in orbit, looking left, in the fire, over Saturn; and looking round the ship from outside
+await steps(3); await ef("document.getElementById('bView').click()"); await steps(10); await ef('__ef.settle()'); await shot('k0')
+await ef("__ef.place(30,-70,300);__ef.Ship.throttle=.7"); await steps(12); await ef('__ef.settle()'); await steps(8); await shot('k1')
+await ef("__ef.Ship.lookX=1.1;__ef.Ship.lookY=.1;__ef.Ship.lookT=0"); await steps(4); await shot('k2')
+await ef("__ef.place(38,-60,48);__ef.Ship.lookX=0;__ef.Ship.lookY=0;__ef.Ship.throttle=1;__ef.Ship.boost=true;__ef.Ship.speed=11"); await steps(120,1/30); await ef('__ef.settle()'); await shot('k3')
+await ef("__ef.raise(6)"); await ef("__ef.Ship.boost=false;__ef.Ship.arrive(__ef.WORLDS[6])"); await steps(10); await ef('__ef.settle()'); await shot('k4')
+await ef("document.getElementById('bView').click()"); await steps(6); await shot('k5')
+await ef("__ef.Ship.lookX=2.6;__ef.Ship.lookY=-.2;__ef.Ship.lookT=0"); await steps(3); await shot('k6')
+await ef("__ef.raise(5)"); await ef("__ef.Ship.arrive(__ef.WORLDS[5])"); await steps(10); await ef('__ef.settle()'); await shot('k7')
+await ef("__ef.place(-12,-32,0.05)"); await ef("(()=>{const S=__ef.Ship;__ef.face(S.pos.clone().add(new __ef.V3(.75,.2,.35).multiplyScalar(50)))})()"); await steps(3); await ef('__ef.settle()'); await shot('k8')
