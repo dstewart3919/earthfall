@@ -127,10 +127,10 @@ void main(){ vec3 c=texture2D(t,vUv+px*vec2(-1,-1)).rgb+texture2D(t,vUv+px*vec2(
   gl_FragColor=vec4(c*0.25+texture2D(tAdd,vUv).rgb,1.0); }`;
 // volumetric light: bright pixels near the sun smeared away from it (only near it: the ship's engines are not the sun)
 const RAYS_FS = `uniform sampler2D t; uniform vec2 uSunUv; uniform float uAspect, uK, uDirt; varying vec2 vUv;
-// uDirt 0: only the sun itself throws rays. 1: everything bright near it does, stars and haze too, through coarse grain, as on a dirty lens
+// uDirt 0: only the sun itself throws rays. Up to 1, for a while after debris has hit the ship: everything bright near it does, stars and haze too, through coarse grain
 void main(){ vec2 d=(uSunUv-vUv); float len=length(d*vec2(uAspect,1.0)); vec2 st=d/float(${MOBILE ? 28 : 44})*min(1.0,0.9/max(len,0.001));
   vec3 acc=vec3(0.0); float w=1.0; vec2 p=vUv; float n=mix(fract(52.9829189*fract(dot(gl_FragCoord.xy,vec2(0.06711056,0.00583715)))),fract(sin(dot(vUv,vec2(12.9898,78.233)))*43758.5453),uDirt); p+=st*n;
-  for(int i=0;i<${MOBILE ? 28 : 44};i++){ vec3 s=texture2D(t,p).rgb; float r=length((uSunUv-p)*vec2(uAspect,1.0)); acc+=w*(uDirt*s*smoothstep(0.62,0.06,r)+(1.0-uDirt)*0.45*max(s-2.5,0.0)*smoothstep(0.13,0.03,r)); w*=0.955; p+=st; }
+  for(int i=0;i<${MOBILE ? 28 : 44};i++){ vec3 s=texture2D(t,p).rgb; float r=length((uSunUv-p)*vec2(uAspect,1.0)); acc+=w*(uDirt*s*smoothstep(0.62,0.06,r)+(1.0-uDirt)*0.45*max(s-2.5,0.0)*smoothstep(0.42,0.04,r)); w*=0.955; p+=st; }
   gl_FragColor=vec4(acc*uK*0.011,1.0); }`;
 /* Light shafts from anything that glows, after fx-lab's Volumetric Light (Codevember 2022 #1; the pass is index.html's
    'rays', GPU Gems 3 ch.13). There, only the bare glowing colours are smeared outwards from the middle of the light, and
@@ -159,7 +159,7 @@ uniform sampler2D tColor, tBloom, tRays, tBright; uniform vec2 uSunUv; uniform v
 vec3 aces(vec3 x){ return clamp((x*(2.51*x+0.03))/(x*(2.43*x+0.59)+0.14),0.0,1.0); }
 ${WARP_GLSL}
 ${PULSE_GLSL}
-uniform sampler2D tBend; uniform float uBend;
+uniform sampler2D tBend, tNoise; uniform float uBend;
 vec2 mir(vec2 p){ return 1.0-abs(1.0-abs(p)); }   // past the edge of the picture: mirrored, not smeared
 float ring(vec2 p, float r, float w){ return smoothstep(w,0.0,abs(length(p)-r)); }
 void main(){
@@ -178,18 +178,21 @@ void main(){
     vec2 asp=vec2(uAspect,1.0), p=(vUv-uSunUv)*asp, ax=(vec2(0.5)-uSunUv)*asp; float v=uSunVis;
     float ang=atan(p.y,p.x), d=length(p);
     float star=pow(max(0.0,0.5+0.5*sin(ang*6.0+0.6)),8.0)*0.35+pow(max(0.0,0.5+0.5*sin(ang*14.0+uTime*0.15)),20.0)*0.25;
-    // clean glass: a tight glow, a fine star and a short thin streak, all close to the sun. The rest of the picture is left alone
-    float s1=pow(abs(cos(ang*3.0+0.3)),60.0), s2=pow(abs(cos(ang*7.0+1.1)),90.0);
-    vec3 g=vec3(1.0,0.90,0.74)*(0.30*exp(-d*30.0)+0.055*exp(-d*9.0)+0.34*s1*exp(-d*17.0)+0.14*s2*exp(-d*26.0))*v+vec3(1.0,0.84,0.62)*exp(-abs(p.y)*260.0)*exp(-abs(p.x)*7.5)*0.22*v;
-    // dirty glass: fog, a long smear, a halo and ghosts
-    vec3 f=vec3(0.0); if(uDirt>0.003){ f=vec3(1.0,0.85,0.6)*(0.05/(d*16.0+0.3))*(0.5+star)*v;                       // glare and star points
+    // the glare fades out across the picture, or it would lie over everything as fog
+    vec3 f=vec3(1.0,0.85,0.6)*(0.05/(d*16.0+0.3))*(0.5+star)*mix(exp(-d*2.4),1.0,uDirt*0.6)*v;                       // glare and star points
     f+=vec3(1.0,0.75,0.45)*exp(-abs(p.y)*90.0)*exp(-abs(p.x)*1.6)*0.35*v;                  // anamorphic streak
     f+=vec3(0.5,0.7,1.0)*ring(p-ax*0.0,0.42,0.02)*0.05*v*smoothstep(0.2,1.0,v);            // halo
     for(int i=0;i<5;i++){ float k=float(i); float s=0.35+k*0.38; vec2 q=p-ax*s; float r=0.035+0.02*mod(k*2.3,3.0);
       vec3 tint=0.5+0.5*cos(6.28318*(vec3(0.0,0.33,0.67)+k*0.21));
-      f+=tint*smoothstep(r,r*0.55,length(q))*0.05*v + tint*ring(q,r,0.006)*0.05*v; } }       // ghosts along the axis
-    c+=f*1.2*uDirt+g*(1.0-uDirt);
+      f+=tint*smoothstep(r,r*0.55,length(q))*0.05*v + tint*ring(q,r,0.006)*0.05*v; }         // ghosts along the axis
+    c+=f*1.2;
   }
+  // what debris leaves on the glass: chips, dust and scratches that catch the light, most of all towards the sun. They go one by one as it clears
+  if(uDirt>0.003){ vec2 a=vUv*vec2(uAspect,1.0); float grime=0.0, sd=length((vUv-uSunUv)*vec2(uAspect,1.0));
+    vec2 wob=texture2D(tNoise,a*3.1).rg-0.5, wb2=texture2D(tNoise,a*9.7+0.4).rg-0.5;
+    for(int k=0;k<4;k++){ float sc=k==0 ? 4.0 : k==1 ? 11.0 : k==2 ? 31.0 : 74.0; vec2 g=a*sc+wob*(k==0 ? 0.35 : 0.5)+wb2*(k==0 ? 0.30 : 0.55)+float(k)*17.3, id=floor(g), h=fract(sin(vec2(dot(id,vec2(127.1,311.7)),dot(id,vec2(269.5,183.3))))*43758.5453); float z=fract(h.x*17.0+h.y*5.0), on=smoothstep(h.y*0.9,h.y*0.9+0.15,uDirt)*step(k==0 ? 0.72 : 0.62,z); vec2 q=fract(g)-0.5-(h-0.5)*0.5; float an=h.x*6.2832; q=mat2(cos(an),-sin(an),sin(an),cos(an))*q; q.y*=1.0+2.2*h.y; float r=0.03+0.17*h.x*h.x*h.x, l=length(q); grime+=on*smoothstep(r,r*0.15,l)*(k==0 ? 0.40 : 0.35+0.55*z)*(0.55+0.9*wb2.x+0.45); }   // grit: ragged, of every size, most of it small
+    for(int k=0;k<4;k++){ float e=float(k); vec2 h=fract(sin(vec2(e*12.9+3.1,e*78.2+1.7))*43758.5453); float an=h.x*3.1416, ln=0.10+0.16*h.y; vec2 q=a-vec2(uAspect*fract(h.x*7.3),fract(h.y*9.1)), t=vec2(cos(an),sin(an)); float u=dot(q,t), w=abs(dot(q,vec2(-t.y,t.x))+0.02*sin(u*9.0+e)); grime+=smoothstep(0.0016,0.0,w)*smoothstep(ln,ln*0.4,abs(u))*smoothstep(0.35+0.12*e,0.55+0.12*e,uDirt)*0.9; }
+    float smear=smoothstep(0.52,0.80,texture2D(tNoise,a*0.55+0.3).r*0.65+texture2D(tNoise,a*vec2(2.6,1.7)).g*0.35)*uDirt*0.30; vec3 on_=texture2D(tBloom,vUv).rgb; float lum=dot(on_,vec3(0.3,0.5,0.2)); vec3 light=vec3(0.030,0.032,0.036)+on_*0.30/(1.0+lum)+vec3(1.0,0.86,0.64)*uSunVis*0.55*exp(-sd*2.6); float gr=min(grime,1.2); c=c*(1.0-0.30*min(gr,1.0))+(gr+smear)*light; }
   c+=vec3(1.0,0.35,0.1)*uHeat*pow(length((vUv-0.5)*vec2(1.0,1.2))*1.25,4.0)*0.5; // re-entry glow at the screen edge
   if(uHot>0.002){ vec2 e=(vUv-0.5)*vec2(1.0,1.08); float el=length(e)*1.38, ea=atan(e.y,e.x), tg=0.62+0.38*sin(ea*5.0+uTime*1.1+1.4*sin(ea*9.0-uTime*0.8)+0.7*sin(ea*17.0+uTime*1.7)); c*=mix(vec3(1.0),vec3(0.74,0.57,0.42),uHot*(1.0-0.25*el)); c+=vec3(1.5,0.52,0.12)*pow(el,3.4)*tg*uHot*1.15; }   // close to the sun: the glass darkens to amber, and the glare presses in from the sides
   c=aces(c*uExposure); c=pow(c,vec3(1.0/2.2));
