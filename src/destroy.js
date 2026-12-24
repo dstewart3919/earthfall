@@ -17,6 +17,7 @@ import { makeCutter } from './cutter.js';
 import * as Jag from './jag.js';
 import { makeSmoke } from './smoke.js';
 import { makeBillow } from './billow.js';
+import { makeDoom } from './doom.js';
 import { makeEmbers } from './embers.js';
 import { S as SHADE, SHADE_V, SHADE_F, LAYER } from './shadow.js';
 import { dent, ballHitsMesh, rayHitsMesh, Debris, Dust } from './shards.js';
@@ -356,6 +357,7 @@ const Weapons = {
 const ball = new THREE.SphereGeometry(1, 48, 32);
 /** the end of a world: burning gas bursts out through the gaps between the pieces, first in jets and then in rolling billows that turn to smoke */
 function startBlast() {
+  if (COLD) { B.Waves.pulse(_a.set(0, 0, 0), 0.45); return; } // nothing burns there: the dust says it all
   _a.set(0, 0, 0); B.Waves.pulse(_a, 1.5); B.Waves.pulse(_a, 1.0, 0.5); // two ripples, one after the other
   const gap = new V3(), p = new V3(), v = new V3(), big = MOBILE ? 50 : 84; let t = 0, due = big;
   const vent = (from, sp, jet, delay) => { if (!chunks || !chunks.length) return; const A = chunks[(Math.random() * chunks.length) | 0]; let best = null, bd = -2; gap.copy(A.off).normalize(); // a gap: halfway between a piece and one of its neighbours
@@ -368,6 +370,7 @@ function startBlast() {
 // where the ship is, for the strike view: a green dot that stays the same size on screen
 const marker = new THREE.Mesh(new THREE.SphereGeometry(1, 16, 12), new THREE.MeshBasicMaterial({ color: 0x4dff88 })); marker.visible = false; group.add(marker);
 function showShip(where, on) { marker.visible = on; if (!on) return; const pos = B.toLocal(where, _c); marker.position.subVectors(pos, eye); marker.scale.setScalar(marker.position.length() * 0.008 * (1 + 0.25 * Math.sin(state.t * 5))); }
+const Doom = makeDoom(B, group), COLD = Doom.cold, END = 9.2; Earth.U.uCold.value = COLD ? 1 : 0; // END: the cracks open for five seconds, then it heaves and holds together a little longer
 let ignite = 5.2, crackT = 0, // seconds the fire takes to run round the world; crackT counts up to 0 while it does, then the cracks open
   chunks = null, core = null, goneT = 0, debris = null;
 const FAR = R * 22, GM = 7.5e8, MAX_PIECES = MOBILE ? 105 : 220, _c = new V3(); // the core's pull, km3/s2: slow pieces fall back, fast ones escape
@@ -395,8 +398,8 @@ function burst(at, n, vel, count, heat) { // rubble thrown from a point of impac
 const _d = new V3(), _e = new V3();
 const chunkMat = new THREE.ShaderMaterial({
   side: THREE.DoubleSide,
-  uniforms: { ...Earth.U, ...SHADE, tRock, uOff: { value: new V3() }, uCrack: { value: 1 }, uHot: { value: 1 }, uWarm: { value: 1 }, uSkinCool: { value: 0 }, uGone: { value: 0 }, uGoneHot: { value: 0 }, uGoneD: { value: new THREE.Vector4() } },
-  vertexShader: LOG_PARS_V + SHADE_V + `attribute float aSkin, aBurn; attribute vec3 aQ; uniform vec3 uSun; varying vec2 vUv; varying vec3 vQ, vNo, vVo, vLo; varying float vSkin, vBurn; void main(){ vUv=uv; vSkin=aSkin; vBurn=aBurn; mat3 M3=mat3(modelMatrix); vNo=normal; vec4 wp4=modelMatrix*vec4(position,1.0); vSh=(uShM*wp4).xyz; vVo=(cameraPosition-wp4.xyz)*M3; vLo=uSun*M3; vQ=aQ; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0); ` + LOG_V + `}`,
+  uniforms: { ...Earth.U, ...SHADE, tRock, uSunW: SUNW, /* in the open, not in the world's own frame: a piece is turned back from there */ uOff: { value: new V3() }, uCrack: { value: 1 }, uHot: { value: 1 }, uWarm: { value: 1 }, uSkinCool: { value: 0 }, uGone: { value: 0 }, uGoneHot: { value: 0 }, uGoneD: { value: new THREE.Vector4() } },
+  vertexShader: LOG_PARS_V + SHADE_V + `attribute float aSkin, aBurn; attribute vec3 aQ; uniform vec3 uSunW; varying vec2 vUv; varying vec3 vQ, vNo, vVo, vLo; varying float vSkin, vBurn; void main(){ vUv=uv; vSkin=aSkin; vBurn=aBurn; mat3 M3=mat3(modelMatrix); vNo=normal; vec4 wp4=modelMatrix*vec4(position,1.0); vSh=(uShM*wp4).xyz; vVo=(cameraPosition-wp4.xyz)*M3; vLo=uSunW*M3; vQ=aQ; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0); ` + LOG_V + `}`,
   // The outside of a piece is drawn by the very shader that drew the ground (Earth.GROUND_GLSL), from the same textures,
   // fire, scars and depth of damage, so nothing changes when the planet comes apart. A piece turns, so the light is
   // turned into its own space: gSun stands in for uSun.
@@ -508,7 +511,7 @@ function makePiece(i) { const p = plan.parts[i]; if (!plan.jags[i]) return null;
 function ahead() { if (!plan || !plan.jags || plan.ver !== Deform.version) return; if (!plan.ahead) plan.ahead = [];
   if (plan.ahead.length < plan.parts.length) { const P = makePiece(plan.ahead.length); if (P) { P.m.geometry.setDrawRange(0, 0); P.m.position.copy(P.off).sub(eye); } plan.ahead.push(P); } else if (!debris) rubble(); else if (!dust) { dust = new Dust(group, SUNW, eye, B.s); } else if (!crumbs) makeCrumbs(); }
 function makeCrumbs() { crumbs = new Debris(group, Earth.U.tGround, SUNW, eye, MOBILE ? 200 : 400); crumbs.onEnd = i => dust.puff(_d.fromArray(crumbs.p, i * 3), _e.fromArray(crumbs.v, i * 3).multiplyScalar(0.7), crumbs.size[i] * 5); } // a crumb ends as a puff of dust
-const ready = () => plan && plan.jags && (plan.ver === Deform.version || crackT > 7);
+const ready = () => plan && plan.jags && (plan.ver === Deform.version || crackT > END + 1.6);
 function buildChunks() { const A = plan.ahead || []; plan.ahead = null; return plan.parts.map((p, i) => { if (i < A.length) { if (A[i]) { A[i].m.geometry.setDrawRange(0, Infinity); A[i].m.frustumCulled = true; } return A[i]; } return makePiece(i); }).filter(Boolean); }
 /** have a piece's own pieces cut ahead of time, so they are there when it breaks */
 function askKids(P) { if (P.asked) return; P.asked = true; Cutter.run('split', { soup: P.part.soup, nTri: P.part.nTri, c: P.c.toArray(), kidSites: P.kidSites, edge: EDGE, fine: FINE }, kids => { P.kids = kids; }); }
@@ -518,16 +521,16 @@ function splitPiece(P) {
   flashAt(P.off, R * 0.12 * Math.cbrt(P.part.nTri / 200));
   return P.kids.map(p => pieceFromSoup(p, P));
 }
-function flashAt(off, size) { Billow.crack(off, _a.copy(off).normalize(), size); } // burning gas where a piece breaks
+function flashAt(off, size) { if (COLD) { if (dust) dust.puff(off, _a.copy(off).normalize().multiplyScalar(60), size * 1.6); return; } Billow.crack(off, _a.copy(off).normalize(), size); } // burning gas where a piece breaks
 /** while the fire runs round the world: flames leap along its front, and embers rise off everything already burning */
 let spit = 0, waft = 0; const _s1 = new V3(), _s2 = new V3();
-function burnUp(dt) {
+function burnUp(dt) { if (COLD) return;
   const k = 1 + crackT / ignite;
   if (k < 1) { spit += dt * (MOBILE ? 17 : 30); while (spit >= 1) { spit -= 1; const a = clamp((k - rand(0.04, 0.16)) / 0.74, 0.02, 1) * Math.PI, n = side(hitDir, a); // on the front, all round it
       Billow.add(_s1.copy(gnd(n)).addScaledVector(n, 60), _s2.copy(n).multiplyScalar(rand(180, 520)).addScaledVector(_d.randomDirection(), 160), 110, rand(330, 620), rand(1.1, 2.1), rand(0.7, 1.05), Math.random() < 0.5 ? 1.1 : 0, 1.2); } }
   waft += dt * (MOBILE ? 80 : 200) * clamp(k, 0, 1); while (waft >= 1) { waft -= 1; const n = _s1.randomDirection(); if (n.angleTo(hitDir) > k * Math.PI * 1.2) continue; _s2.copy(n).multiplyScalar(rand(90, 420)).addScaledVector(_d.randomDirection(), 120); Embers.add(n.multiplyScalar(R + 20 + Earth.groundAt(n)), _s2, rand(38, 95), rand(2.2, 5)); } }
 /** and off the hot skin of the pieces, for as long as it stays hot */
-function shedEmbers(dt) {
+function shedEmbers(dt) { if (COLD) return;
   const heat = Math.exp(-goneT / 16); if (heat < 0.03 || !chunks.length) return; waft = Math.min(40, waft + dt * (MOBILE ? 130 : 330) * heat);
   while (waft >= 1) { waft -= 1; const c = chunks[(Math.random() * chunks.length) | 0], k = ((Math.random() * c.nv) | 0) * 3; _s1.set(c.pos[k], c.pos[k + 1], c.pos[k + 2]).applyQuaternion(c.m.quaternion); _s2.copy(_s1).normalize().multiplyScalar(rand(40, 260)).addScaledVector(_d.randomDirection(), 130).add(c.v); Embers.add(_s1.add(c.off), _s2, rand(32, 92), rand(2.5, 6.5)); } }
 function update(dt, camera) {
@@ -537,12 +540,13 @@ function update(dt, camera) {
   for (const c of group.children) if (c.material && c.material.userData.late) c.layers.set(LATE.LAYER);
   Smoke.update(dt, camera, innerHeight * Math.min(devicePixelRatio, 1.5), flooding); flooding = null; if (debris && state.phase !== 'gone') debris.update(dt, 4e8, groundR); // rubble thrown up by impacts falls back
   if (state.phase === 'cracking') {
-    crackT += dt; state.crack = clamp(crackT / 5, 0, 1); prepare(dt); ahead(); Fire.engulf(clamp(1 + crackT / ignite, 0, 1), state.t, false, hitDir); state.shake = Math.max(state.shake, state.crack * 0.8, 0.12); burnUp(dt);
-    if (crackT > 5.6 && ready()) { Fire.engulf(1, state.t, true, hitDir); Fire.upload(); state.phase = 'gone'; goneT = 0; chunks = buildChunks(); rubble(); if (!dust) dust = new Dust(group, SUNW, eye, B.s); if (!crumbs) makeCrumbs();
-      Core.start(group); core = true; startBlast(); }
+    crackT += dt; state.crack = clamp(crackT / 5, 0, 1); prepare(dt); ahead(); if (!COLD) Fire.engulf(clamp(1 + crackT / ignite, 0, 1), state.t, false, hitDir); state.shake = Math.max(state.shake, state.crack * (COLD ? 0.5 : 0.8), 0.12); burnUp(dt);
+    { const held = clamp((crackT - (END - 0.75)) / 0.6, 0, 1), swell = clamp(crackT / 2.5, 0, 1) * (1 - held); Earth.U.uHeave.value = (COLD ? 34 : 105) * swell * swell * (0.35 + 0.65 * clamp((crackT - 3) / 4, 0, 1)); state.shake *= 1 - 0.7 * held; /* it holds its breath */ Doom.before(state.t, clamp(1 + crackT / ignite, 0, 1), state.crack, held, plan && plan.sites, PX(camera)); if (B.air) state.atmoK = Math.min(state.atmoK, 1 - 0.55 * state.crack); }
+    if (crackT > END && ready()) { Earth.U.uHeave.value = 0; if (!COLD) { Fire.engulf(1, state.t, true, hitDir); Fire.upload(); } state.phase = 'gone'; goneT = 0; chunks = buildChunks(); rubble(); if (!dust) dust = new Dust(group, SUNW, eye, B.s); if (!crumbs) makeCrumbs();
+      if (COLD) for (const c of chunks) c.v.multiplyScalar(0.62); B.wreck = { g: 0, chunks, flash: Doom.flash, cold: COLD }; Core.start(group); core = true; startBlast(); }
   }
   if (state.phase === 'gone') {
-    goneT += dt; state.atmoK = Math.max(0, 1 - goneT / 1.5); const hot = Math.max(0, 1 - goneT / 14); chunkMat.uniforms.uHot.value = hot; chunkMat.uniforms.uWarm.value = 0.05 + 0.95 * Math.exp(-goneT / 32); { const c = clamp((goneT - 5) / 45, 0, 1); chunkMat.uniforms.uSkinCool.value = c * c * (3 - 2 * c); } chunkMat.uniforms.uCrack.value = goneT < 14 ? Math.max(0, 1 - goneT / 14) : 0;
+    goneT += dt; if (B.wreck) { B.wreck.g = goneT; B.wreck.chunks = chunks; } Doom.after(state.t, dt, goneT, chunks, PX(camera)); state.atmoK = Math.min(state.atmoK, Math.max(0, 1 - goneT / 1.5)); const hot = Math.max(0, 1 - goneT / 14) * (COLD ? 0.30 : 1); chunkMat.uniforms.uHot.value = hot; chunkMat.uniforms.uWarm.value = 0.05 + 0.95 * Math.exp(-goneT / 32) * (COLD ? 0.30 : 1); { const c = clamp((goneT - 5) / 45, 0, 1); chunkMat.uniforms.uSkinCool.value = c * c * (3 - 2 * c); } chunkMat.uniforms.uCrack.value = goneT < 14 ? Math.max(0, 1 - goneT / 14) : 0;
     Cutter.tick(); let split = 0; // at most one piece breaks per frame, to keep the frame rate
     for (let i = chunks.length - 1; i >= 0; i--) { const c = chunks[i];
       if (c.doom) { if (!eaten(c, dt)) { group.remove(c.m); c.m.geometry.dispose(); chunks.splice(i, 1); } continue; }
@@ -576,11 +580,12 @@ function update(dt, camera) {
         const at = _c.copy(B.off).addScaledVector(n, B.rad * 0.5); burst(at, n, _b.copy(A.v).add(B.v).multiplyScalar(0.5), Math.min(12, 3 + -vr / 40), hot * 0.6); flashAt(at.clone(), Math.min(A.rad, B.rad) * 0.22); biteAt(A, at, A.rad * 0.4, A.rad * 0.09); biteAt(B, at, B.rad * 0.4, B.rad * 0.09); dust.puff(at, _b, 260);
         A.safe = B.safe = goneT + 0.8; shatter(ma < mb ? A : B); if (vr < -150) shatter(ma < mb ? B : A); A.w = Math.min(1.2, A.w + rand(0, 0.3)); B.w = Math.min(1.2, B.w + rand(0, 0.3)); break; } }
     debris.update(sdt, GM, Core.CORE_R * 0.97); crumble(sdt);
-    Core.update(goneT, dt); shedEmbers(dt);
+    Core.update(goneT + (COLD ? 24 : 0), dt); shedEmbers(dt); // the heart of a small cold world has all but set already
   }
 }
 /** the planet was destroyed in destroy mode: leave its wreckage for the flight view */
-function blowUp() { if (state.phase === 'gone') return; state.integ = 0; state.phase = 'cracking'; crackT = 5.7; }
+function blowUp() { if (state.phase === 'gone') return; state.integ = 0; state.phase = 'cracking'; crackT = END + 0.1; }
+const PX = camera => innerHeight * Math.min(devicePixelRatio, 1.5) * 0.5 * camera.projectionMatrix.elements[5];
 const stats = () => ({ pieces: chunks ? chunks.length : 0, tris: chunks ? chunks.reduce((n, c) => n + c.nv / 3, 0) : 0, debris: debris ? debris.live : 0, cutOn: Cutter.where, ends });
 group.add(Smoke.mesh, Billow.mesh, Embers.mesh);
 const smash = makeCollide({ B, group, items, rel, eye, state, hurt, shock: (d, s, k) => shock(d, s, undefined, k), boom, Billow, Embers, Fire, orbit,
@@ -590,11 +595,11 @@ const slicer = makeSlice({ Ship, B, group, items, eye, state, orbit, Earth, Defo
 function beamMatMesh(r, g, b) { const m = new THREE.Mesh(beamGeo, beamMat(r, g, b)); m.frustumCulled = false; m.renderOrder = 8; m.visible = false; return m; }
 /** the comet, steered into this world (comet.js). rk: its radius in true km */
 function cometHit(dir, rk) { const r = clamp(rk / B.s * 9, 380, 1450); if (shielded(dir)) { shieldHit(dir); return; } impactAt(dir, r, 0.42, r * 0.55); shock(dir, R * 3, undefined, 1.4); Fire.bleed(dir, 0.5, 2.6, state.t, { fuel: 4, sea: true, tau: 14 }); state.shake = 1.6; }
-const fixtures = new Set(group.children); // what is always there; everything else in the group belongs to a weapon or an effect
+Doom.parts; const fixtures = new Set(group.children); // what is always there; everything else in the group belongs to a weapon or an effect
 function rebuild() {
   slicer.clear(); items.length = 0; shields.length = 0; Weapons.beam = null; // whatever is still falling, burning or flying is called off
   if (chunks) { chunks.forEach(c => { group.remove(c.m); c.m.geometry.dispose(); }); chunks = null; } if (core) { Core.stop(group); core = null; } if (debris) { debris.dispose(); debris = null; } if (crumbs) { crumbs.dispose(); crumbs = null; }
-  dropAhead(); if (dust) { dust.dispose(); dust = null; } Billow.clear(); Embers.clear(); plan = null; Cutter.cancel(); Earth.U.uN1.value = 0; state.integ = 1; state.phase = 'alive'; state.crack = 0; state.atmoK = 1; Weather.clear(); Smoke.clear(); Earth.restore();
+  Doom.clear(); B.wreck = null; Earth.U.uHeave.value = 0; dropAhead(); if (dust) { dust.dispose(); dust = null; } Billow.clear(); Embers.clear(); plan = null; Cutter.cancel(); Earth.U.uN1.value = 0; state.integ = 1; state.phase = 'alive'; state.crack = 0; state.atmoK = 1; Weather.clear(); Smoke.clear(); Earth.restore();
   for (const c of [...group.children]) if (!fixtures.has(c)) group.remove(c);
 }
 /** one of everything that is only drawn once something has been hit, or once the world has burst. main.js draws them once, out of sight,

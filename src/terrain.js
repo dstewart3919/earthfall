@@ -55,14 +55,15 @@ const U = { tNz, ...(cfg.gas ? gasUniforms() : {}), ...cutUniforms(), ...Lamp.U,
   uTunO: { value: Array.from({ length: NT }, () => new THREE.Vector4(0, 0, 0, 1e9)) }, // a point on the axis, how far along it the hole reaches
   uCr: { value: Array.from({ length: NCR }, () => new THREE.Vector4()) }, uCrH: { value: Array.from({ length: NCR }, () => new THREE.Vector4()) },
   uCity: { value: new THREE.Vector4(-1.2908448330057671, 0.008436894333371027, 0.7792622402459056, 0.007669903939428124) },
-  uSun: { value: B.sun }, ...B.light, uMoon: { value: MOONWARD }, uTurn: { value: TURN }, uTe: { value: new THREE.Vector4(-1e4, 0, 0, 0) }, uOff: { value: new V3() }, uEyeUp: { value: new V3() }, uTime: { value: 0 }, uCrack: { value: 0 }
+  uSun: { value: B.sun }, ...B.light, uMoon: { value: MOONWARD }, uTurn: { value: TURN }, uTe: { value: new THREE.Vector4(-1e4, 0, 0, 0) }, uOff: { value: new V3() }, uEyeUp: { value: new V3() }, uTime: { value: 0 }, uCrack: { value: 0 }, uHeave: { value: 0 }, uCold: { value: 0 }
 };
 const VERT = LOG_PARS_V + `
-attribute float aH, aCut, aBurn; varying vec2 vUv; varying vec3 vN, vP, vDir; varying float vH, vDist, vCut, vBurn; uniform vec3 uEyeUp;
+attribute float aH, aCut, aBurn; varying vec2 vUv; varying vec3 vN, vP, vDir; varying float vH, vDist, vCut, vBurn; uniform vec3 uEyeUp; uniform float uHeave, uTime;
 ${SEA_GLSL}
 ${WAVE_V}
 ${cfg.gas ? GAS_GLSL : ''}
 void main(){ vUv=uv; vec3 position=position; ${cfg.gas ? 'if(uGsN>0){ vec3 u=normalize(position+uEyeUp); float g=gasH(u); position+=u*g; }' : ''} if(uWvN>0) position+=normalize(position+uEyeUp)*waveLift(normalize(position+uEyeUp))*clamp(length((modelViewMatrix*vec4(position,1.0)).xyz)*${(1 / B.s).toFixed(6)}/2500.0,0.0,1.0);   // the swell of a shockwave, not under your nose
+  if(uHeave!=0.0){ vec3 u=normalize(position+uEyeUp); float t=uTime*1.7, w=0.55*sin(dot(u,vec3(2.1,1.3,-1.7))*1.6+t)+0.45*sin(dot(u,vec3(-1.4,2.3,1.1))*2.3-t*1.31)+0.30*sin(dot(u,vec3(1.1,-0.7,2.6))*4.1+t*1.9); position+=u*uHeave*w*clamp(length((modelViewMatrix*vec4(position,1.0)).xyz)*${(1 / B.s).toFixed(6)}/3500.0-0.03,0.0,1.0); }   // a dying world heaves
   if(uSeaOn>0.5 && aH<0.003 && aH>-0.5 && aCut<0.02) position+=normalize(position+uEyeUp)*texture2D(tSea,uv).r*6.0;   // big waves lift the sea itself
   vN=normal; vP=position; vH=aH; vCut=aCut; vBurn=aBurn; vec4 mv=modelViewMatrix*vec4(position,1.0); vDist=length(mv.xyz)*${(1 / B.s).toFixed(6)};
   vDir=normalize(((modelMatrix*vec4(position,1.0)).xyz-cameraPosition)*mat3(modelMatrix)); gl_Position=projectionMatrix*mv; ` + LOG_V + `}`;
@@ -72,7 +73,7 @@ ${ROCK_GLSL}
 ${GROUND_POM_GLSL}
 ${WEATHER_GLSL}
 ${SEA_GLSL}
-uniform vec3 uSun, uOff; uniform float uTime, uCrack; uniform float uFireOn; // uFireOn: something has burned here since the world was whole
+uniform vec3 uSun, uOff; uniform float uTime, uCrack, uCold; uniform float uFireOn; // uFireOn: something has burned here since the world was whole
 uniform vec3 uMoon; uniform mat3 uTurn; uniform vec4 uTe; // uTe: made over by the player (terra.js): sea level, ice, life, air
 
 #define MOONDIR uMoon
@@ -382,7 +383,7 @@ vec3 shadeGround(vec2 uv, vec3 N, vec3 up, vec3 localP, float h, float dist, vec
     float rough=0.6+0.8*vno(up*60.0), w1=(0.0035+0.013*uCrack*uCrack)*rough, w2=(0.002+0.0065*uCrack)*rough;
     float open=smoothstep(w1,w1*0.25,c.x), fine=smoothstep(w2,w2*0.25,c.y)*smoothstep(0.35,0.8,uCrack);
     float halo=smoothstep(w1*4.0,w1,c.x)*0.1;
-    col=mix(col,col*0.3,uCrack*0.6); emit(col,vec3(3.0,0.8,0.12)*(open+fine*0.75+halo)*uCrack*(1.2+sin(uTime*9.0+up.x*30.0)*0.3)); }
+    if(uCold>0.5){ col*=1.0-0.93*clamp(open+fine*0.8+halo*3.0,0.0,1.0); emit(col,vec3(1.1,0.16,0.02)*open*open*smoothstep(0.80,1.0,uCrack)*(0.25+0.9*vno(up*40.0+uTime*0.05))*0.55); /* a cold world opens into the dark; only right at the end does a dull red show far down */ } else col=mix(col,col*0.3,uCrack*0.6); if(uCold<0.5) emit(col,vec3(3.0,0.8,0.12)*(open+fine*0.75+halo)*uCrack*(1.2+sin(uTime*9.0+up.x*30.0)*0.3)); }
   if(!(dot(col,vec3(1.0))<1.0e4)){ col=vec3(0.0); gEm=0.0; }   // a pixel that came out as not-a-number would bloom into a star
   return col;
 }`;

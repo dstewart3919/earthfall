@@ -16,6 +16,7 @@ import { U as STORM, BOLT_GLSL, now as storm } from './storms.js';
 import * as Heat from './heatwave.js';
 import * as Sun from './sun.js';
 import * as Mach from './mach.js';
+import * as Fog from './wreckfog.js';
 import { R, ATMO_TOP, MOBILE, V3, eye, sunDir, sunPos, state, clamp, LATE } from './world.js';
 
 const tri = new THREE.BufferGeometry();
@@ -253,7 +254,7 @@ export const Post = {
   },
   /** build what is only needed when something blows up, ahead of time */
   warm(target) { if (!this.vol) this.volumes(); for (const m of [this.hyper, this.bend, this.vol.rem, this.vol.put, this.shaft, this.emit]) { const u = m.uniforms.tBend; if (u) u.value = null; pass(m, target); } },
-  volumes() { this.vol = { neb: mat(Neb.NEB_FS, Neb.U), rem: mat(Neb.REM_FS, Neb.U), put: mat(Neb.PUT_FS, { t: { value: null }, tDepth: { value: null }, px: { value: new THREE.Vector2() }, uLogFar: { value: 1 }, uNear: { value: 1 } }, Neb.PUT) }; },
+  volumes() { this.vol = { neb: mat(Neb.NEB_FS, Neb.U), rem: mat(Neb.REM_FS, Neb.U), fog: mat(Fog.FOG_FS, Fog.U), put: mat(Neb.PUT_FS, { t: { value: null }, tDepth: { value: null }, px: { value: new THREE.Vector2() }, uLogFar: { value: 1 }, uNear: { value: 1 } }, Neb.PUT) }; },
   /** draw one frame. world: scene with the sky, sun and Earth; front: scene with the ship (drawn over the atmosphere) */
   render(world, front, camera, fx, at) {
     const r = renderer, A = this.uA, deep = Jump.full; if (!deep) Shadow.draw(r, world, at); // inside the tunnel there is no world to draw
@@ -266,7 +267,7 @@ export const Post = {
     A.tColor.value = this.scene.texture; A.tDepth.value = this.scene.depthTexture; A.uLogFar.value = camera.far; A.uTime.value = state.t;
     { const w = at.air ? at : EARTH, q = w.air; A.uEye.value.copy(w.eye); A.uSun.value = w.sun; A.uOcc.value = w.light.uOcc.value; A.uRed.value = w.light.uRed.value; if (!w.first) for (const k of CAMS) A[k].value.applyQuaternion(w.Qi); A.uWs.value = w.s; A.uAtmoK.value = w.state.atmoK * (w.airK ?? 1); A.uUp.value = q.lift || 0; arr3(A.uBR, q.R); arr3(A.uBM, q.M); if (storm.wind > 0.005 && w.name === 'mars') { A.uBM.value.multiplyScalar(1 + 75 * storm.wind * storm.wind); } arr3(A.uMc, q.Mc); A.uHs.value.set(q.H[0], q.H[1]); A.uClouds.value = q.clouds; A.uBase.value = q.base; arr3(A.uMs, q.ms); A.uOz.value = q.ozone ? 1 : 0; const sh = q.shell; if (sh && sh.tex) { A.uShell.value.set(sh.h, sh.k, 1); A.tShell.value = sh.tex; } else A.uShell.value.z = 0; A.tFire.value = w.Fire.tex; } // the air of the world you are at
     { const w = at.air ? at : EARTH, half = w.air.clouds > 0 && w.state.atmoK * (w.airK ?? 1) > 0.001 && w.eye.length() < R + 900; A.uHalf.value = half ? 1 : 0; if (half) pass(this.cloud, this.cl); A.tCl0.value = this.cl.textures[0]; A.tCl1.value = this.cl.textures[1]; }
-    pass(this.atmo, this.lit); { const k = Neb.what(at); if (k) { if (!this.vol) this.volumes(); Neb.aim(k, camera, at); pass(this.vol[k], this.volRT); const P = this.vol.put.uniforms; P.t.value = this.volRT.texture; P.tDepth.value = this.scene.depthTexture; P.px.value.set(1 / this.volRT.width, 1 / this.volRT.height); P.uLogFar.value = camera.far; P.uNear.value = k === 'neb' ? 1e9 : 5e8; r.autoClear = false; pass(this.vol.put, this.lit); r.autoClear = true; } } } else { r.setRenderTarget(this.lit); r.clear(); }
+    pass(this.atmo, this.lit); { const k = Neb.what(at) || (Fog.aim(camera, at) ? 'fog' : null); if (k) { if (!this.vol) this.volumes(); if (k === 'fog') Fog.U.tDepth.value = this.scene.depthTexture; else Neb.aim(k, camera, at); pass(this.vol[k], this.volRT); const P = this.vol.put.uniforms; P.t.value = this.volRT.texture; P.tDepth.value = this.scene.depthTexture; P.px.value.set(1 / this.volRT.width, 1 / this.volRT.height); P.uLogFar.value = camera.far; P.uNear.value = k === 'fog' ? 0 : k === 'neb' ? 1e9 : 5e8; r.autoClear = false; pass(this.vol.put, this.lit); r.autoClear = true; } } } else { r.setRenderTarget(this.lit); r.clear(); }
     // the ship and its effects, on top
     r.autoClear = false; r.setRenderTarget(this.lit); r.clearDepth();
     if (!deep) { const L = LATE.U, mask = camera.layers.mask; L.tSceneD.value = this.scene.depthTexture; L.uSceneP.value.set(1 / this.w, 1 / this.h, 1); camera.layers.set(LATE.LAYER); r.render(world, camera); camera.layers.mask = mask; L.uSceneP.value.z = 0; L.tSceneD.value = null; r.clearDepth(); } // beams
