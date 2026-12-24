@@ -241,7 +241,7 @@ function step(dt) { tookDt = dt;
   sky.material.uniforms.uK.value = 1 - 0.985 * Math.min(1, air * 1.4) * sstep(-0.32, 0.02, sw.eye.clone().normalize().dot(sw.sun)) * sstep(0.02, 0.5, bright); sky.material.uniforms.uT.value = state.t % 1000; sky.material.uniforms.uTw.value = air; sky.material.uniforms.uZ.value = state.zoom;
   fx.dirt = state.dirty ? 1 : state.mode === 'flight' ? Math.min(1, Ship.scuff) : 0; fx.sunAngR = Sun.size; fx.flare = fx.rays = (1 - sstep(0.10, 0.32, Sun.size * (state.zoom > 1 ? Math.pow(state.zoom, 0.8) : 1))) * (SUN.state.phase === 'gone' ? Math.exp(-Star.debug.t / 2) : 1) * (sw.far ? 0.5 : 1); fx.heat = state.mode === 'flight' ? Ship.heat * 0.3 : 0;
   const facing = Math.max(0, _up.set(0, 0, -1).applyQuaternion(camera.quaternion).dot(_e2.subVectors(sunPos, eye).normalize()));
-  fx.hot = state.mode === 'flight' && !Jump.full ? Shed.Shed.sun * (Ship.inside ? 0.6 : 1) : 0;
+  fx.air = air; fx.dim = sw.far || SUN.state.phase === 'gone' ? 0 : 1; fx.hot = state.mode === 'flight' && !Jump.full ? Shed.Shed.sun * (Ship.inside ? 0.6 : 1) : 0;
   fx.exposure = (1.0 - 0.25 * air * day + 0.9 * (1 - day) * Math.exp(-alt / 200) * (sw.air ? 1 : sw.star || sw.far ? 0 : 0.4)) * (state.mode === 'flight' ? 1 - 0.42 * Storms.now.wind : 1) / (1 + Math.pow(Math.min(fx.sunAngR, 0.06) * 11 * facing, 2)); fx.exposure += (1 - fx.exposure) * Sun.near; sky.material.uniforms.uK.value *= 1 - 0.86 * Sun.near; { const u = named.material.uniforms, s = sky.material.uniforms; u.uK.value = s.uK.value; u.uT.value = s.uT.value; u.uTw.value = air; u.uPx.value = renderer.domElement.height / 844; Orbs.points(camera, s.uK.value, renderer.domElement.height); } // the eye adapts near the sun, and the stars go out
   for (const w of made()) { w.Lava.update(dt, renderer); w.Sea.update(dt, renderer); }
   if (state.mode === 'flight' && Ship.inside) { const w = Nav.target(); Ship.dash(dt, { alt: fmtAlt(Ship.alt), spd: Jump.phase === 'tunnel' ? 'Hyper' : fmtSpd(Ship.speed), regime: Ship.regime(), target: w ? w.title : '', dist: w ? Nav.fmtKm(Nav.far(w)) : '', burn: Ship.burn, heat: Ship.glow, ship: Ship, jump: Jump.on }); }
@@ -307,7 +307,7 @@ async function start() {
   let done = 0; const total = 9, tick = () => { $('bar').firstElementChild.style.width = (++done / total) * 100 + '%'; };
   try {
     setupWorlds({ renderer, scene: world, end: makeDestroy, warm: w => warmWorld(w) }); const got = Promise.all([EARTH.raise(tick), Sun.init(tick), Ship.init(tick), Orbs.init()]); const [{ cloud }] = await got;
-    Post.ring = Star.Front.Front; Post.bendShip = c => Ship.bendAt(c); Post.init(renderer, cloud); resize();
+    Post.ring = Star.Front.Front; Post.bendShip = c => Ship.bendAt(c); Post.shadeShip = c => { if (state.mode !== 'flight' || Ship.inside || Scope.z > 1.25 || Zoom.S > 2) return false; Ship.bendAt(c); return true; }; Post.init(renderer, cloud); resize();
   } catch (err) { $('loadMsg').textContent = 'Could not start: ' + err.message; console.error(err); return; }
   bindStick();
   $('bMode').onclick = () => setMode(state.mode === 'flight' ? 'strike' : 'flight');

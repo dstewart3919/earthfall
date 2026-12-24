@@ -125,13 +125,16 @@ void main(){ vec3 c=texture2D(t,vUv+px*vec2(-1,-1)).rgb+texture2D(t,vUv+px*vec2(
 const UP_FS = `uniform sampler2D t, tAdd; uniform vec2 px; varying vec2 vUv;
 void main(){ vec3 c=texture2D(t,vUv+px*vec2(-1,-1)).rgb+texture2D(t,vUv+px*vec2(1,-1)).rgb+texture2D(t,vUv+px*vec2(-1,1)).rgb+texture2D(t,vUv+px*vec2(1,1)).rgb;
   gl_FragColor=vec4(c*0.25+texture2D(tAdd,vUv).rgb,1.0); }`;
-// volumetric light: bright pixels near the sun smeared away from it (only near it: the ship's engines are not the sun)
-const RAYS_FS = `uniform sampler2D t; uniform vec2 uSunUv; uniform float uAspect, uK, uDirt; varying vec2 vUv;
-// uDirt 0: only the sun itself throws rays. Up to 1, for a while after debris has hit the ship: everything bright near it does, stars and haze too, through coarse grain
-void main(){ vec2 d=(uSunUv-vUv); float len=length(d*vec2(uAspect,1.0)); vec2 st=d/float(${MOBILE ? 28 : 44})*min(1.0,0.9/max(len,0.001));
-  vec3 acc=vec3(0.0); float w=1.0; vec2 p=vUv; float n=mix(fract(52.9829189*fract(dot(gl_FragCoord.xy,vec2(0.06711056,0.00583715)))),fract(sin(dot(vUv,vec2(12.9898,78.233)))*43758.5453),uDirt); p+=st*n;
-  for(int i=0;i<${MOBILE ? 28 : 44};i++){ vec3 s=texture2D(t,p).rgb; float r=length((uSunUv-p)*vec2(uAspect,1.0)); acc+=w*(uDirt*s*smoothstep(0.62,0.06,r)+(1.0-uDirt)*0.45*max(s-2.5,0.0)*smoothstep(0.42,0.04,r)); w*=0.955; p+=st; }
-  gl_FragColor=vec4(acc*uK*0.011,1.0); }`;
+// volumetric light from the sun: its glow, cut out by whatever stands in front (the worlds by their depth, the ship by its own shape, drawn black over it), then smeared away from the sun, so shafts stream past every edge.
+// The glow is worked out, not taken from the picture, so stars and haze cannot get into it as specks
+const GLOW_FS = `uniform highp sampler2D tDepth; uniform vec2 uSunUv; uniform float uAspect, uLogFar, uNear; varying vec2 vUv; float sky(vec2 p){ float dz=texture2D(tDepth,p).r; return dz>0.99999 || pow(uLogFar+1.0,dz)-1.0>uNear ? 1.0 : 0.0; }
+void main(){ float d=length((vUv-uSunUv)*vec2(uAspect,1.0)); vec2 s=vec2(0.012/uAspect,0.012); float seen=0.25*(sky(uSunUv+s)+sky(uSunUv-s)+sky(uSunUv+vec2(s.x,-s.y))+sky(uSunUv+vec2(-s.x,s.y))); gl_FragColor=vec4((1.6*exp(-d*11.0)+0.10*exp(-d*4.0))*sky(vUv)*seen,0.0,0.0,1.0); }`;
+const RAYS_FS = `uniform sampler2D t, tGlow; uniform vec2 uSunUv; uniform float uAspect, uK, uV, uDirt; varying vec2 vUv;
+// uV: the shafts. uDirt: for a while after debris has hit the ship, everything bright near the sun smears too, stars and haze, through coarse grain
+void main(){ const int N=${MOBILE ? 18 : 28}; vec2 d=(uSunUv-vUv); float len=length(d*vec2(uAspect,1.0)); vec2 st=d/float(N)*min(1.0,0.9/max(len,0.001));
+  vec3 acc=vec3(0.0); float v=0.0, w=1.0; vec2 p=vUv; float n=mix(fract(52.9829189*fract(dot(gl_FragCoord.xy,vec2(0.06711056,0.00583715)))),fract(sin(dot(vUv,vec2(12.9898,78.233)))*43758.5453),uDirt); p+=st*n;
+  for(int i=0;i<N;i++){ v+=texture2D(tGlow,p).r*w; if(uDirt>0.003) acc+=w*uDirt*texture2D(t,p).rgb*smoothstep(0.62,0.06,length((uSunUv-p)*vec2(uAspect,1.0))); w*=${MOBILE ? '0.931' : '0.955'}; p+=st; }
+  gl_FragColor=vec4(acc*uK*${(0.011 * 28 / 18).toFixed(4)}+mix(vec3(1.0,0.56,0.26),vec3(1.0,0.86,0.62),exp(-len*4.0))*v*exp(-len*4.4)*uV*${MOBILE ? '0.024' : '0.0155'},1.0); }`;
 /* Light shafts from anything that glows, after fx-lab's Volumetric Light (Codevember 2022 #1; the pass is index.html's
    'rays', GPU Gems 3 ch.13). There, only the bare glowing colours are smeared outwards from the middle of the light, and
    whatever stands in front of them cuts the shafts. Here the glowing colours come from the picture itself: every molten
@@ -208,7 +211,7 @@ export const Post = {
     this.atmo = mat(ATMO_FS, this.uA); this.cloud = mat(CLOUD_FS, this.uA, { glslVersion: THREE.GLSL3 });
     this.down = mat(DOWN_FS, { t: { value: null }, px: { value: new THREE.Vector2() }, thr: { value: 0 } });
     this.up = mat(UP_FS, { t: { value: null }, tAdd: { value: null }, px: { value: new THREE.Vector2() } });
-    this.rays = mat(RAYS_FS, { uDirt: { value: 0 }, t: { value: null }, uSunUv: { value: new THREE.Vector2() }, uAspect: { value: 1 }, uK: { value: 0 } });
+    this.glow = mat(GLOW_FS, { tDepth: { value: null }, uSunUv: { value: null }, uAspect: { value: 1 }, uLogFar: { value: 1 }, uNear: { value: 1 } }); this.rays = mat(RAYS_FS, { tGlow: { value: null }, uV: { value: 0 }, uDirt: { value: 0 }, t: { value: null }, uSunUv: { value: new THREE.Vector2() }, uAspect: { value: 1 }, uK: { value: 0 } });
     this.emit = mat(EMIT_FS, { t: { value: null }, px: { value: new THREE.Vector2() } });
     this.shaft = mat(SHAFT_FS, { t: { value: null }, uLight: { value: new THREE.Vector2() }, uDensity: { value: 1 }, uDecay: { value: 1 }, uK: { value: 1 }, uN: { value: 16 }, uBal: { value: 0 }, uAspect: { value: 1 } }); this.shaftK = 0;
     this.uF = { ...Heat.U, tBend: { value: null }, uBend: { value: 0 }, tShafts: { value: null }, tColor: { value: null }, tBloom: { value: null }, tRays: { value: null }, tBright: { value: null }, uPx: { value: new THREE.Vector2() }, uSunUv: { value: new THREE.Vector2() }, uAspect: { value: 1 }, uSunVis: { value: 0 }, uTime: { value: 0 }, uHeat: { value: 0 }, uHot: { value: 0 }, uExposure: { value: 1 }, uDirt: { value: 0 }, uEye: { value: null }, uCamX: { value: new V3() }, uCamY: { value: new V3() }, uCamZ: { value: new V3() }, uWv: { value: null }, uWvP: { value: null }, uWvN: { value: 0 }, uPu: { value: [0, 1, 2, 3].map(() => new THREE.Vector4()) }, uPuK: { value: [0, 0, 0, 0] }, uPuN: { value: 0 }, tHot: { value: null }, tNoise: { value: noiseTex() }, uHaze: { value: 0 } }; for (const k of ['uWv', 'uWvP', 'uWvN', 'uEye']) this.uF[k].value = k === 'uEye' ? EARTH.eye : EARTH.Waves.U[k].value;
@@ -219,7 +222,7 @@ export const Post = {
   },
   /** build the jump's shader before it is needed */
   resize(w, h) {
-    for (const k of ['scene', 'lit', 'raysRT']) this[k]?.dispose(); (this.chain || []).forEach(t => t.dispose());
+    for (const k of ['scene', 'lit', 'raysRT', 'glowRT']) this[k]?.dispose(); (this.chain || []).forEach(t => t.dispose());
     this.w = w; this.h = h;
     if (this.cl) this.cl.dispose(); this.cl = new THREE.WebGLRenderTarget(Math.max(2, w >> 1), Math.max(2, h >> 1), { count: 2, type: THREE.HalfFloatType, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter, depthBuffer: false }); this.cl.textures[1].type = THREE.FloatType;
     if (this.volRT) this.volRT.dispose(); this.volRT = rt(Math.max(2, Math.round(w / 2.6)), Math.max(2, Math.round(h / 2.6)));
@@ -228,7 +231,7 @@ export const Post = {
     for (let i = 0; i < 6 && cw > 8 && ch > 8; i++, cw >>= 1, ch >>= 1) this.chain.push(rt(cw, ch), rt(cw, ch));
     if (this.bendRT) this.bendRT.dispose(); this.bendRT = rt(Math.max(2, w >> 2), Math.max(2, h >> 2));
     if (this.ldr) this.ldr.dispose(); this.ldr = new THREE.WebGLRenderTarget(w, h, { depthBuffer: false });
-    this.raysRT = rt(w >> 2, h >> 2); (this.sh || []).forEach(t => t.dispose()); this.sh = [0, 1, 2].map(() => rt(Math.max(8, w >> 2), Math.max(8, h >> 2)));
+    this.raysRT = rt(w >> 2, h >> 2); this.glowRT = rt(w >> 2, h >> 2); (this.sh || []).forEach(t => t.dispose()); this.sh = [0, 1, 2].map(() => rt(Math.max(8, w >> 2), Math.max(8, h >> 2)));
   },
   /** where the light comes from: from orbit (and once the planet is gone) its middle, so shafts stream outwards; from low down, the hottest hole in view */
   source(camera, at) {
@@ -297,7 +300,9 @@ export const Post = {
     this.vis += (target - this.vis) * 0.25;
     const edge = on ? Math.max(0, 1 - Math.max(0, Math.max(Math.abs(sp.x), Math.abs(sp.y)) - 0.9) / 0.7) : 0;
     this.rays.uniforms.uDirt.value = this.uF.uDirt.value = fx.dirt || 0; this.rays.uniforms.t.value = C[0].texture; this.rays.uniforms.uSunUv.value.copy(su); this.rays.uniforms.uAspect.value = camera.aspect; this.rays.uniforms.uK.value = edge * fx.rays * clamp(this.vis * 4, 0, 1); // no sun in sight, no rays
-    pass(this.rays, this.raysRT);
+    { const V = this.rays.uniforms, near = _v.copy(sunPos).sub(eye).length(), k = deep || !on ? 0 : edge * fx.rays * (fx.air ? 1 + (clamp(this.vis * 4, 0, 1) - 1) * Math.min(1, fx.air * 1.5) : 1) * (fx.dim ?? 1); V.uV.value = k; V.tGlow.value = this.glowRT.texture; // in the air clouds can hide the sun: there it goes by what is seen
+      if (k > 0.004) { const G = this.glow.uniforms; G.tDepth.value = this.scene.depthTexture; G.uSunUv.value = su; G.uAspect.value = camera.aspect; G.uLogFar.value = camera.far; G.uNear.value = near * 0.4; pass(this.glow, this.glowRT); if (this.shadeShip && this.shadeShip(camera)) { r.autoClear = false; r.setRenderTarget(this.glowRT); r.render(Mach.shade, camera); r.autoClear = true; } } else V.uV.value = 0;
+      if (V.uV.value > 0 || V.uDirt.value > 0.003) pass(this.rays, this.raysRT); else { r.setRenderTarget(this.raysRT); r.clear(); } }
     this.shafts(camera, fx, at);
     const F = this.uF; F.tShafts.value = this.sh[this.shaftOn ? 1 : 2].texture; F.tColor.value = this.lit.texture; F.tBloom.value = C[1].texture; F.tBright.value = C[0].texture; F.uPx.value.set(1 / C[0].width, 1 / C[0].height); F.tRays.value = this.raysRT.texture; F.uAspect.value = camera.aspect; F.uSunVis.value = this.vis * fx.flare; F.uTime.value = state.t; F.uHot.value = fx.hot || 0; F.uHeat.value = fx.heat; F.uExposure.value = fx.exposure; const lit = at.state.phase !== 'alive' || at.Fire.burning > 0 || at.Deform.list.length ? 1 : 0; const now = state.t, gone_ = Math.max(0, now - (this.hazeT ?? -100)); this.hazeT = now; this.hazeK = (this.hazeK || 0) + (lit - (this.hazeK || 0)) * (1 - Math.exp(-gone_ * 1.5)); F.uHaze.value = this.hazeK > 0.01 ? this.hazeK : 0; F.tHot.value = C[Math.min(n - 2, 2) * 2 + 1].texture; if (fx.noHeat) Heat.U.uHwN.value = 0; else Heat.update(camera, at); this.ripples(camera, at); F.uEye.value = at.eye; for (const k of ['uWv', 'uWvP', 'uWvN']) F[k].value = at.Waves.U[k].value;
     { const e = camera.matrixWorld.elements, t = Math.tan((camera.fov * Math.PI) / 360); F.uCamX.value.set(e[0], e[1], e[2]).multiplyScalar(t * camera.aspect); F.uCamY.value.set(e[4], e[5], e[6]).multiplyScalar(t); F.uCamZ.value.set(-e[8], -e[9], -e[10]); if (!at.first) for (const k of CAMS) F[k].value.applyQuaternion(at.Qi); } { const mach = Mach.Mach.on && !deep && this.bendShip, on = F.uHaze.value > 0 || F.uHwN.value > 0 || mach; F.uBend.value = mach ? 2 : on ? 1 : 0; if (on) { F.tBend.value = null; pass(this.bend, this.bendRT); if (mach) { this.bendShip(camera); r.autoClear = false; r.setRenderTarget(this.bendRT); r.render(Mach.bends, camera); r.autoClear = true; } F.tBend.value = this.bendRT.texture; } } pass(this.final, this.ldr); this.fxaa.uniforms.t.value = this.ldr.texture; this.fxaa.uniforms.px.value.set(1 / this.w, 1 / this.h); pass(this.fxaa, null);

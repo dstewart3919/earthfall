@@ -105,7 +105,7 @@ export function heatHull(model) {
     for (const m of [o.material].flat()) { if (done.has(m)) continue; done.add(m); m.customProgramCacheKey = () => 'hot-hull'; m.onBeforeCompile = s => { Object.assign(s.uniforms, U);
       s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nattribute vec4 aLead; varying vec4 vLead;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvLead=aLead;');
       s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nuniform float uSkin, uSoot; uniform sampler2D tHotN; varying vec4 vLead;\n' + HEAT).replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
-        { vec3 g=reflectedLight.directSpecular; float l=max(g.r,max(g.g,g.b)); if(l>0.5) reflectedLight.directSpecular=g*(0.5+1.5*(1.0-exp(-(l-0.5)*0.35)))/l; } // the sun's shine on the hull stays a shine: past a point it would burn a whole wing out to white
+        { vec3 g=reflectedLight.directSpecular; float l=max(g.r,max(g.g,g.b)); if(l>0.5) reflectedLight.directSpecular=g*(0.5+2.1*(1.0-exp(-(l-0.5)*0.35)))/l; } // the sun's shine on the hull stays a shine: past a point it would burn a whole wing out to white
 `).replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
         if(uSoot>0.01){ float sn=texture2D(tHotN,vLead.yw*vec2(0.021,0.014)+0.3).r*0.6+texture2D(tHotN,vLead.yw*0.07).g*0.4; diffuseColor.rgb*=1.0-0.88*uSoot*smoothstep(0.62-0.45*uSoot,0.80-0.30*uSoot,sn); }
         if(uSkin>0.01){ float hn=texture2D(tHotN,vLead.yw*vec2(0.045,0.012)).r; float hT=uSkin*(vLead.x*1.25+(hn-0.5)*0.40*min(1.0,vLead.x*4.0)); totalEmissiveRadiance+=heatCol(hT)*0.55*smoothstep(0.02,0.3,hT); }`); }; m.needsUpdate = true; } });
