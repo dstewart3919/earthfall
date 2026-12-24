@@ -3,7 +3,7 @@ async def m(n,s=2.5,k=25):
     await pg.wait_for_timeout(60); await ef("__ef.mapFrame(0.001)"); await pg.screenshot(path='shots/'+n+'.png')
 await steps(3); await ef("__ef.warm||0"); await pg.wait_for_timeout(500)
 await ef("document.getElementById('bWorld').click()"); await steps(1)
-await ef("document.getElementById('destMap').click()"); await m('x',.4,3)
+await ef("__ef.openMap()"); await m('x',.4,3)
 await ef("document.querySelector('[data-s=\"18.0\"]').click()"); await m('b0',5)
 async def pit(p,n,y=None):
     await ef(f"__ef.Galaxy.Map.pitch={p}"+(f";__ef.Galaxy.Map.yaw={y}" if y is not None else '')); await m(n,.03,1)

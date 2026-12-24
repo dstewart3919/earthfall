@@ -65,7 +65,7 @@ const light = new THREE.DirectionalLight(0xfff0dd, 3); if (B.first) group.add(li
 
 const camQ = new THREE.Quaternion();
 function cameraUpdate(camera) {
-  orbit.pitch = clamp(orbit.pitch, -1.45, 1.45); orbit.dist = clamp(orbit.dist, R * 1.25, R * 12);
+  orbit.pitch = clamp(orbit.pitch, -1.45, 1.45); orbit.dist = clamp(orbit.dist, R * 1.25, R * 118); /* further out the star map takes over (main.js) */
   const cp = Math.cos(orbit.pitch); _a.set(Math.cos(orbit.yaw) * cp, Math.sin(orbit.yaw) * cp, Math.sin(orbit.pitch)).multiplyScalar(orbit.dist);
   B.setEye(_a); camera.quaternion.setFromRotationMatrix(_m.lookAt(_a, _b.set(0, 0, 0), _b.set(0, 0, 1))); camQ.copy(camera.quaternion); if (!B.first) camera.quaternion.premultiply(B.Q);
 }
