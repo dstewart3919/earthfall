@@ -190,9 +190,9 @@ const pace = { slow: 0, fast: 0, sum: 0, n: 0, wait: 400, since: 1e9, was: 0, li
   /** how long the last frame took, s. True: change size before the next one */
   tick(dt) {
     this.sum += dt; this.n++; this.since++; if (dt > this.limit) { this.slow++; this.fast = 0; } else { if (dt < 0.019) this.fast++; this.slow = Math.max(0, this.slow - 1); }
-    if (this.was && this.since === 32) { const now = this.sum / this.n, was = this.was; this.was = 0; if (was > 0.031 && was < 0.0365 && now > was * 0.94) { this.limit = 0.042; this.slow = 0; scale = Math.min(1, scale / 0.85); return true; } } // no quicker: it is held at 30. Take the pixels back
-    if (this.slow > 40 && scale > 0.55) { this.was = this.sum / this.n; if (this.since < 900) this.wait = Math.min(12000, this.wait * 2); scale *= 0.85; this.reset(); return true; }
-    if (this.fast > this.wait && scale < 1) { scale = Math.min(1, scale / 0.9); this.reset(); return true; }
+    if (this.was && this.since === 32 && scale < 0.75) { const now = this.sum / this.n, was = this.was; this.was = 0; if (was > 0.031 && was < 0.0365 && now > was * 0.94) { this.limit = 0.042; this.slow = 0; scale = Math.min(1, scale / 0.7225); return true; } } // two steps down and no quicker: it is held at 30. Take the pixels back
+    if (this.slow > 40 && scale > 0.55) { this.was = this.was || this.sum / this.n; if (this.since < 900) this.wait = Math.min(12000, this.wait * 2); scale *= 0.85; this.reset(); return true; }
+    if (this.fast > this.wait && scale < 1) { this.was = 0; scale = Math.min(1, scale / 0.9); this.reset(); return true; }
     if (this.n > 240) { this.sum *= 0.5; this.n *= 0.5; } return false; },
   reset() { this.slow = this.fast = this.sum = this.n = this.since = 0; } };
 function frame(now) {
