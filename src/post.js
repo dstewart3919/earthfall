@@ -266,7 +266,7 @@ export const Post = {
       const got = this.sunRead.take(r); if (got) { let lit = 0; for (let i = 0; i < 16; i++) if (got[i * 4] > 0.5) lit++; this.sunSeen = lit / 16; } // the answer to an earlier frame's question: nothing waits for it
       if (!this.sunRead.busy) { pass(this.probeMat, this.probeRT); this.sunRead.ask(r, this.probeRT); } target = this.sunSeen;
     }
-    { _w.copy(sunPos).sub(eye).normalize(); const o = at.eye, b = o.dot(_w); if (at.state.phase !== 'gone' && b < 0 && b * b - (o.lengthSq() - (R - 3) * (R - 3)) > 0) target = 0; } // behind the world: whatever shines there is not the sun
+    { _w.copy(sunPos).sub(eye).normalize(); const o = at.eye, b = o.dot(_w); if (!at.star && at.state.phase !== 'gone' && b < 0 && b * b - (o.lengthSq() - (R - 3) * (R - 3)) > 0) target = 0; } // behind the world: whatever shines there is not the sun
     this.vis += (target - this.vis) * 0.25;
     const edge = on ? Math.max(0, 1 - Math.max(0, Math.max(Math.abs(sp.x), Math.abs(sp.y)) - 0.9) / 0.7) : 0;
     this.rays.uniforms.t.value = C[0].texture; this.rays.uniforms.uSunUv.value.copy(su); this.rays.uniforms.uAspect.value = camera.aspect; this.rays.uniforms.uK.value = edge * fx.rays * clamp(this.vis * 4, 0, 1); // no sun in sight, no rays

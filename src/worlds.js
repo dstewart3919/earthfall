@@ -5,7 +5,8 @@
    thing drawn at a smaller scale: `s` is its true size over the Earth's and `C` is where it is (km, Earth-centred).
    `eye` is the camera seen from inside those units. For the Earth s = 1 and C = 0, so its units are kilometres.
    A new planet is one more makeWorld() call with its maps. */
-import { R, V3, state, eye, sunDir, sunPos, SUN_DIST, sstep, llToDir, HOME, HEIGHT_EXAG } from './world.js';
+import { R, V3, state, eye, sunDir, sunPos, SUN_DIST, SUN_AT, SUN_KM, AU, sstep, llToDir, HOME, HEIGHT_EXAG } from './world.js';
+import { Group } from 'three';
 import { makeDeform } from './deform.js';
 import { makeFire } from './fire.js';
 import { Weather } from './weather.js';
@@ -61,14 +62,25 @@ export const NEPTUNE = giant({ name: 'neptune', title: 'Neptune', the: 'Neptune'
 /* The comet: a nucleus 120 km across (as big as the biggest known), two lobes grown together. It is the one world that moves (comet.js). small: too small to be drawn as a ball from afar */
 export const COMET = makeWorld({ name: 'comet', title: 'Comet', the: 'the comet', s: size(60), C: at(56, -112, 0.95e8), top: 6100, airless: true, small: true, tone: 0.45, share, sky: 0, home: llToDir(10, -150), from: llToDir(10, -120),
   maps: { color: 'assets/comet_color.webp', elev: 'assets/comet_elev.png', key: 'comet' }, relief: { lo: 0, span: 36.5, pits: 0.35, deep: 0.9 } });
-export const WORLDS = [EARTH, MOON, MARS, MERCURY, VENUS, JUPITER, SATURN, URANUS, NEPTUNE, COMET];
+/* The sun is a place too, but has no ground to dig and no weapons work on it: it draws itself (sun.js), and here it only answers the questions every world is asked.
+   The ship floats 600 km over its surface at the lowest */
+const nothing = () => {}, none = () => null;
+export const SUN = { name: 'sun', title: 'Sun', the: 'the sun', star: true, gas: true, small: false, air: null, rings: null, airless: true, first: false, floor: 600, au: 0.01, sky: 0, s: SUN_KM / R, R: SUN_KM, C: SUN_AT, top: 0, home: llToDir(4, 34), from: llToDir(4, 34), awake: true, coming: null, eye: new V3(),
+  state: Object.create(state, { integ: { value: 1 }, phase: { value: 'alive' }, crack: { value: 0 }, atmoK: { value: 1 }, shake: { get: () => state.shake, set: v => { state.shake = v; } } }), Deform: makeDeform(), Fire: makeFire(true), Weather: NOAIR, Waves: makeWaves(), Lava: { update: nothing, hit: nothing, clear: nothing }, Sea: { update: nothing, hit: nothing, clear: nothing }, raise: async () => true, groundAt: () => 0,
+  ground: { group: new Group(), stats: { patches: 0, building: 0 }, update: nothing, settle: nothing, ready: () => true, groundAt: () => 0, altitude: p => p.length() - R, isSea: () => false }, end: { group: new Group(), orbit: { dist: R * 3 }, Weapons: { laser: nothing }, update: nothing, showShip: nothing, startOrbitFrom: nothing, cameraUpdate: nothing, pick: none, pickPiece: none, rebuild: nothing, cometHit: nothing } };
+SUN.toLocal = (p, out) => out.copy(p).sub(SUN.C).divideScalar(SUN.s); SUN.toWorld = (p, out) => out.copy(p).multiplyScalar(SUN.s).add(SUN.C); SUN.track = () => SUN.toLocal(eye, SUN.eye); SUN.setEye = p => SUN.toWorld(p, eye); SUN.altitude = p => p.distanceTo(SUN.C) - SUN.R;
+export const WORLDS = [EARTH, MOON, MARS, MERCURY, VENUS, JUPITER, SATURN, URANUS, NEPTUNE, COMET, SUN];
 /** set by comet.js while it carries the ship: the world the ship counts as being at */
 export const hold = { w: null };
 /** the ones that have been made */
-export const up = () => WORLDS.filter(w => w.awake);
-/** The sun is drawn closer and smaller than life, so it can be flown to. Far from the Earth it comes along: every world sees it in the same direction, which is where all light
-    comes from, and as large as that world really would beside the others: huge on Mercury, a bright star from Neptune */
+export const up = () => WORLDS.filter(w => w.awake && !w.star);
+/** How the sun is seen from here. dist: how far off it looks (km from its middle), scale: how much larger it is then drawn. In the sky it is nine times larger than life, or it would be a dot;
+    from 48 million km in that eases off, and within 2.6 million km everything is true. It only ever grows as you come nearer */
+export const sunView = { dir: new V3(), dist: AU, scale: 1 };
+export const sunSwell = d => Math.max(1, Math.min(8.9, Math.pow(d / 2.6e6, 0.75)));
 const _sA = new V3();
-export function placeSun() { let k = 1, w = null; for (const q of WORLDS) { if (q === MOON) continue; const d = sstep(4e6, 3e7, eye.distanceTo(q.C)); if (d < k) { k = d; w = q; } } if (w) _sA.copy(w.C).multiplyScalar(1 - k).addScaledVector(eye, k); else _sA.copy(eye); sunPos.copy(_sA).addScaledVector(sunDir, SUN_DIST * Math.exp((1 - k) * Math.log(w ? w.au : 1))); }
+/** which way it lies, and where to draw it. Near a planet all light comes from one fixed direction (sunDir), so days and nights stay put; out in space, close to the sun, it is where it truly is */
+export function placeSun() { _sA.subVectors(SUN_AT, eye); const d = _sA.length(); let k = 1; for (const q of WORLDS) if (q !== MOON && q !== COMET && !q.star) k = Math.min(k, sstep(4e6, 3e7, eye.distanceTo(q.C))); k *= 1 - sstep(4.8e7, 1.0e8, d); if (k > 0) sunDir.lerp(_sA.divideScalar(d), k).normalize();
+  const D = d < 4.8e7 ? d : SUN_DIST * d / AU; sunPos.copy(eye).addScaledVector(sunDir, D); sunView.dir.copy(sunDir); sunView.dist = d / sunSwell(d); sunView.scale = D / sunView.dist; }
 /** the world a point is at: the one whose surface is nearest, counted in its own radii */
-export function worldAt(p) { if (hold.w) return hold.w; let best = EARTH, d = 1e30; for (const w of WORLDS) { const q = p.distanceTo(w.C) / w.R; if (q < d) { d = q; best = w; } } return best; }
+export function worldAt(p) { if (hold.w) return hold.w; let best = EARTH, d = 1e30; for (const w of WORLDS) { const q = p.distanceTo(w.C) / w.R; if (w.star && q > 12) continue; /* so large that it would claim half of space */ if (q < d) { d = q; best = w; } } return best; }

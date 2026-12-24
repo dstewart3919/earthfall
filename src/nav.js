@@ -1,7 +1,7 @@
 /* Finding your way: the panel that lists the other worlds, the readout of how far the target is and how long it will take, the tags on
    worlds in the sky, and how big a far world is drawn (seen from the ground they are drawn larger than life, easing to true size as you near them). */
 import { V3, eye, state, clamp, sstep, MOBILE } from './world.js';
-import { WORLDS, EARTH, MOON } from './worlds.js';
+import { WORLDS, EARTH, MOON, sunSwell } from './worlds.js';
 import { Ship } from './ship.js';
 import { Jump } from './jump.js';
 
@@ -14,7 +14,7 @@ export const far = (w, p = Ship.pos) => Math.max(0, p.distanceTo(w.C) - w.R);
 /* ----- worlds in the sky ----- */
 const inner = w => w === EARTH || w === MOON;
 /** how much larger than life to draw a world from here (1 near it) */
-export function swell(w, d = eye.distanceTo(w.C)) {
+export function swell(w, d = eye.distanceTo(w.C)) { if (w.star) return sunSwell(d);
   const out = sstep(2e6, 3e7, eye.distanceTo(EARTH.C)), least = w === MOON ? w.sky * (1 - out) + 0.0012 * out : inner(w) ? w.sky * (1 - out) + 0.0085 * out : w.sky; return Math.max(1, least * d / w.R); }
 /** draw it that much larger, about its own middle */
 export function place(w) { const g = swell(w), k = 1 - g; const x = w.ground.extra; if (x) x.userData.place(); for (const o of x ? [w.ground.group, w.end.group, x] : [w.ground.group, w.end.group]) { o.scale.setScalar(w.s * g); if (g > 1) o.position.subVectors(w.C, eye).multiplyScalar(k); else o.position.set(0, 0, 0); } }
@@ -41,7 +41,7 @@ let _c = null; export function init(Q) { _c = new Q(); }
 /* ----- the panel ----- */
 export function panel(open, go, from = null, fly = true, steer = false) {
   const p = $('dest'); p.hidden = !open; if (!open) return; const box = $('destRows'); box.textContent = ''; $('destTitle').textContent = steer ? 'Hit which world?' : fly ? 'Where to?' : 'Which world?'; p.classList.toggle('pick', !fly || steer);
-  for (const [d, w] of WORLDS.filter(w => w !== from).map(w => [far(w), w]).sort((a, b) => a[0] - b[0])) { const row = document.createElement('div'); row.className = 'drow'; const n = document.createElement('div'), b = document.createElement('b'), s = document.createElement('span'); b.textContent = w.title; s.textContent = fmtKm(d); n.append(b, s); row.append(n);
+  for (const [d, w] of WORLDS.filter(w => w !== from && (fly || !w.star)).map(w => [far(w), w]).sort((a, b) => a[0] - b[0])) { const row = document.createElement('div'); row.className = 'drow'; const n = document.createElement('div'), b = document.createElement('b'), s = document.createElement('span'); b.textContent = w.title; s.textContent = fmtKm(d); n.append(b, s); row.append(n);
     for (const [k, label, note] of steer ? [['steer', 'Hit it', '']] : fly ? [['fly', 'Fly', cruise(d)], ['jump', 'Jump', 'seconds']] : [['look', 'View', '']]) { const q = document.createElement('button'); q.dataset.go = k; q.append(label); if (note) { const i = document.createElement('i'); i.textContent = note; q.append(i); } if (k !== 'fly') q.className = 'hot'; q.onclick = () => { p.hidden = true; go(k, w); }; row.append(q); }
     box.append(row); if (fly && !steer && w.rings) box.append(ringRow(w, p, go)); }
   if (fly && !steer && from && from.rings) box.prepend(ringRow(from, p, go)); }

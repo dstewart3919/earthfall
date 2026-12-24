@@ -5,8 +5,8 @@ import { R, clamp } from './num.js';
 export { R, clamp };
 
 export const ATMO_TOP = 100; // height of the atmosphere shell
-export const SUN_DIST = 1.5e6; // closer and bigger than the real sun so it can be flown to
-export const SUN_R = 6.2e4;
+export const SUN_DIST = 1.5e6; // from afar it is drawn at this easy distance (worlds.js: placeSun)
+export const SUN_KM = 695700, AU = 1.496e8; // the sun's true radius, and how far off it is
 export { HEIGHT_EXAG } from './num.js'; // vertical exaggeration of terrain
 export const HOME = { lat: 40.7812, lon: -73.9665 }; // Central Park, New York
 export const MOBILE = matchMedia('(pointer:coarse)').matches || innerWidth < 720;
@@ -43,6 +43,7 @@ export const rand = (a = 0, b = 1) => a + Math.random() * (b - a);
     .addScaledVector(new V3().crossVectors(up, east), -Math.cos(el) * 0.34).normalize();
   sunPos.copy(sunDir).multiplyScalar(SUN_DIST);
 }
+export const SUN_AT = sunDir.clone().multiplyScalar(AU); // where it truly is
 
 // three.js logarithmic depth, for hand-written shaders
 export const LOG_PARS_V = '#include <common>\n#include <logdepthbuf_pars_vertex>\n';
