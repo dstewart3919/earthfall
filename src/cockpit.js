@@ -3,7 +3,7 @@
    drawn with it (ship.js). The fire of re-entry licks up past the glass. */
 import * as THREE from 'three';
 import { state, sunDir, V3, LOG_PARS_V, LOG_V, LOG_PARS_F, LOG_F } from './world.js';
-import { WORLDS } from './worlds.js';
+import { WORLDS, hereabouts } from './worlds.js';
 import { noiseTex } from './billow.js';
 
 const K = 0.01; // one unit of the shapes below, in km: about a metre, ten times over
@@ -38,6 +38,6 @@ export function makeCockpit() {
     update(dt, d, roll, pitch) { sight.material.uniforms.uRoll.value = roll; sight.material.uniforms.uPitch.value = pitch; sight.material.uniforms.uK.value = d.jump ? 0.25 : 1; fire.visible = d.heat > 0.02; if (fire.visible) { const U = fire.material.uniforms; U.tN.value = noiseTex(); U.uT.value = state.t % 500; U.uK.value = d.heat; } acc += dt; if (acc < 0.12) return; acc = 0;
       { const { g, t, W, H } = screens[0]; g.fillStyle = '#07060d'; g.fillRect(0, 0, W, H); text(g, 'ALTITUDE', 14, 28, 17, VIO); text(g, d.alt, 14, 66, 38); text(g, 'SPEED', 14, 108, 17, VIO); text(g, d.spd, 14, 146, 38); text(g, d.regime.slice(0, 26), 14, 186, 17, HOT); t.needsUpdate = true; }
       { const { g, t, W, H } = screens[1], cx = W / 2, cy = H / 2 + 4; g.fillStyle = '#07060d'; g.fillRect(0, 0, W, H); g.strokeStyle = 'rgba(185,140,255,.35)'; g.lineWidth = 2; for (const r of [28, 58, 88]) { g.beginPath(); g.ellipse(cx, cy, r, r * 0.92, 0, 0, 7); g.stroke(); } g.beginPath(); g.moveTo(cx, cy - 88); g.lineTo(cx, cy + 88); g.moveTo(cx - 96, cy); g.lineTo(cx + 96, cy); g.stroke(); // straight ahead is the middle, straight behind is the rim
-        for (const w of WORLDS) { p.subVectors(w.C, d.ship.pos).normalize(); const z = p.dot(d.ship.f), a = Math.acos(Math.max(-1, Math.min(1, z))) / Math.PI * 88, x = p.dot(d.ship.r), y = p.dot(d.ship.u), l = Math.hypot(x, y) || 1, X = cx + x / l * a, Y = cy - y / l * a, me = w === d.ship.at; g.fillStyle = w.title === d.target ? HOT : me ? INK : VIO; g.beginPath(); g.arc(X, Y, me ? 8 : 4.5, 0, 7); g.fill(); text(g, w.title, X + 8, Y + 5, 14, w.title === d.target ? HOT : INK); } t.needsUpdate = true; }
+        for (const w of WORLDS) { if (!hereabouts(w)) continue; p.subVectors(w.C, d.ship.pos).normalize(); const z = p.dot(d.ship.f), a = Math.acos(Math.max(-1, Math.min(1, z))) / Math.PI * 88, x = p.dot(d.ship.r), y = p.dot(d.ship.u), l = Math.hypot(x, y) || 1, X = cx + x / l * a, Y = cy - y / l * a, me = w === d.ship.at; g.fillStyle = w.title === d.target ? HOT : me ? INK : VIO; g.beginPath(); g.arc(X, Y, me ? 8 : 4.5, 0, 7); g.fill(); text(g, w.title, X + 8, Y + 5, 14, w.title === d.target ? HOT : INK); } t.needsUpdate = true; }
       { const { g, t, W } = screens[2]; g.fillStyle = '#07060d'; g.fillRect(0, 0, W, screens[2].H); text(g, 'ENGINES', 14, 28, 17, VIO); const v = Math.min(1, d.burn / 2.8); for (let i = 0; i < 20; i++) { g.fillStyle = i / 20 < v ? (i > 14 ? HOT : VIO) : 'rgba(185,140,255,.16)'; g.fillRect(14 + i * 11.6, 40, 8, 26); } text(g, 'HULL HEAT', 14, 96, 17, VIO); for (let i = 0; i < 20; i++) { g.fillStyle = i / 20 < d.heat ? '#ff6a3c' : 'rgba(185,140,255,.16)'; g.fillRect(14 + i * 11.6, 106, 8, 14); } text(g, d.target ? d.target.toUpperCase() : 'NO TARGET', 14, 152, 20, d.target ? HOT : VIO); text(g, d.dist || '', 14, 180, 21); t.needsUpdate = true; } } };
 }

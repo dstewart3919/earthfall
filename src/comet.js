@@ -3,11 +3,11 @@
    ship is carried along. Its tails grow as it nears the sun: a straight blue one of gas, pushed directly away from the sun, and a wide, pale, curved one
    of dust that lags behind. Vents blow on the side in sunlight. It can also be steered into another world. */
 import * as THREE from 'three';
-import { V3, MOBILE, eye, sunDir, state, clamp, sstep, LOG_PARS_V, LOG_V, LOG_PARS_F, LOG_F, LATE, GLOW, AU, SUN_AT } from './world.js';
+import { V3, MOBILE, eye, state, clamp, sstep, LOG_PARS_V, LOG_V, LOG_PARS_F, LOG_F, LATE, GLOW, AU, SUN_AT } from './world.js';
 import { COMET, WORLDS, EARTH, hold } from './worlds.js';
 import { noiseTex } from './billow.js';
 import { near as nearSun } from './sun.js';
-const base = sunDir.clone(), SUN = SUN_AT; // where the sun truly is
+const SUN = SUN_AT; // where the sun truly is
 const Q = 0.32, E = 0.80, A = Q / (1 - E), T = 300; // nearest to the sun (AU), how long-drawn the orbit is, its half length, seconds round
 const C0 = COMET.C.clone(), u0 = C0.clone().sub(SUN), r0 = u0.length() / AU; u0.normalize(); const N = new V3().crossVectors(u0, new V3(0.3, 0.2, 1)).normalize();
 const nu0 = -Math.acos(clamp((Q * (1 + E) / r0 - 1) / E, -1, 1)), P = u0.clone().applyAxisAngle(N, -nu0), O = new V3().crossVectors(N, P); // on its way in
@@ -43,7 +43,7 @@ group.traverse(o => o.layers.set(LATE.LAYER));
 
 /** is the ship travelling with it? */
 /** the sky has turned (clock.js): its orbit turns with it. SUN is the same point as the sun's own place, already moved */
-export function turn(a) { const Z = _z.set(0, 0, 1); for (const v of [base, u0, N, P, O]) v.applyAxisAngle(Z, a); if (run) { for (const v of [run.way, run.from, run.side]) if (v) v.applyAxisAngle(Z, a); return; } /* on its way into a world: carry() places it */ old.copy(COMET.C); at(M, COMET.C); if (Ship0 && Ship0.at === COMET) { _a.copy(COMET.C).sub(old); Ship0.pos.add(_a); Ship0.camPos.add(_a); } if (!gone) ghost.copy(COMET.C); }
+export function turn(a) { const Z = _z.set(0, 0, 1); for (const v of [u0, N, P, O]) v.applyAxisAngle(Z, a); if (run) { for (const v of [run.way, run.from, run.side]) if (v) v.applyAxisAngle(Z, a); return; } /* on its way into a world: carry() places it */ old.copy(COMET.C); at(M, COMET.C); if (Ship0 && Ship0.at === COMET) { _a.copy(COMET.C).sub(old); Ship0.pos.add(_a); Ship0.camPos.add(_a); } if (!gone) ghost.copy(COMET.C); }
 const _z = new V3();
 export const riding = S => (S.at === COMET && COMET.state.phase !== 'gone' && !S.goal()) || !!run;
 export const steering = () => run && run.w;
@@ -64,7 +64,6 @@ export const watch = () => (run && run.from ? run.w.C : Ship0 && Ship0.at === se
 /** after the camera is set: which way the sun lies from here, and everything that glows. fw: where the camera looks, px: pixels per unit at distance 1, dim: how much daylight hides the sky */
 export function update(dt, camera, px, dim) {
   gone = Math.max(0, gone - dt / 3); if (!gone) ghost.copy(COMET.C); const C = ghost; toSun.copy(SUN).sub(C); dist = toSun.length() / AU; toSun.normalize(); COMET.au = dist;
-  { const n = eye.distanceTo(COMET.C); let k = 1 - sstep(5e6, 2.5e7, n); if (run && !run.w.star) k *= 1 - sstep(0.5, 4, run.t); sunDir.copy(base).lerp(_a.copy(SUN).sub(COMET.C).normalize(), k); if (sunDir.lengthSq() < 0.01) sunDir.copy(base); sunDir.normalize(); if (run && !run.w.star) toSun.lerp(base, sstep(0.5, 4, run.t)).normalize(); }
   if (Ship0 && Ship0.at === COMET && !Ship0.auto) COMET.home.copy(eye).sub(COMET.C).normalize(); /* on so small a world it lands where it is */ COMET.from.copy(toSun).applyAxisAngle(N, 0.95); shown += ((COMET.state.phase === 'gone' ? 0 : 1) - shown) * Math.min(1, dt * 0.6); act = clamp(Math.pow(0.55 / dist, 1.3), 0.02, 1.6) * (run ? 1.1 : 1) * shown * (gone ? gone : 1);
   const U = tail.material.uniforms, rel = _a.copy(C).sub(eye), d = rel.length(), tn = noiseTex(); U.tN.value = tn; U.uC.value.copy(rel); back.copy(toSun).negate(); U.uAx.value.copy(back); _b.crossVectors(N, back).normalize().negate(); U.uCv.value.copy(_b.addScaledVector(back, -_b.dot(back)).normalize()); // the dust lags behind the way it goes
   U.uL.value = 1.2e6 + 2.6e7 * Math.min(1.2, act); U.uHead.value = Math.max(2500, d * 0.0024); U.uK.value = Math.min(1.25, 0.25 + act) * Math.min(1, act * 6) * (1 - 0.8 * dim) * (1 - 0.93 * nearSun); U.uNear.value = 0.025 + 0.975 * sstep(150, 14000, d); U.uT.value = state.t % 1000; U.uFar.value = camera.far; U.uFw.value.set(0, 0, -1).applyQuaternion(camera.quaternion); tail.visible = act > 0.004;

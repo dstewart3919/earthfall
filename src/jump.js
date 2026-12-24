@@ -8,9 +8,9 @@ import { noiseTex } from './billow.js';
 const lerp3 = (a, b, t) => a + (b - a) * t;
 const CHARGE = 2.6, TUNNEL = 5.6, OUT = 1.9;
 /* the colour of the way to each world */
-const HUE = { earth: [0.32, 0.62, 1.0], moon: [0.62, 0.70, 0.95], mars: [1.0, 0.42, 0.20], mercury: [0.95, 0.72, 0.48], venus: [1.0, 0.74, 0.28], jupiter: [1.0, 0.58, 0.34], saturn: [1.0, 0.80, 0.48], uranus: [0.35, 0.95, 0.95], neptune: [0.28, 0.42, 1.0], comet: [0.45, 0.90, 0.95], sun: [1.0, 0.50, 0.12], nebula: [1.0, 0.24, 0.42] };
+const HUE = { earth: [0.32, 0.62, 1.0], moon: [0.62, 0.70, 0.95], mars: [1.0, 0.42, 0.20], mercury: [0.95, 0.72, 0.48], venus: [1.0, 0.74, 0.28], jupiter: [1.0, 0.58, 0.34], saturn: [1.0, 0.80, 0.48], uranus: [0.35, 0.95, 0.95], neptune: [0.28, 0.42, 1.0], comet: [0.45, 0.90, 0.95], sun: [1.0, 0.50, 0.12], nebula: [1.0, 0.24, 0.42], ceres: [0.80, 0.74, 0.66], pulsar: [0.42, 0.50, 1.0], exo: [0.45, 0.80, 0.75], exog: [0.95, 0.62, 0.40] };
 export const Jump = {
-  phase: null, t: 0, to: null, wait: null, spot: null, // wait: a world to jump to as soon as the ship is clear of the air
+  phase: null, t: 0, to: null, wait: null, spot: null, next: null, aim: null, name: null, // next: another star's system to be set up on the way (exo.js), aim: a point to turn to instead, name: what to call it. wait: a world to jump to as soon as the ship is clear of the air
   U: { tN: { value: null }, uT: { value: 0 }, uIn: { value: 0 }, uOut: { value: 0 }, uAsp: { value: 1 }, uGo: { value: 0 }, uTint: { value: new THREE.Vector3(0.45, 0.6, 1) }, uFrom: { value: new THREE.Vector3(0.45, 0.6, 1) }, tBack: { value: null } },
   start(w, from) { const H = HUE[w.name], F = HUE[from ? from.name : 'earth']; this.U.uTint.value.set(...H); this.U.uFrom.value.set(...F); this.U.uGo.value = 0; this.wait = null; this.phase = 'charge'; this.t = 0; this.to = w; this.moved = false; this.U.tN.value = noiseTex(); this.U.uIn.value = this.U.uOut.value = 0; },
   stop() { this.phase = this.wait = this.to = null; },

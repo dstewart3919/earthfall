@@ -3,6 +3,7 @@
    Lamp: two moving lights the ground's shader knows about: 0 the ship's engines, 1 whatever is burning brightest in the sky. */
 import * as THREE from 'three';
 import { V3, eye, state, rand, clamp, sunDir, MOBILE } from './world.js';
+import { movers } from './world.js';
 import { makeEntry } from './entry.js';
 import * as Trails from './trails.js';
 
@@ -34,8 +35,9 @@ export function update(dt, at, alt, look, flying) {
     if (m.big) Lamp.sky(p, 2600 * (s * 0.7 + flare), 14); } }
 /* Hits on the ground, as they reach you: the light at once, the shock and the bang when they have had time to come. */
 const due = [];
-export function hit(w, dir, km) { const at = dir.clone().multiplyScalar(6371 + w.ground.groundAt(dir)).multiplyScalar(w.s).add(w.C), R = km * w.s, k = 130 * R * R + 60; let t = 0; due.push({ w, at, R, t: 0, k, went: false }); }
+export function hit(w, dir, km) { const at = w.toWorld(p.copy(dir).multiplyScalar(6371 + w.ground.groundAt(dir)), new V3()), R = km * w.s, k = 130 * R * R + 60; let t = 0; due.push({ w, at, R, t: 0, k, went: false }); }
 /** feel(strength, km): the shock has reached the camera */
 export function hits(dt, feel, soon = false) { for (let i = due.length - 1; i >= 0; i--) { const h = due[i], d = Math.max(0.1, h.at.distanceTo(eye) - h.R); h.t += dt; const f = Math.exp(-h.t * 1.7); if (f > 0.01) Lamp.sky(a.copy(h.at).addScaledVector(b.copy(h.at).sub(h.w.C).normalize(), h.R * 0.7), h.k * f, h.R * 1.4, [1.0, 0.55, 0.22]);
   if (!h.went && (soon || h.t > Math.min(12, d / (2.2 + h.R * 1.4)))) { h.went = true; feel(clamp(h.R * 9 / (d + h.R * 2), 0, 1), h.R, d); } if (h.went && f <= 0.01) due.splice(i, 1); } }
+movers.push((from, by, q) => { for (const o of live) { o.from.sub(from).applyQuaternion(q).add(from).add(by); o.run.applyQuaternion(q); } for (const h of due) h.at.sub(from).applyQuaternion(q).add(from).add(by); });
 export const clearHits = () => { due.length = 0; };

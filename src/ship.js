@@ -1,7 +1,7 @@
 // The Obsidian Dagger (model from rig-motion-lab) and how it flies.
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { R, V3, eye, sunDir, state, clamp, lerp, sstep, LOG_PARS_V, LOG_V, LOG_PARS_F, LOG_F } from './world.js';
+import { R, V3, eye, sunDir, sunDir as sunNow, state, clamp, lerp, sstep, LOG_PARS_V, LOG_V, LOG_PARS_F, LOG_F } from './world.js';
 import { EARTH, WORLDS, worldAt } from './worlds.js';
 import { Light, sunShare } from './light.js';
 import { makeThrust } from './thrust.js';
@@ -9,6 +9,7 @@ import { makeEntry, heatHull } from './entry.js';
 import { Jump } from './jump.js';
 import { makeCockpit } from './cockpit.js';
 import * as Ice from './ringrocks.js';
+import * as Belt from './belt.js';
 import * as Trails from './trails.js';
 import { Lamp } from './skyfall.js';
 
@@ -46,8 +47,8 @@ export const Ship = {
     this.q.setFromRotationMatrix(new THREE.Matrix4().lookAt(new V3(), fwd, up));
     this.speed = 0; this.throttle = 0; this.landed = true; this.auto = null; this.heat = 0; this.glow = 0; this.axes(); this.snapCamera();
   },
-  /** its world has moved by d and turned by th (clock.js): go with it. from: where the world's middle was */
-  carried(w, from, d, th) { for (const p of [this.pos, this.camPos]) { p.sub(from); if (th) p.applyAxisAngle(_Z, th); p.add(from).add(d); } if (th) { _q.setFromAxisAngle(_Z, th); this.q.premultiply(_q).normalize(); this.camQ.premultiply(_q); this.axes(); } },
+  /** its world has moved by d and turned by th, a quaternion (clock.js): go with it. from: where the world's middle was */
+  carried(w, from, d, th) { for (const p of [this.pos, this.camPos]) p.sub(from).applyQuaternion(th).add(from).add(d); this.q.premultiply(th).normalize(); this.camQ.premultiply(th); this.axes(); },
   axes() { this.f.set(0, 0, -1).applyQuaternion(this.q); this.u.set(0, 1, 0).applyQuaternion(this.q); this.r.set(1, 0, 0).applyQuaternion(this.q); },
   /** top speed grows with altitude, so the same throttle works on the deck and between worlds (km/s) */
   vmax(alt) { return clamp(0.16 + 0.085 * alt + 0.00004 * alt * alt, 0.16, 30000 + 60000 * sstep(4e5, 6e6, alt)); },
@@ -77,12 +78,14 @@ export const Ship = {
     const sh = this.sh = this.findShaft(w); if ((gone || (sh && sh.inside)) && this.landed) this.landed = false; // the ground went from under it
     if (Jump.on) { // the jump drive has the ship
       this.landed = false; this.auto = null; this.throttle = 0; this.heat *= Math.exp(-dt * 3); this.push = 1 + 3 * Jump.push; const out = Jump.phase === 'out';
-      if (Jump.phase === 'charge') { this.turnTo(Jump.to.C, dt); this.speed += (Math.min(Math.max(this.alt, 40) * 0.6, 4000) * Jump.push - this.speed) * Math.min(1, dt * 3); this.pos.addScaledVector(this.f, this.speed * dt); }
+      if (Jump.phase === 'charge') { this.turnTo(Jump.aim || Jump.to.C, dt); this.speed += (Math.min(Math.max(this.alt, 40) * 0.6, 4000) * Jump.push - this.speed) * Math.min(1, dt * 3); this.pos.addScaledVector(this.f, this.speed * dt); }
       else if (out) { this.speed *= Math.exp(-dt * 0.7); this.pos.addScaledVector(this.f, this.speed * dt); }
       this.bank += (0.10 * Math.sin(state.t * 1.3) * Jump.push - this.bank) * Math.min(1, dt * 2); this.pitchVis += (0.03 * Math.sin(state.t * 1.9) * Jump.push - this.pitchVis) * Math.min(1, dt * 2); this.alt = altitude(this.pos); this.followCamera(dt, up); return; }
+    this.belt = w.belt && Belt.on() && !gone; if (this.rock) { if (this.auto) { this.throttle = 0.4; this.auto = this.auto === 'rock' ? null : this.auto; } if (Belt.stand(this, dt, this.throttle)) { this.push = 0; this.heat = 0; this.alt = altitude(this.pos); this.followCamera(dt, _up.copy(this.u)); return; } }
+    if (this.auto === 'rock') { this.throttle = 0; if (!this.belt || !this.aimRock) this.auto = null; else { Belt.settle(this, dt, this.aimRock); this.alt = altitude(this.pos); this.followCamera(dt, up); return; } }
     this.push = 0; let yaw = -this.stick.x, pitch = this.stick.y, thr = this.throttle, boost = this.boost;
     if (this.auto === 'land') { // straight down onto the pad, levelling out
-      const lv = _a.copy(this.f).addScaledVector(up, -this.f.dot(up)).normalize(); this.q.premultiply(_q.setFromUnitVectors(this.f, _b.copy(this.f).lerp(lv, Math.min(1, dt * 2)).normalize())).normalize(); this.axes();
+      const lv = _a.copy(this.f).addScaledVector(up, -this.f.dot(up)).normalize(); this.q.premultiply(_q.setFromUnitVectors(this.f, _b.copy(this.f).lerp(lv, Math.min(1, dt * 2)).normalize())).normalize(); this.axes(); { const l = _a.copy(up).addScaledVector(this.f, -up.dot(this.f)).normalize(), roll = Math.atan2(_b.crossVectors(this.u, l).dot(this.f), this.u.dot(l)); this.q.premultiply(_q.setFromAxisAngle(this.f, roll * Math.min(1, 2.5 * dt))).normalize(); this.axes(); }
       this.speed *= Math.exp(-dt * 3); this.pos.addScaledVector(this.f, this.speed * dt).addScaledVector(up, -Math.min(this.alt - gear(this.at), Math.max(0.004, (this.at.star ? Math.min((this.alt - gear(this.at)) * 0.45 + 2, 1.2e5) : this.alt * 0.9)) * dt));
       this.alt = altitude(this.pos); this.throttle = 0; this.heat *= 0.9; this.push = this.alt > gear(this.at) + 0.002 ? 0.75 : 0; // braking on its engines
       if (this.alt <= gear(this.at) + 0.0005) { this.landed = true; this.auto = null; this.speed = 0; }
@@ -96,7 +99,7 @@ export const Ship = {
     this.q.multiply(_q.setFromAxisAngle(_Y, yaw * rate * dt)).multiply(_q.setFromAxisAngle(_X, pitch * rate * 0.85 * dt));
     this.axes();
     if (sh && !this.auto && Math.abs(yaw) < 0.06 && Math.abs(pitch) < 0.06) { const to = this.shaftWay(sh, _a); if (to) { const a = Math.acos(clamp(this.f.dot(to), -1, 1)); if (a > 1e-4 && a < (sh.inside ? 1.5 : 0.6)) { _q.setFromUnitVectors(this.f, to); _q2.identity().slerp(_q, Math.min(1, dt * (sh.inside ? 1.6 : 0.8) / a)); this.q.premultiply(_q2).normalize(); this.axes(); } } }
-    if ((this.alt < Math.max(3000, w.R * 0.4) || this.auto === 'return') && !(sh && sh.inside)) { // keep the planet "down"
+    if ((this.alt < (w.belt ? 260 : Math.max(3000, w.R * 0.4)) || this.auto === 'return') && !(sh && sh.inside)) { // keep the planet "down"
       const level = _a.copy(up).addScaledVector(this.f, -up.dot(this.f));
       if (level.lengthSq() > 0.01) { level.normalize(); const roll = Math.atan2(_b.crossVectors(this.u, level).dot(this.f), this.u.dot(level)); this.q.premultiply(_q.setFromAxisAngle(this.f, roll * Math.min(1, 2.5 * dt))); }
     }
@@ -104,10 +107,12 @@ export const Ship = {
     this.bank += (yaw * 0.6 - this.bank) * Math.min(1, dt * 3); this.pitchVis += (pitch * 0.12 - this.pitchVis) * Math.min(1, dt * 3);
     // speed
     let top = this.vmax(Math.max(0, this.alt)), most = 1e9; const ice = !this.auto && w.rings ? Ice.by(this.pos) : null; this.ice = ice !== null && Math.abs(ice) < 6 && w.state.phase !== 'gone'; if (ice !== null) { top = Math.min(top, 0.5 + Math.abs(ice) * 0.35 + ice * ice * 0.002); if (this.speed > top * 3) this.speed += (top * 3 - this.speed) * Math.min(1, dt * 4); } // near the rings, height over the ice sets the pace
+    if (this.belt && !this.auto && this.alt > 60) { const k = Belt.thick(this.pos), near = Belt.room(this.pos), pace = (1.2 + Math.min(14, near * 0.22)) * (boost ? 2.2 : 1); top = top + (Math.min(top, pace) - top) * Math.min(1, k * 3); if (this.speed > top * 3) this.speed += (top * 3 - this.speed) * Math.min(1, dt * 4); } // among the rocks: the closer they are the slower
     if (sh && Math.abs(this.f.dot(sh.ax)) > 0.5) { top = Math.max(top, clamp(sh.len / (sh.core ? 12 : 20), 60, 550) * w.s); if (sh.core && this.f.dot(sh.ax) > 0) most = (Math.max(0, sh.c.s1 - 170 - sh.k) * 0.8 + 1) * w.s; } // through a shaft in about 20 s, 7 with boost; easing off above the core
     const target = Math.min(most, thr * top * (boost ? 3 : 1)); if (this.speed > most) this.speed = most;
     this.speed += (target - this.speed) * (1 - Math.exp(-dt * (target > this.speed ? 0.9 : 1.6)));
     this.pos.addScaledVector(this.f, this.speed * dt); if (this.ice) { const hit = Ice.bump(this.pos, 0.022); if (hit) { if (state.t - (this.hitT || -9) > 0.7) { this.struck = hit; this.speed *= 0.55; } this.hitT = state.t; } /* one knock, then it slides along */ }
+    if (this.belt) { const hit = Belt.bump(this.pos, 0.022); if (hit) { if (state.t - (this.hitT || -9) > 0.7) { this.struck = Math.min(0.3, hit); this.speed *= 0.45; } this.hitT = state.t; } }
     // ground: skim, and settle when slow
     if (sh && sh.inside) this.holdInShaft(sh, w);
     this.alt = altitude(this.pos);
@@ -125,15 +130,17 @@ export const Ship = {
   },
   /** the world the autopilot is making for, if it is flying between them */
   /** come out of a jump: over the sunlit side, with the world ahead and a little below */
-arrive(w, spot) {
+arrive(w, spot) { const sunDir = w.star || w.far ? sunNow : w.outw(w.sun, new V3()); // towards the sun from there, not from here
     if (spot === 'rings') { // among the ice, over the bright middle ring, on the sunlit side, with the planet off to one side
-      const o = _a.copy(sunDir).setZ(0).normalize().applyAxisAngle(_Z, 0.9), r = w.R * 1.80, along = _b.crossVectors(_Z, o).normalize(), ahead = _d.copy(along).addScaledVector(o, -2.0).addScaledVector(_Z, -0.05).normalize(); this.pos.copy(w.C).addScaledVector(o, r).addScaledVector(_Z, 2.4); this.q.setFromRotationMatrix(_m.lookAt(new V3(), ahead, _Z)); this.axes(); this.at = w; this.sh = null; this.auto = null; this.landed = false; this.throttle = 0.25; this.speed = 2; this.heat = this.glow = 0; this.alt = w.altitude(this.pos); this.lookX = this.lookY = 0; this.snapCamera(); return; }
-    const n = _a.copy(w.outw(w.from || w.home)).normalize().multiplyScalar(w.from ? 0.85 : 0.75).addScaledVector(sunDir, w.star || w.far ? 0 : w.from ? 0.45 : 0.75).normalize(), north = _c.set(0, 0, 1).addScaledVector(n, -n.z).normalize();
-    if (!w.from) n.addScaledVector(north, 0.18).normalize(), north.set(0, 0, 1).addScaledVector(n, -n.z).normalize(); // north is up, so the bands of a giant lie level
-    this.pos.copy(w.C).addScaledVector(n, w.R * (w.small ? 6.5 : w.far ? 1.12 : w.star ? 3.3 * Math.max(1, w.G) : w.rings ? 4.4 : 2.5)); const ahead = _d.copy(n).negate().addScaledVector(north, w.rings ? 0.10 : 0.24).normalize(); this.q.setFromRotationMatrix(_m.lookAt(new V3(), ahead, north)); this.axes(); this.at = w; this.sh = null; this.auto = null; this.landed = false; this.throttle = w.far ? 0.35 : 0; this.speed = w.far ? 9e4 : w.R * 0.16; this.heat = this.glow = 0; this.alt = w.altitude(this.pos); this.lookX = this.lookY = 0; this.snapCamera(); },
+      const n = w.pole, side = Math.sign(sunDir.dot(n)) || 1, o = _a.copy(sunDir).addScaledVector(n, -sunDir.dot(n)).normalize().applyAxisAngle(n, 0.9), r = w.R * 1.80, along = _b.crossVectors(n, o).normalize(), ahead = _d.copy(along).addScaledVector(o, -2.0).addScaledVector(n, -0.05 * side).normalize(); this.pos.copy(w.C).addScaledVector(o, r).addScaledVector(n, 2.4 * side); this.q.setFromRotationMatrix(_m.lookAt(new V3(), ahead, _c.copy(n).multiplyScalar(side))); this.axes(); this.at = w; this.sh = null; this.auto = null; this.landed = false; this.throttle = 0.25; this.speed = 2; this.heat = this.glow = 0; this.alt = w.altitude(this.pos); this.lookX = this.lookY = 0; this.snapCamera(); return; }
+    this.rock = null; Belt.leave(); if (spot === 'belt') { const n = w.outw(_a.copy(w.sun).applyAxisAngle(_Z, 1.15).normalize(), new V3()), along = new V3().crossVectors(w.pole, n).normalize(), ahead = _d.copy(along).addScaledVector(n, -0.55).normalize(); this.pos.copy(w.C).addScaledVector(n, w.R * 7).addScaledVector(along, -w.R * 3); this.q.setFromRotationMatrix(_m.lookAt(new V3(), ahead, w.pole)); this.axes(); this.at = w; this.sh = null; this.auto = null; this.landed = false; this.throttle = 0.35; this.speed = 1.5; this.heat = this.glow = 0; this.alt = w.altitude(this.pos); this.lookX = this.lookY = 0; this.snapCamera(); return; }
+    light(w); const n = _a.copy(w.star || w.far || w.small ? w.outw(w.from || w.home, _b) : w.home).normalize(), pole = w.pole, north = _c; if (w === EARTH) { n.multiplyScalar(0.75).addScaledVector(sunDir, 0.75).normalize(); n.z += 0.14; n.normalize(); }
+    else if (!w.star && !w.far && !w.small) { n.copy(w.sun).applyAxisAngle(_Z, w.gas ? 1.05 : 0.95); n.z = clamp(n.z * 0.7, -0.7, 0.7) + (w.rings ? 0.24 * (Math.sign(w.sun.z) || 1) : 0.14); w.outw(n.normalize(), n); } // over the lit side, a little round from noon
+    north.copy(pole).addScaledVector(n, -pole.dot(n)); if (north.lengthSq() < 1e-4) north.set(1, 0, 0).addScaledVector(n, -n.x); north.normalize(); // north is up, so the bands of a giant lie level
+    this.pos.copy(w.C).addScaledVector(n, w.R * (w.small ? 6.5 : w.far ? w.out || 1.12 : w.star ? 3.3 * Math.max(w.G0 || 1, w.G) : w.rings ? 4.4 : 2.5)); const ahead = _d.copy(n).negate().addScaledVector(north, w.rings ? 0.10 : 0.24).normalize(); this.q.setFromRotationMatrix(_m.lookAt(new V3(), ahead, north)); this.axes(); this.at = w; this.sh = null; this.auto = null; this.landed = false; this.throttle = w.far ? 0.35 : 0; this.speed = w.far ? w.pace || 9e4 : w.R * 0.16; this.heat = this.glow = 0; this.alt = w.altitude(this.pos); this.lookX = this.lookY = 0; this.snapCamera(); },
   /** turn towards a point, for the jump */
   turnTo(p, dt, rate = 2.2, clear = true) { const d = _a.copy(p).sub(this.pos).normalize(), rel = _b.copy(this.at.C).sub(this.pos), along = rel.dot(d); if (clear && along > 0 && rel.lengthSq() - along * along < (this.at.R * 1.02) ** 2) d.addScaledVector(rel.normalize(), -1.2).normalize(); const a = Math.acos(clamp(this.f.dot(d), -1, 1)); if (a > 1e-4) { if (a > 3.1) _q.setFromAxisAngle(this.u, 1); else _q.setFromUnitVectors(this.f, d); _q2.identity().slerp(_q, Math.min(1, dt * rate / a)); this.q.premultiply(_q2).normalize(); this.axes(); } return a; },
-  goal() { return WORLDS.find(w => w.name === this.auto); },
+  goal() { return this.auto ? WORLDS.find(w => w.name === this.auto) : undefined; },
   autopilot(up, dt) {
     const alt = this.alt, elev = Math.asin(clamp(this.f.dot(up), -1, 1)), sh = this.sh;
     if (sh && (sh.inside || sh.x < 60)) { // first get out of the hole, by the nearer end
@@ -193,9 +200,9 @@ arrive(w, spot) {
     }
     // sunlight on the hull: off in the planet's shadow
     const rel = _c.copy(this.pos).sub(w.C), b = rel.dot(sunDir), c = rel.lengthSq() - w.R * w.R, inShadow = b < 0 && b * b - c > 0 && w.state.phase !== 'gone' && !w.star && !w.far;
-    { const c = w.far ? FAR_LIGHT : Light.col, k = Math.max(c.x, c.y, c.z, 1e-4); sunLight.color.setRGB(c.x / k, c.y / k * 0.9, c.z / k * 0.78); sunLight.intensity += ((inShadow ? 0.05 : 3.2 * Math.min(k, 2.4) * (0.02 + 0.98 * sunShare(w, w.toLocal(this.pos, _e), w.sun))) - sunLight.intensity) * 0.1; }
+    { const c = w.far ? w.lamp || FAR_LIGHT : Light.col, k = Math.max(c.x, c.y, c.z, 1e-4); sunLight.color.setRGB(c.x / k, c.y / k * 0.9, c.z / k * 0.78); sunLight.intensity += ((inShadow ? 0.05 : 3.2 * Math.min(k, 2.4) * (0.02 + 0.98 * sunShare(w, w.toLocal(this.pos, _e), w.sun))) - sunLight.intensity) * 0.1; }
     sunLight.position.copy(holder.position).addScaledVector(sunDir, 10); sunLight.target.position.copy(holder.position);
-    fill.intensity = this.alt < 60 ? 0.9 : 0.35; fill.color.setHex(0x6f8fc0); fill.groundColor.setHex(0x20242c); if (w.far) { fill.intensity = 1.5; fill.color.setRGB(0.95, 0.42, 0.40); fill.groundColor.setRGB(0.20, 0.42, 0.50); } if (w.star && w.state.phase === 'alive') { const k = 1 - sstep(2e5, 4e6, this.alt); fill.intensity = 0.35 + 2.4 * k; fill.color.setRGB(0.44 + 0.5 * k, 0.56 - 0.2 * k, 0.75 - 0.65 * k); fill.groundColor.setRGB(0.13 + 0.85 * k, 0.14 + 0.2 * k, 0.17 - 0.1 * k); } if (Jump.on) { const g = Jump.glow; fill.intensity = 0.35 + 2.6 * g.k; fill.color.setRGB(0.3 + g.r, 0.3 + g.g, 0.3 + g.b); fill.groundColor.setRGB(g.r * 0.8, g.g * 0.8, g.b * 0.8); sunLight.intensity *= 1 - 0.9 * Math.min(1, g.k); } // in the tunnel its light is all there is
+    fill.intensity = this.alt < 60 ? 0.9 : 0.35; fill.color.setHex(0x6f8fc0); fill.groundColor.setHex(0x20242c); if (w.name === 'pulsar') { fill.intensity = 0.30 + 0.35 * w.beat; fill.color.setRGB(0.40, 0.45, 1); fill.groundColor.setRGB(0.18, 0.12, 0.35); } else if (w.far) { fill.intensity = 1.5; fill.color.setRGB(0.95, 0.42, 0.40); fill.groundColor.setRGB(0.20, 0.42, 0.50); } if (w.star && w.state.phase === 'alive') { const k = 1 - sstep(2e5, 4e6, this.alt); fill.intensity = 0.35 + 2.4 * k; fill.color.setRGB(0.44 + 0.5 * k, 0.56 - 0.2 * k, 0.75 - 0.65 * k); fill.groundColor.setRGB(0.13 + 0.85 * k, 0.14 + 0.2 * k, 0.17 - 0.1 * k); } if (Jump.on) { const g = Jump.glow; fill.intensity = 0.35 + 2.6 * g.k; fill.color.setRGB(0.3 + g.r, 0.3 + g.g, 0.3 + g.b); fill.groundColor.setRGB(g.r * 0.8, g.g * 0.8, g.b * 0.8); sunLight.intensity *= 1 - 0.9 * Math.min(1, g.k); } // in the tunnel its light is all there is
   },
   /** put the model where the ship is, relative to the camera (call after the camera has moved) */
   anchor() { holder.position.subVectors(this.pos, eye); holder.quaternion.copy(this.q); sunLight.position.copy(holder.position).addScaledVector(sunDir, 10); sunLight.target.position.copy(holder.position); },
@@ -211,8 +218,10 @@ arrive(w, spot) {
   dash(dt, d) { if (pit.root.visible) pit.update(dt, d, this.face ? this.face.roll : 0, this.face ? this.face.pitch : 0); },
   setVisible(v) { holder.visible = v; },
   /** where am I? a short label for the HUD */
-  regime() { const a = this.alt, sh = this.sh; if (sh && sh.inside) return sh.core && sh.c.s1 - sh.k < 200 ? 'At the core' : 'In a shaft'; if (this.ice) return "In Saturn's rings"; if (this.at.far) return this.pos.distanceTo(this.at.C) < this.at.R * 0.42 ? 'In the heart of the nebula' : 'Inside the nebula'; if (this.at.star && this.at.state.phase !== 'alive') return this.at.state.phase === 'gone' ? 'Where the sun was' : 'Running from the sun'; if (this.at.star) return this.landed ? 'Floating over the sun' : a < 13000 ? 'Among the jets of the sun' : a < 2e5 ? 'Low over the sun' : a < 3e6 ? "In the sun's corona" : 'Deep space'; if (this.at !== EARTH) return this.landed ? (this.at.gas ? 'Floating over ' + this.at.title : 'Landed on ' + this.at.the) : a < 100 ? this.at.title + (this.at.air && a > 12 ? ', in the haze' : ', low pass') : a < this.at.R * 3.6 ? this.at.title + ' orbit' : 'Deep space'; return this.landed ? 'Landed' : a < 12 ? 'Troposphere' : a < 50 ? 'Stratosphere' : a < 100 ? 'Mesosphere' : a < 160 ? 'Kármán line' : a < 2000 ? 'Low orbit' : a < 36000 ? 'High orbit' : 'Deep space'; }
+  regime() { const a = this.alt, sh = this.sh; if (sh && sh.inside) return sh.core && sh.c.s1 - sh.k < 200 ? 'At the core' : 'In a shaft'; if (this.ice) return "In Saturn's rings"; if (this.auto === 'rock') return 'Autopilot: landing on a rock'; if (this.rock) return 'Riding an asteroid'; if (this.belt && Belt.thick(this.pos) > 0.3) return 'In the asteroid belt'; if (this.at.name === 'pulsar') return a < 40 ? 'Skimming a dead star' : a < 6000 ? 'Among the field lines' : 'In the wind of the pulsar'; if (this.at.far) return this.pos.distanceTo(this.at.C) < this.at.R * 0.42 ? 'In the heart of the nebula' : 'Inside the nebula'; if (this.at.star && this.at.state.phase !== 'alive') return this.at.state.phase === 'gone' ? 'Where ' + this.at.the + ' was' : 'Running from ' + this.at.the; if (this.at.star) { const n = this.at.the, k = Math.max(0.05, this.at.G); return this.landed ? 'Floating over ' + n : a < 13000 ? 'Among the jets of ' + n : a < 2e5 * k ? 'Low over ' + n : a < 3e6 * k ? 'In the corona of ' + n : 'Deep space'; } if (this.at !== EARTH) return this.landed ? (this.at.gas ? 'Floating over ' + this.at.title : 'Landed on ' + this.at.the) : a < 100 ? this.at.title + (this.at.air && a > 12 ? ', in the haze' : ', low pass') : a < this.at.R * 3.6 ? this.at.title + ' orbit' : 'Deep space'; return this.landed ? 'Landed' : a < 12 ? 'Troposphere' : a < 50 ? 'Stratosphere' : a < 100 ? 'Mesosphere' : a < 160 ? 'Kármán line' : a < 2000 ? 'Low orbit' : a < 36000 ? 'High orbit' : 'Deep space'; }
 };
+/** where to land: somewhere in daylight. The Earth keeps New York, whatever the hour; the others have a few places worth seeing, and if none of them has the sun up, a spot that does */
+function light(w) { if (w === EARTH || w.star || w.far || w.small) return; let best = null, bh = 0.22; for (const p of w.pads) { const h = Math.min(0.8, p.dot(w.sun)); if (h > bh) { bh = h; best = p; } } if (w.sys && w.awake && !w.gas) { let bl = null, bs = -9; for (let i = 0; i < 90; i++) { const d = _e.randomDirection(), h = d.dot(w.sun); if (h < 0.35 || Math.abs(d.z) > 0.75 || w.ground.isSea(d)) continue; const s = -Math.abs(h - 0.65) - (w.ground.isSea(_d.copy(d).addScaledVector(_c.randomDirection(), 0.01).normalize()) ? 0 : 0.2); if (s > bs) { bs = s; bl = d.clone(); } } if (bl) { w.home.copy(bl); return; } } if (best && !w.sys) w.home.copy(best); else { w.home.copy(w.sun).applyAxisAngle(_Z, 0.75); w.home.z = clamp(w.home.z, -0.8, 0.8); w.home.normalize(); } }
 const NOSE_TURN = Math.PI; // set after checking which way the model's nose points
 const GEAR = 0.006, gear = w => (w.floor || GEAR); // over a giant there is nothing to stand on: the ship floats this high above its clouds
 const FAR_LIGHT = new V3(0.62, 0.74, 1);

@@ -7,7 +7,7 @@ import { WORLDS, EARTH, up } from './worlds.js';
 import { W } from './weather.js';
 const KEYS = ['air', 'cloud', 'sea', 'ice', 'life'], NOSEA = -1e4, lerp = (a, b, t) => a + (b - a) * t;
 export const can = w => !w.gas && !w.small && !w.star && !w.far;
-const born = w => (w === EARTH ? { air: 1, cloud: 1, sea: 0, ice: 0, life: 0 } : w.name === 'mars' ? { air: 0.12, cloud: 0, sea: 0, ice: 0, life: 0 } : w.name === 'venus' ? { air: 1, cloud: 1, sea: 0, ice: 0, life: 0 } : { air: 0, cloud: 0, sea: 0, ice: 0, life: 0 });
+const born = w => (w.born ? { ...w.born } : w === EARTH ? { air: 1, cloud: 1, sea: 0, ice: 0, life: 0 } : w.name === 'mars' ? { air: 0.12, cloud: 0, sea: 0, ice: 0, life: 0 } : w.name === 'venus' ? { air: 1, cloud: 1, sea: 0, ice: 0, life: 0 } : { air: 0, cloud: 0, sea: 0, ice: 0, life: 0 });
 for (const w of WORLDS) if (can(w)) { w.terra = born(w); w.want = born(w); w.air0 = w.air ? { ...w.air } : null; w.airK = 1; }
 /** what a full, Earth-like air is in this world's own units (they shrink with the world) */
 const good = w => { const H = Math.min(15, 8 / w.s), q = 8 / H; return { R: [5.8e-3 * q, 13.5e-3 * q, 33.1e-3 * q], M: [4.0e-3 * q, 4.0e-3 * q, 4.0e-3 * q], Mc: [1, 1, 1], H: [H, H * 0.15], ms: [0.055, 0.085, 0.14] }; };
@@ -22,8 +22,8 @@ export function update(dt, here, onRise) {
   for (const w of up()) { if (!w.terra || !w.ground.setSea) continue; const T = w.terra, G = w.want; let moved = false;
     for (const k of KEYS) { let g = G[k]; if (cold > 0) { if (k === 'ice') g = Math.max(g, cold); if (k === 'life') g *= 1 - cold; if (k === 'cloud') g *= 1 - 0.8 * cold; } const d = g - T[k]; if (!d) continue; moved = true; const v = (k === 'air' || k === 'cloud' ? 0.14 : k === 'life' ? 0.075 : 0.085) * dt * (w === EARTH && k === 'ice' && cold > 0 ? 0.4 : 1); T[k] = Math.abs(d) <= v ? g : T[k] + Math.sign(d) * v; }
     if (moved || w.fresh !== T.sea) { w.fresh = T.sea;
-      const u = w.ground.U.uTe.value, lv = level(w, T.sea); u.set(lv, T.ice, T.life, w === EARTH ? 1 : clamp((T.air - (w.air0 ? 0.12 : 0)) / 0.88, 0, 1)); w.wet = lv > NOSEA;
-      if (w !== EARTH) breathe(w, u.w); else w.airK = T.air; }
+      const u = w.ground.U.uTe.value, lv = level(w, T.sea); u.set(lv, T.ice, T.life, w === EARTH ? 1 : w.name === 'venus' ? clamp(Math.max(T.life * 1.1, T.sea * 1.5), 0, 1) /* its own air is thick from the start: it clears as the world comes to life */ : clamp((T.air - (w.air0 ? 0.12 : 0)) / 0.88, 0, 1)); w.wet = lv > NOSEA;
+      if (w !== EARTH) breathe(w, u.w); if (w === EARTH || w.name === 'venus') w.airK = T.air; }
     const u = w.ground.U.uTe.value, b = w.ground.sea; if (w.state.phase === 'alive' && Math.abs(u.x - b) > (T.sea === G.sea || u.x < -9e3 ? 1e-4 : 0.16) && (!w.ground.stats.building || w !== here || u.x < -9e3)) { w.ground.setSea(u.x); onRise(w); } } // the ground is remade as the water climbs, one step at a time
   const v = here.air ? here : EARTH; W.uCov.value = v.terra ? v.terra.cloud : 1; }
 /** the air of a world that was not born with an Earth-like one. k: 0 as it was, 1 like the Earth's */

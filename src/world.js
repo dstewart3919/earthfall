@@ -2,11 +2,12 @@
 // Everything is drawn relative to the camera (`eye`), so the planet stays precise at ground level.
 import * as THREE from 'three';
 import { R, clamp } from './num.js';
+import * as Orb from './orbits.js';
 export { R, clamp };
 
 export const ATMO_TOP = 100; // height of the atmosphere shell
 export const SUN_DIST = 1.5e6; // from afar it is drawn at this easy distance (worlds.js: placeSun)
-export const SUN_KM = 695700, AU = 1.496e8; // the sun's true radius, and how far off it is
+export const SUN_KM = 695700, AU = Orb.AU; // the sun's true radius, and how far off it is
 export { HEIGHT_EXAG } from './num.js'; // vertical exaggeration of terrain
 export const HOME = { lat: 40.7812, lon: -73.9665 }; // Central Park, New York
 export const MOBILE = matchMedia('(pointer:coarse)').matches || innerWidth < 720;
@@ -23,7 +24,9 @@ export const state = {
   phase: 'alive', // 'alive' | 'cracking' | 'gone'
   crack: 0, // 0..1 glowing cracks
   atmoK: 1, // atmosphere strength (fades when the planet is destroyed)
-  shake: 0
+  shake: 0,
+  look: new V3(0, 0, -1), zoom: 1, // the telescope (scope.js): how many times closer everything looks
+  big: (() => { try { return localStorage.getItem('earthfall-sky') === 'big'; } catch (e) { return false; } })() // the sun, Moon and planets drawn larger than life in the sky, as they were before v46
 };
 
 export function llToDir(latDeg, lonDeg, out = new V3()) {
@@ -34,16 +37,8 @@ export const lerp = (a, b, t) => a + (b - a) * t;
 export const sstep = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
 export const rand = (a = 0, b = 1) => a + Math.random() * (b - a);
 
-// sun sits about 28 degrees above the home horizon, to the west: late-afternoon light
-{
-  const up = llToDir(HOME.lat, HOME.lon), north = new V3(0, 0, 1);
-  const east = new V3().crossVectors(north, up).normalize();
-  const el = (28 * Math.PI) / 180;
-  sunDir.copy(up).multiplyScalar(Math.sin(el)).addScaledVector(east, -Math.cos(el) * 0.94)
-    .addScaledVector(new V3().crossVectors(up, east), -Math.cos(el) * 0.34).normalize();
-  sunPos.copy(sunDir).multiplyScalar(SUN_DIST);
-}
-export const SUN_AT = sunDir.clone().multiplyScalar(AU); // where it truly is
+/** where the sun truly is (orbits.js): the date is today's, the time of day two in the afternoon in New York. clock.js moves it on */
+export const SUN_AT = new V3(); { const e = Orb.around('earth', Orb.START, {}); SUN_AT.set(-e.x, -e.y, -e.z).applyAxisAngle(new V3(0, 0, 1), -Orb.turn(Orb.START)); sunDir.copy(SUN_AT).normalize(); sunPos.copy(sunDir).multiplyScalar(SUN_DIST); }
 
 // three.js logarithmic depth, for hand-written shaders
 export const LOG_PARS_V = '#include <common>\n#include <logdepthbuf_pars_vertex>\n';
@@ -85,3 +80,5 @@ export const GLOW = { blending: THREE.CustomBlending, blendEquation: THREE.AddEq
 /** Beams and other hard light are drawn after the air and the clouds (post.js), or the haze would swallow them at the edge of the atmosphere.
     They sit on this layer, and look the ground's depth up themselves. */
 export const LATE = { LAYER: 5, U: { tSceneD: { value: null }, uSceneP: { value: new THREE.Vector3() } } }; // uSceneP: 1/width, 1/height, 1 while the late pass runs
+/** things that hang in space by the ship's world and must go with it when it moves and turns: each is called with (from, d, q), where the world's middle was, how far it went, and how it turned */
+export const movers = [];

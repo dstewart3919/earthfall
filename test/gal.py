@@ -1,0 +1,10 @@
+async def m(n,s=2.5,k=25):
+    for i in range(k): await ef(f"__ef.mapFrame({s/k})")
+    await pg.wait_for_timeout(60); await ef("__ef.mapFrame(0.001)"); await pg.screenshot(path='shots/'+n+'.png')
+await steps(3); await ef("__ef.warm||0"); await pg.wait_for_timeout(500)
+await ef("document.getElementById('bWorld').click()"); await steps(1); await shot('g0')
+await ef("document.getElementById('destMap').click()"); await m('g1',.4,6); await m('g2',9,60)
+await ef("document.querySelector('[data-s=\"14.2\"]').click()"); await m('g3',4)
+await ef("document.querySelector('[data-s=\"15.9\"]').click()"); await m('g4',4)
+await ef("document.querySelector('[data-s=\"18.0\"]').click()"); await m('g5',5)
+await ef("(()=>{const f=document.getElementById('mapFind');f.value='TRAPPIST-1';f.dispatchEvent(new Event('change'))})()"); await m('g6',4)

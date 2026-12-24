@@ -64,9 +64,8 @@ const camQ = new THREE.Quaternion();
 function cameraUpdate(camera) {
   orbit.pitch = clamp(orbit.pitch, -1.45, 1.45); orbit.dist = clamp(orbit.dist, R * 1.25, R * 12);
   const cp = Math.cos(orbit.pitch); _a.set(Math.cos(orbit.yaw) * cp, Math.sin(orbit.yaw) * cp, Math.sin(orbit.pitch)).multiplyScalar(orbit.dist);
-  B.setEye(_a); camera.quaternion.setFromRotationMatrix(_m.lookAt(_a, _b.set(0, 0, 0), _b.set(0, 0, 1))); camQ.copy(camera.quaternion); if (B.spin) camera.quaternion.premultiply(_sq.setFromAxisAngle(_b, B.spin));
+  B.setEye(_a); camera.quaternion.setFromRotationMatrix(_m.lookAt(_a, _b.set(0, 0, 0), _b.set(0, 0, 1))); camQ.copy(camera.quaternion); if (!B.first) camera.quaternion.premultiply(B.Q);
 }
-const _sq = new THREE.Quaternion();
 function startOrbitFrom(p) { const d = p.clone().normalize(); orbit.yaw = Math.atan2(d.y, d.x) + 0.5; orbit.pitch = clamp(Math.asin(d.z) * 0.6 + 0.15, -1, 1); orbit.dist = R * 3.4; }
 /** point on the Earth under a screen ray (unit direction), or null */
 const groundR = (x, y, z) => R + Earth.heightAt(x, y, z, 0.05);

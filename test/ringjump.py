@@ -9,7 +9,7 @@ n=0; await ef("(()=>{const S=__ef.Ship;S.pos.z=S.at.C.z;S.throttle=1;S.boost=tru
 for k in range(900):
     await steps(1,1/30)
     if await ef("__ef.state.shake")>.8: n+=1
-    if k%60==0: await ef("(()=>{const S=__ef.Ship;S.pos.z=S.at.C.z})()")
+    if k%60==0: await ef("(()=>{const S=__ef.Ship;const w=S.at,p=w.inw(S.pos.clone().sub(w.C));p.z=0;S.pos.copy(w.outw(p).add(w.C))})()")
 print('bumps',n); await ef("document.getElementById('bView').click()"); await steps(8); await shot('u2')
 await ef("__ef.go('jump',__ef.WORLDS[0])")
 for q in range(200):

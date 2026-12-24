@@ -426,7 +426,8 @@ function visit(n, eyeLen, eyeDirV) {
   // behind the horizon? (angle between patch and camera vs how far the camera can see)
   const ang = Math.acos(clamp(n.dir.dot(eyeDirV), -1, 1)), horizon = Math.acos(clamp((R - Deform.maxCut) / (eyeLen + 2), 0, 1)) + (Deform.maxCut > 1 ? Math.acos(1 - Deform.maxCut / R) : 0) + 0.035 + (n.width * 0.8) / R;
   const hidden = n.level > 1 && ang > horizon + 0.05;
-  const want = !hidden && n.level < MAX_LEVEL && d < n.width * (n.children ? SPLIT * 1.15 : SPLIT);
+  let near = d; if (zoomed > 1.3 && d > 1e-6) { const a = Math.acos(clamp(_a.subVectors(n.center, eye).dot(_fw) / d, -1, 1)); if (a < 0.95 / zoomed + n.width * 0.8 / d) near = d / zoomed; } /* in the telescope: finer, but only what it is pointed at */
+  const want = !hidden && n.level < MAX_LEVEL && near < n.width * (n.children ? SPLIT * 1.15 : SPLIT);
   if (want) {
     if (!n.children) { const h = n.size / 2; n.children = [new Node(n.face, n.level + 1, n.a, n.b, n), new Node(n.face, n.level + 1, n.a + h, n.b, n), new Node(n.face, n.level + 1, n.a, n.b + h, n), new Node(n.face, n.level + 1, n.a + h, n.b + h, n)]; }
     let ready = true;
@@ -436,17 +437,17 @@ function visit(n, eyeLen, eyeDirV) {
   } else if (n.children) { n.children.forEach(c => c.dispose()); n.children = null; }
   if (n.mesh) { n.mesh.visible = !hidden; n.mesh.position.subVectors(n.center, eye); n.mesh.updateMatrix(); n.mesh.matrixWorldNeedsUpdate = true; if (!hidden) stats.patches++; }
 }
-const _ed = new V3(), _mt = new THREE.Matrix4();
+let zoomed = 1; const _fw = new V3(), _ed = new V3(), _mt = new THREE.Matrix4();
 /** is the ground in view as fine as it should be? */
 const ready = () => !queue.length && !Jobs.busy;
 function update(budgetMs = 5) {
-  U.uTime.value = state.t; U.uCrack.value = state.crack; if (B.spin) TURN.setFromMatrix4(_mt.makeRotationZ(B.spin)); U.uFireOn.value = Fire.any ? 1 : 0;
+  U.uTime.value = state.t; U.uCrack.value = state.crack; if (!B.first) TURN.setFromMatrix4(_mt.makeRotationFromQuaternion(B.Q)); U.uFireOn.value = Fire.any ? 1 : 0;
   if (surface) return; // live tiles are drawing the ground
   group.visible = state.phase !== 'gone';
   if (!group.visible) return;
   stats.patches = 0; let came = 0;
   { const t0 = performance.now(); while (done.length && (sync || came < 2 || performance.now() - t0 < 2.5)) { const [n, p, job] = done.shift(); if (n.gone || n.job !== job) continue; n.job = 0; n.take(p); came++; } } // back from the worker: in before the walk, so the next level down is asked for straight away
-  const el = eye.length(); _ed.copy(eye).divideScalar(el);
+  const el = eye.length(); _ed.copy(eye).divideScalar(el); zoomed = state.zoom; if (zoomed > 1.3) B.inw(state.look, _fw);
   for (const r of roots) visit(r, el, _ed);
   // the most urgent missing patches first: from the worker if there is one, or here, within the time budget
   queue = queue.filter(n => !n.gone && (!n.parent || (n.parent.children && n.parent.children.includes(n))) && (!n.mesh || n.dirty));
@@ -550,11 +551,11 @@ function resetScars() { scarCtx.globalCompositeOperation = 'source-over'; scarCt
 
 /** the maps of a world without seas (cfg.maps; the Moon's if there are none given); the ground and rock atlases are the Earth's (cfg.share) */
 async function initMoon(onProgress, renderer) {
-  if (cfg.gas) { const t = await new THREE.TextureLoader().loadAsync(cfg.maps.color); t.wrapS = THREE.RepeatWrapping; t.anisotropy = 8; const black = new THREE.DataTexture(new Uint8Array(4), 1, 1); black.needsUpdate = true; U.tDay.value = squash(renderer, t, cfg.maps.key); U.tNight.value = U.tWater.value = U.tCity.value = U.tCloudMap.value = black; U.tGround.value = cfg.share().U.tGround.value; setMap(new Uint8Array(2), 1, 1); if (cfg.rings) await makeRings(); resetScars(); Fire.init(() => true); roots = FACES.map((_, f) => new Node(f, 0, -1, -1, null)); roots.forEach(r => r.build()); onProgress(); return; }
+  if (cfg.gas) { let t = null; if (!cfg.maps.painted) { t = await new THREE.TextureLoader().loadAsync(cfg.maps.color); t.wrapS = THREE.RepeatWrapping; t.anisotropy = 8; } const black = new THREE.DataTexture(new Uint8Array(4), 1, 1); black.needsUpdate = true; U.tDay.value = t ? squash(renderer, t, cfg.maps.key) : B.paint(renderer).day; U.tNight.value = U.tWater.value = U.tCity.value = U.tCloudMap.value = black; U.tGround.value = cfg.share().U.tGround.value; setMap(new Uint8Array(2), 1, 1); if (cfg.rings) await makeRings(); resetScars(); Fire.init(() => true); roots = FACES.map((_, f) => new Node(f, 0, -1, -1, null)); roots.forEach(r => r.build()); onProgress(); return; }
   const M = cfg.maps || { color: 'assets/moon_color.webp', elev: 'assets/moon_elev.png', key: 'moon' };
-  const L = new THREE.TextureLoader(), [day, im] = await Promise.all([L.loadAsync(M.color), loadImage(M.elev)]); day.wrapS = THREE.RepeatWrapping; day.anisotropy = 8;
-  const black = new THREE.DataTexture(new Uint8Array(4), 1, 1); black.needsUpdate = true; U.tDay.value = squash(renderer, day, M.key); U.tNight.value = U.tWater.value = U.tCity.value = black; U.tCloudMap.value = cfg.share().U.tCloudMap.value; U.tGround.value = cfg.share().U.tGround.value; if (cfg.air && cfg.air.shell) { const c = await L.loadAsync(cfg.air.shell.map); c.wrapS = THREE.RepeatWrapping; cfg.air.shell.tex = c; }
-  { const px = imagePixels(im), e = new Uint16Array(im.naturalWidth * im.naturalHeight); for (let i = 0; i < e.length; i++) e[i] = px[i * 4] * 256 + px[i * 4 + 1]; setMap(e, im.naturalWidth, im.naturalHeight); }
+  const L = new THREE.TextureLoader(), P = M.painted ? B.paint(renderer) : null, [day, im] = P ? [P.day, null] : await Promise.all([L.loadAsync(M.color), loadImage(M.elev)]); day.wrapS = THREE.RepeatWrapping; day.anisotropy = 8;
+  const black = new THREE.DataTexture(new Uint8Array(4), 1, 1); black.needsUpdate = true; U.tDay.value = P ? day : squash(renderer, day, M.key); U.tNight.value = U.tWater.value = U.tCity.value = black; U.tCloudMap.value = cfg.share().U.tCloudMap.value; U.tGround.value = cfg.share().U.tGround.value; if (cfg.air && cfg.air.shell) { const c = await L.loadAsync(cfg.air.shell.map); c.wrapS = THREE.RepeatWrapping; cfg.air.shell.tex = c; }
+  if (P) setMap(P.elev, P.w, P.h); else { const px = imagePixels(im), e = new Uint16Array(im.naturalWidth * im.naturalHeight); for (let i = 0; i < e.length; i++) e[i] = px[i * 4] * 256 + px[i * 4 + 1]; setMap(e, im.naturalWidth, im.naturalHeight); }
   resetScars(); Fire.init(() => true); roots = FACES.map((_, f) => new Node(f, 0, -1, -1, null)); roots.forEach(r => r.build()); onProgress();
 }
 /* rings: a flat sheet round the equator, lit through and through, dark where the planet's shadow falls. Close up it breaks into grains */
@@ -562,7 +563,7 @@ let extra = null;
 async function makeRings() { const r = cfg.rings, t = await new THREE.TextureLoader().loadAsync(r.map); t.generateMipmaps = false; t.minFilter = THREE.LinearFilter; U.tRing.value = t; const g = new THREE.RingGeometry(r.r0 * R, r.r1 * R, 180, 12);
   const m = new THREE.Mesh(g, new THREE.ShaderMaterial({ uniforms: { tRing: U.tRing, uSun: U.uSun, uEyeL: { value: eye }, tNz }, side: THREE.DoubleSide, transparent: true, depthWrite: false, vertexShader: LOG_PARS_V + `varying vec3 vP, vW; void main(){ vP=position; vec4 w=modelMatrix*vec4(position,1.0); vW=w.xyz; gl_Position=projectionMatrix*viewMatrix*w; ` + LOG_V + `}`,
     fragmentShader: LOG_PARS_F + NOISE_GLSL + `uniform sampler2D tRing; uniform vec3 uSun, uEyeL; varying vec3 vP, vW; void main(){ ` + LOG_F + ` float r=length(vP.xy)/${R}.0, x=(r-${r.r0.toFixed(4)})/${(r.r1 - r.r0).toFixed(4)}; vec4 c=texture2D(tRing,vec2(x,0.5)); float d=length(vP-uEyeL); c.a*=smoothstep(1.2,9.0,d); float fine=1.0-smoothstep(300.0,6000.0,d); if(fine>0.0) c.a*=mix(1.0,0.45+1.1*vno(vec3(r*9000.0,0.0,0.0))*(0.88+0.24*vno(vec3(vP.xy*0.09,2.0))),fine);
-      vec3 p=vP/${R}.0; float b=dot(p,uSun), sh=b<0.0 ? smoothstep(0.985,1.01,length(p-uSun*b)) : 1.0; float same=step(0.0,uEyeL.z*uSun.z), mu=dot(normalize(vW),uSun); vec3 k=pow(c.rgb*1.5,vec3(1.6)); gl_FragColor=vec4(k*(same>0.5 ? 1.15 : 0.55+0.5*(1.0-c.a))*(1.0+0.9*pow(max(mu,0.0),8.0))*(sh*0.985+0.015),clamp(c.a,0.0,1.0)*(1.0-0.0*sh)); }` }));
+      vec3 p=vP/${R}.0; float b=dot(p,uSun), sh=b<0.0 ? smoothstep(0.985,1.01,length(p-uSun*b)) : 1.0; float same=step(0.0,uEyeL.z*uSun.z), mu=dot(normalize(vP-uEyeL),uSun); vec3 k=pow(c.rgb*1.5,vec3(1.6)); gl_FragColor=vec4(k*(same>0.5 ? 1.15 : 0.55+0.5*(1.0-c.a))*(1.0+0.9*pow(max(mu,0.0),8.0))*(sh*0.985+0.015),clamp(c.a,0.0,1.0)*(1.0-0.0*sh)); }` }));
   m.frustumCulled = false; m.renderOrder = 4; extra = new THREE.Group(); extra.add(m); m.onBeforeRender = () => {}; extra.userData.place = () => { m.position.copy(eye).negate(); }; }
 async function init(onProgress, renderer) {
   if (cfg.airless) return initMoon(onProgress, renderer);
@@ -582,5 +583,7 @@ async function init(onProgress, renderer) {
 }
 /** water over the ground, up to this height (own units): every patch is remade, the nearest first */
 let seaAt = -1e4; function setSea(v) { seaAt = v; H.setSea(v); Jobs.sea(v); invalidate(eye.clone().normalize(), 4); }
-return { setSea, get sea() { return seaAt; }, natural: H.natural, init, ready, get extra() { return extra; }, Jobs, bed: H.bed, sampleGround, isSea, heightAt, setSurface, groundAt, altitude, U, GROUND_GLSL, group, stats, update, settle, invalidate, addTunnel, capTunnel, reachTunnel, setHeat, restore, scarAt, coolScars, resetScars };
+/** new maps for the same body (exo.js). Rebuild it afterwards */
+function remake(renderer) { const P = B.paint(renderer); U.tDay.value = P.day; if (!cfg.gas) { setMap(P.elev, P.w, P.h); api.levels = null; } }
+const api = { remake, setSea, get sea() { return seaAt; }, natural: H.natural, init, ready, get extra() { return extra; }, Jobs, bed: H.bed, sampleGround, isSea, heightAt, setSurface, groundAt, altitude, U, GROUND_GLSL, group, stats, update, settle, invalidate, addTunnel, capTunnel, reachTunnel, setHeat, restore, scarAt, coolScars, resetScars }; return api;
 }
