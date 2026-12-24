@@ -112,7 +112,7 @@ void main(){
   gl_FragColor=vec4(col,1.0+em);
 }`;
 const DOWN_FS = `uniform sampler2D t; uniform vec2 px; uniform float thr; varying vec2 vUv;
-void main(){ vec3 c=texture2D(t,vUv+px*vec2(-1,-1)).rgb+texture2D(t,vUv+px*vec2(1,-1)).rgb+texture2D(t,vUv+px*vec2(-1,1)).rgb+texture2D(t,vUv+px*vec2(1,1)).rgb; c*=0.25;
+void main(){ vec3 c=texture2D(t,vUv+px*vec2(-1,-1)).rgb+texture2D(t,vUv+px*vec2(1,-1)).rgb+texture2D(t,vUv+px*vec2(-1,1)).rgb+texture2D(t,vUv+px*vec2(1,1)).rgb; c*=0.25; if(!(c.r+c.g+c.b<1e6)) c=vec3(0.0);
   if(thr>0.0){ float l=max(c.r,max(c.g,c.b)); c*=smoothstep(thr,thr*2.5,l); c=min(c,vec3(10.0)); } gl_FragColor=vec4(c,1.0); }`;
 const UP_FS = `uniform sampler2D t, tAdd; uniform vec2 px; varying vec2 vUv;
 void main(){ vec3 c=texture2D(t,vUv+px*vec2(-1,-1)).rgb+texture2D(t,vUv+px*vec2(1,-1)).rgb+texture2D(t,vUv+px*vec2(-1,1)).rgb+texture2D(t,vUv+px*vec2(1,1)).rgb;

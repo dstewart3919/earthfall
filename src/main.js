@@ -55,7 +55,7 @@ function resize() {
   renderer.setPixelRatio(dpr); renderer.setSize(w, h, false); camera.aspect = w / h; camera.fov = fov = w < h ? 72 : 58; camera.updateProjectionMatrix();
   Post.resize(Math.max(2, Math.round(w * dpr)), Math.max(2, Math.round(h * dpr)));
 }
-addEventListener('resize', resize);
+addEventListener('resize', () => { if (MANUAL) resize(); else resized = true; }); // the browser's bars coming and going, or the phone turned: at the next frame
 
 /* ---------- controls ---------- */
 const keys = {};
@@ -182,13 +182,24 @@ Storms.events.thunder = d => Sound.boom(clamp(9 / d, 0.10, 0.6), 3.6, clamp(d / 
 Skyfall.events.bang = d => Sound.boom(clamp(26 / d, 0.08, 0.6), 3.4, 0.6, Math.min(6, d / 22));
 const _up = new V3(), _e2 = new V3(), _q = new THREE.Quaternion(), _e = new THREE.Euler();
 function render() { Post.render(world, front, camera, fx, here()); }
-let last = 0, slow = 0, fast = 0;
+/* Changing the resolution wipes the canvas, so it is only ever done at the start of a frame, right before the picture is drawn again. Done after drawing, it shows as one black frame. */
+let last = 0, resized = false;
+/* Resolution against frame rate on slow devices. Two things it must not do: go up and down for ever (each time going up fails, the next try waits twice as long), and blur the
+   picture for nothing: in low power mode a phone holds every page to 30 frames a second, and fewer pixels do not help. So after each step down it checks that the step paid off */
+const pace = { slow: 0, fast: 0, sum: 0, n: 0, wait: 400, since: 1e9, was: 0, limit: 0.03,
+  /** how long the last frame took, s. True: change size before the next one */
+  tick(dt) {
+    this.sum += dt; this.n++; this.since++; if (dt > this.limit) { this.slow++; this.fast = 0; } else { if (dt < 0.019) this.fast++; this.slow = Math.max(0, this.slow - 1); }
+    if (this.was && this.since === 32) { const now = this.sum / this.n, was = this.was; this.was = 0; if (was > 0.031 && was < 0.0365 && now > was * 0.94) { this.limit = 0.042; this.slow = 0; scale = Math.min(1, scale / 0.85); return true; } } // no quicker: it is held at 30. Take the pixels back
+    if (this.slow > 40 && scale > 0.55) { this.was = this.sum / this.n; if (this.since < 900) this.wait = Math.min(12000, this.wait * 2); scale *= 0.85; this.reset(); return true; }
+    if (this.fast > this.wait && scale < 1) { scale = Math.min(1, scale / 0.9); this.reset(); return true; }
+    if (this.n > 240) { this.sum *= 0.5; this.n *= 0.5; } return false; },
+  reset() { this.slow = this.fast = this.sum = this.n = this.since = 0; } };
 function frame(now) {
-  requestAnimationFrame(frame); const dt = Math.min(0.05, (now - last) / 1000 || 0.016); last = now;
+  requestAnimationFrame(frame); const raw = (now - last) / 1000 || 0.016, dt = Math.min(0.05, raw); last = now;
+  if (raw < 0.5 && pace.tick(raw)) resized = true; // a long gap is the page coming back, not a slow frame
+  if (resized) { resized = false; resize(); }
   step(dt); render();
-  // trade resolution for frame rate on slow devices
-  if (dt > 0.03) { slow++; fast = 0; } else if (dt < 0.019) { fast++; slow = Math.max(0, slow - 1); }
-  if (slow > 40 && scale > 0.55) { scale *= 0.85; slow = 0; resize(); } else if (fast > 400 && scale < 1) { scale = Math.min(1, scale / 0.9); fast = 0; resize(); }
 }
 
 /* Shaders for everything that comes later (lava, waves, blasts, the pieces of a broken world) are built in the first seconds of play: on
