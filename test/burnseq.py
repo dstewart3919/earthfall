@@ -1,0 +1,21 @@
+# the engines as you fly: the chase view at each throttle, turning, lighting up, cut off and cooling, parked, low at night. P prefix
+import os
+P=os.environ.get('P','q_')
+await ef("__ef.warm.then(()=>1)"); await steps(3); await ef("document.querySelectorAll('body>div').forEach(e=>e.style.visibility='hidden')")
+async def at(la,lo,h): await ef(f"(__ef.place({la},{lo},{h},__ef.WORLDS[0]),__ef.Ship.landed=false,__ef.Ship.speed=0,1)"); await steps(2,1/30); await ef("__ef.settle()")
+async def thr(k,boost=False,stick=None):
+    await ef(f"(__ef.Ship.throttle={k},1)")
+    if stick: await ef(f"(__ef.Ship.stick.x={stick[0]},__ef.Ship.stick.y={stick[1]},1)")
+    await ef(f"(__ef.Ship.boost={'true' if boost else 'false'},1)")
+S=lambda: ef("[__ef.Ship.burn.toFixed(2),__ef.Ship.speed.toFixed(2),__ef.Ship.throttle.toFixed(2),__ef.Ship.landed]")
+await at(20,-100,5); await steps(20,1/30); await shot(P+'0_air_off'); print(await S())
+await thr(0.4); await steps(25,1/30); await shot(P+'1_air_40'); await thr(1); await steps(12,1/30); await shot(P+'2_air_full')
+await at(20,-60,600); await thr(0.4); await steps(40,1/30); await shot(P+'3_space_40'); await thr(1); await steps(40,1/30); await shot(P+'4_space_full'); await thr(1,True); await steps(45,1/30); await shot(P+'5_space_boost'); await thr(1)
+await at(20,-60,600); await thr(1); await steps(30,1/30); await pg.keyboard.down('d'); await steps(25,1/30); await shot(P+'6_right'); print(await S()); await pg.keyboard.up('d')
+await at(20,-60,600); await thr(0); await steps(60,1/30); await ef("(__ef.Ship.throttle=0.5,1)")
+for i,n in enumerate((3,3,6)): await steps(n,1/30); await shot(P+f'7_light{i}')
+await thr(1); await steps(60,1/30); await ef("(__ef.Ship.throttle=0,1)")
+for i,n in enumerate((3,6,20,60,150)): await steps(n,1/30); await shot(P+f'8_cut{i}')
+print(await S())
+await at(30,150,1.2); await thr(0.6); await steps(20,1/30); await shot(P+'9_night_low')
+await ef("(__ef.Ship.reset(),1)"); await steps(10,1/30); await ef("__ef.settle()"); await shot(P+'9_parked'); print(await S())

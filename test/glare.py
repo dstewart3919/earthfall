@@ -1,7 +1,14 @@
-await steps(3); await ef("document.querySelectorAll('body>div').forEach(e=>e.style.visibility='hidden')"); await ef("__ef.raise(1)"); await ef("__ef.landfall(__ef.WORLDS[1])"); await steps(5); await ef("__ef.Clock.t+=14.7"); await steps(3); await ef("__ef.setMode('strike')"); await ef("__ef.look(__ef.WORLDS[1])"); await ef("(()=>{const w=__ef.WORLDS[1],d=w.toLocal(new __ef.V3(),new __ef.V3()).normalize(),o=w.end.orbit;o.yaw=Math.atan2(d.y,d.x)+.5;o.pitch=.15})()"); await steps(10); await ef("__ef.settle()"); await shot('j0')
-await ef("__ef.state.integ=0.0001"); await ef("__ef.WORLDS[0].end.impactAt(__ef.WORLDS[0].home,300,1)"); await steps(200,1/30); await ef("__ef.settle()"); await shot('j1'); await ef("window.GU=__ef.WORLDS[1].ground.U"); print(await ef("[GU.uLpC.value[2].toArray(),GU.uLpP.value[2].toArray(),__ef.WORLDS[0].state.crack]"))
-for i in range(60):
-    await steps(10,1/30); await pg.wait_for_timeout(20)
-    if await ef("__ef.state.phase")=='gone': break
-await steps(8,1/30); print(await ef("__ef.state.phase")); await shot('j2')
-await ef("__ef.setMode('flight')"); await steps(3); await ef("__ef.face(__ef.WORLDS[0].C)"); await steps(5,1/30); await shot('j3')
+import os
+exec(open('test/_qa.py').read(),globals().update(pg=pg,steps=steps,shot=shot,ef=ef) or globals())
+P=os.environ.get('P','g'); S="__ef.WORLDS[10]"
+await steps(3); await ef("document.querySelectorAll('body>div').forEach(e=>e.style.visibility='hidden')")
+await ef(f"(__ef.landfall({S},null),__ef.Ship.arrive({S}),1)"); await steps(10,1/30)
+async def at(alt,expr,n):
+    await ef(f"__ef.place(12,40,{alt},{S})"); await ef(f"(()=>{{const S=__ef.Ship,w={S},u=S.pos.clone().sub(w.C).normalize(),f=S.f.clone().addScaledVector(u,-S.f.dot(u)).normalize(),r=new __ef.V3().crossVectors(f,u);__ef.face(S.pos.clone(){expr});S.landed=false;S.throttle=0.2;S.snapCamera()}})()")
+    await steps(90,1/30); await r(n)
+await at(250000,".addScaledVector(f,900).addScaledVector(u,-150)",P+'0')   # along the surface: the star below
+await at(250000,".addScaledVector(u,-900)",P+'1')                           # straight at it
+await at(250000,".addScaledVector(u,900)",P+'2')                            # straight away: behind
+await at(250000,".addScaledVector(f,600).addScaledVector(r,700).addScaledVector(u,300)",P+'3')
+await at(620,".addScaledVector(f,900).addScaledVector(u,-260)",P+'4')
+print(await ef("JSON.stringify([__ef.Post.uF.uHot.value,__ef.Post.uF.uHotP.value.toArray(),__ef.Post.uF.uHotBack.value])"))

@@ -1,0 +1,10 @@
+exec(open('test/_qa.py').read(),globals().update(pg=pg,steps=steps,shot=shot,ef=ef) or globals())
+await strike(); await view('over',20,-100)
+await fire('cracker',20,-100); await run(16)
+await ef("__ef.setMode('flight')"); await ef("document.querySelectorAll('body>div').forEach(e=>e.style.visibility='hidden')")
+async def at(la,lo,alt,pitch,n):
+    await ef(f"__ef.place({la},{lo},{alt})"); await ef(f"__ef.face(__ef.here().C.clone().add(__ef.here().outw({D}(20,-99)).multiplyScalar(6371+__ef.here().groundAt({D}(20,-99)))))")
+    await ef(f"__ef.Ship.q.multiply(new __ef.THREE.Quaternion().setFromAxisAngle(new __ef.V3(1,0,0),{pitch}));__ef.Ship.snapCamera()")
+    for i in range(3): await steps(3,0.001); await ef("__ef.settle()")
+    await ef("(()=>{const U=__ef.here().ground.U;U.uFireOn.value=0})()"); await shot(n); print(await ef("JSON.stringify([__ef.here().ground.stats,__ef.Ship.alt])"))
+await at(20,-112,200,0,'e0'); await at(20,-112,40,-0.3,'e1'); await at(20,-112,8,-0.3,'e2'); await at(20,-118,60,-0.2,'e3')

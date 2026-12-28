@@ -1,0 +1,12 @@
+exec(open('test/_qa.py').read(),globals().update(pg=pg,steps=steps,shot=shot,ef=ef) or globals())
+await steps(3); await ef("document.querySelectorAll('body>div').forEach(e=>e.style.visibility='hidden')")
+i=await ef("__ef.WORLDS.findIndex(w=>w.name=='comet')"); await ef(f"__ef.raise({i})"); await ef(f"__ef.landfall(__ef.WORLDS[{i}],null)")
+for k in range(4): await steps(4,1/30); await ef("__ef.settle()"); await pg.wait_for_timeout(800)
+await r('k0'); print(await ef("[__ef.Ship.alt, __ef.here().R, __ef.here().ground.U.uSeam.value]"))
+async def at(v,dist,n):
+    await ef(f"(()=>{{const S=__ef.Ship,w=S.at;S.pos.copy(w.C).add(new __ef.V3({v[0]},{v[1]},{v[2]}).normalize().multiplyScalar(w.R*{dist}));__ef.face(w.C);S.speed=0;S.throttle=0}})()")
+    for k in range(3): await steps(3,1/30); await ef("__ef.settle()"); await pg.wait_for_timeout(500)
+    await r(n)
+b=await ef("__ef.Comet.dbg().back")
+await at((b[0]+0.3,b[1]+0.2,b[2]+0.25),16,'k3'); await at((b[0],b[1]+0.05,b[2]+0.08),5,'k5'); await at((b[0]*0.2+0.3,b[1]*0.2+0.9,b[2]*0.2+0.3),60,'k4')
+await ef("__ef.setMode('strike')"); await steps(6); await ef("document.querySelectorAll('body>div').forEach(e=>e.style.visibility='hidden')"); await steps(3,0.001); await ef("__ef.settle()"); await r('k7'); await pick('asteroid'); await tap(); await run(8); await r('k8'); print(await st())

@@ -1,0 +1,14 @@
+# a change to a world's own shaders tried on the spot: every material that holds the first text is drawn as it is and changed, taking turns.
+# V=world:km   B=name|[["old text","new text"],...];;name|...    (a regular expression if the text starts with re:)
+import os
+i,h,*la=os.environ['V'].split(':'); la=la[0] if la else '12'
+await steps(3); await ef("__ef.warm.then(()=>1)"); await ef(f"__ef.raise({i})"); await ef(f"(__ef.landfall(__ef.WORLDS[{i}],null),1)"); await steps(3,1/60)
+await ef(f"(()=>{{const W=__ef.WORLDS[{i}];let L=0,b=-9;for(let l=-180;l<180;l+=4){{__ef.place({la},l,{h},W);const u=__ef.Ship.pos.clone().sub(W.C).normalize(),s=(W.first?W.sun.clone():W.outw(W.sun.clone(),new __ef.V3()));const d=-Math.abs(u.dot(s)-0.6);if(d>b){{b=d;L=l}}}}__ef.place({la},L,{h},W);const S=__ef.Ship,u=S.pos.clone().sub(W.C).normalize();let f=new __ef.V3(0,0,1).cross(u).normalize().addScaledVector(u,-0.2).normalize();__ef.face(S.pos.clone().addScaledVector(f,900));S.landed=false;S.speed=0;S.throttle=0.4;S.snapCamera()}})()")
+await steps(1,1e-4); await ef("__ef.settle()"); await steps(8,1/30); await ef("__ef.settle()"); await ef("__ef.render()")
+AB="""((R,n)=>{const T=__ef.THREE,P=__ef.Post,r=__ef.renderer,g=r.getContext(),f=new Float32Array(4),M=new Map();const has=(s,a)=>a.startsWith('re:')?new RegExp(a.slice(3)).test(s):s.includes(a);
+__ef.world.traverseVisible(o=>{const m=o.material;if(m&&m.fragmentShader&&R.every(q=>has(m.fragmentShader,q[0]))){if(!M.has(m)){const c=m.clone();c.uniforms=m.uniforms;c.defines=m.defines;let s=c.fragmentShader;for(const [a,b] of R){if(!has(s,a))throw new Error('no '+a);s=s.replace(a.startsWith('re:')?new RegExp(a.slice(3)):a,()=>b)}c.fragmentShader=s;M.set(m,[c,[]])}M.get(m)[1].push(o)}});
+const sync=()=>{r.setRenderTarget(P.scene);g.readPixels(0,0,1,1,g.RGBA,g.FLOAT,f)};const go=k=>{for(const [m,[c,L]] of M)L.forEach(o=>o.material=k?c:m);r.setRenderTarget(P.scene);r.clear();sync();const s=performance.now();r.render(__ef.world,__ef.camera);sync();return performance.now()-s};
+if(!M.size)throw new Error('no such text');const px=k=>{go(k);const w=P.w,h=P.h,b=new Float32Array(w*h*4);g.readPixels(0,0,w,h,g.RGBA,g.FLOAT,b);return b};const a=px(0),b=px(1);let d=0,c=0;for(let i=0;i<a.length;i++){if(i%4==3)continue;const e=Math.abs(Math.sqrt(Math.max(0,Math.min(a[i],1)))-Math.sqrt(Math.max(0,Math.min(b[i],1))))*255;d+=e;if(e>12)c++}
+const A=[],B=[];for(let i=0;i<n;i++){A.push(go(0));B.push(go(1))}go(0);const med=x=>x.sort((p,q)=>p-q)[x.length>>1],ra=med(A.map((a,i)=>B[i]/a));return [M.size,+med(A).toFixed(1),'x',+ra.toFixed(3),'mean',+(d/a.length*4/3).toFixed(3),'over12 %',+(c/a.length*400/3).toFixed(3)]})"""
+for l in os.environ['B'].split(';;'):
+    n,c=l.split('|',1); print(n.strip(), await ef(f"{AB}({c},{os.environ.get('N','13')})"))

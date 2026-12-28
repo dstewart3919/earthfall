@@ -2,34 +2,42 @@
 
 **Live:** https://dstewart3919.github.io/earthfall/
 
-Hosting: GitHub Pages from `main` / root. The empty `.nojekyll` makes Pages serve the files as-is. All asset paths are relative, so it works under `/earthfall/`.
+Take off in the Obsidian Dagger, climb through the clouds into orbit, and go on: to the Moon, the planets, the sun, other
+stars, a black hole, out to the whole galaxy. In strike view, break any of it. One simulation at every scale: the planet
+you walk away from is the planet that cracks.
 
+## Run it
 
-Take off in the Obsidian Dagger, climb through the clouds into orbit, visit the sun, fly back and land.
-Switch to destroy mode and blow the Earth up. A companion to Worldshatter.
+Serve the folder (`python3 -m http.server`) and open `index.html`. three.js r170 comes from a CDN through the import map.
+The page runs the packed code in `pack/`; add `?code=plain` to run `src/` as it is.
 
-Plain ES modules, no build step. three.js r170 loads from a CDN through the import map in `index.html`.
-Serve the folder (`python3 -m http.server`) and open `index.html`.
+## Where things are
 
-## What is in it
-
-| File | What it does |
+| Folder | What is in it |
 | --- | --- |
-| `src/world.js` | Units (km), constants, shared state. Everything is drawn relative to the camera so it stays precise from the ground to the sun. |
-| `src/earth.js` | The planet: a cube-sphere quadtree of terrain patches that refines down to 10 m cells. Heights from a NASA elevation map plus ridged fractal detail; colour from NASA Blue Marble; close-up ground materials from the parallax texture tool. Also the scar map and the crack shader used when the planet is destroyed. |
-| `src/post.js` | Atmosphere (Rayleigh + Mie single scattering, depth-aware) and a marched cloud layer in one pass; bloom; volumetric light rays; lens flare; tone mapping. |
-| `src/light.js` | How much sunlight reaches a place: eclipse shadows, the colour of a dying sun, the dark after it. |
-| `src/clock.js` | Time: speeds, next eclipse, sunrise, noon, midnight. Turns the sky, moves the Moon. |
-| `src/terra.js` | Terraforming: air, clouds, sea, ice and life on any rocky world. |
-| `src/star.js` | Weapons on the sun, and its death. |
-| `src/nebula.js` | Gas drawn as a volume: the nebula, and the sun's wreck. |
-| `src/sun.js` | The sun at its true size: each pixel finds the ball by itself. Granules with marched depth, threads, sunspots, jets, corona, loops and flares. Nothing scrolls; patterns baked by `tools/make_sun.py` dissolve from one placement to the next. |
-| `src/ship.js` | The Obsidian Dagger (model from rig-motion-lab), flight model, launch / return / land autopilots, chase camera, engine and re-entry glow. |
-| `src/deform.js` | The one record of what has been done to the ground: analytic craters and bores. The terrain, the ship's collision and the shader all read it, so damage is the same from orbit and from the surface. |
-| `src/destroy.js` | Weapons (meteor, asteroid, laser, planet cracker) acting on that record, the strike (orbit) camera, and the end: cracks, a fireball blast and rock-smasher shards. |
-| `src/vendor/rock-smasher/` | Voronoi fracture from github.com/dstewart3919/rock-smasher, unmodified. |
-| `src/tiles.js` | Live map streaming (see below). |
-| `test/` | Headless-Chrome scenarios: `python3 test/run.py test/final.py`. `LIVE=1` lets the page reach the map servers. |
+| `src/` | The source: plain ES modules, sorted by what they are about. **[src/README.md](src/README.md) lists every file.** |
+| `src/engine/settings.js` | Every switch in one place, with the older looks they bring back. |
+| `src/vendor/` | Voronoi fracture and rocks from [rock-smasher](https://github.com/dstewart3919/rock-smasher), unchanged. |
+| `pack/` | Made from `src/` by `tools/pack.mjs`. Do not edit. |
+| `assets/` | Maps, textures, the ship. |
+| `test/` | Scenarios played in headless Chrome. [test/README.md](test/README.md) says what each group is for. |
+| `tools/` | `pack` (before every release), `tidy` (layout of the code), `map` (writes src/README.md), and the makers of the baked maps. |
+
+## Changing something
+
+1. Edit `src/`.
+2. `npm run tidy`, and `npm run map` if you added a file (first line of the file: what it is for).
+3. `python3 test/run.py <scenario>` for what you touched.
+4. Raise `V` in `sw.js`, then `npm run pack`.
+
+Rules that keep it working:
+
+- The number of lights never changes while it runs, or every shader is built again.
+- A world's own numbers go into uniforms, never into shader text, so that worlds of a kind share one shader.
+- `resize()` only at the start of a frame, never after `render()`.
+- Shader text that is patched goes through `swap()` (engine/world.js), which stops if the patch finds nothing.
+- The sun's shape is summed twice, in its shader (`hS`) and in `heightAt`: change both. The same for giants (`gasH`).
+- Nothing made in `makeDestroy` may read a world's height map: worlds are prepared before their maps are in.
 
 ## Live maps
 

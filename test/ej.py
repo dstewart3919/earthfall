@@ -1,0 +1,5 @@
+exec(open('test/_qa.py').read(),globals().update(pg=pg,steps=steps,shot=shot,ef=ef) or globals())
+await strike(1); await ef("(()=>{const s=__ef.here().sun;window.__la=Math.asin(s.z)*57.3;window.__lo=Math.atan2(s.y,s.x)*57.3+20})()"); la=await ef("__la"); lo=await ef("__lo")
+await view('over',la,lo); await pick('asteroid'); await tap(); await run(30); await view('over',la,lo,'j7'); await view('near',la,lo,'j8'); print(await st())
+await ef("__ef.setMode('flight')"); await strike(2); await ef("(()=>{const s=__ef.here().sun;window.__la=Math.asin(s.z)*57.3;window.__lo=Math.atan2(s.y,s.x)*57.3+20})()"); la=await ef("__la"); lo=await ef("__lo")
+await view('over',la,lo); await pick('asteroid'); await tap(); await run(30); await view('over',la,lo,'j9'); await view('near',la,lo,'j10'); print(await st())

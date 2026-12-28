@@ -1,0 +1,5 @@
+exec(open('test/_qa.py').read(),globals().update(pg=pg,steps=steps,shot=shot,ef=ef) or globals())
+await strike(2); await ef("(()=>{const s=__ef.here().sun;window.__la=Math.asin(s.z)*57.3;window.__lo=Math.atan2(s.y,s.x)*57.3+20})()"); la=await ef("__la"); lo=await ef("__lo")
+await view('over',la,lo); print('before',await st()); await pick('asteroid'); await tap(); await run(12); await view('near',la,lo)
+G="__ef.here().ground.U"; await ef(f"{G}.uFireOn.value=0;{G}.uLvN.value=0"); await shot('j10')
+print(await ef("(()=>{const L=__ef.here().Deform.list,h=L.reduce((a,c)=>c.r>a.r&&!c.soft?c:a,L[0]);return JSON.stringify([L.length,[h.r,h.depth],L.filter(c=>!c.soft).slice(0,400).map(c=>[Math.round(c.r),Math.round(c.depth),+(Math.acos(Math.min(1,c.x*h.x+c.y*h.y+c.z*h.z))/h.a).toFixed(1)]).filter(a=>a[2]>1.2).slice(0,40),L.filter(c=>c.soft).length])})()"))

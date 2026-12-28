@@ -1,0 +1,7 @@
+/* the draw calls, each waited for and named after what it draws (used by bench.py and tour.py, on the build with timers) */
+(()=>{const r=__ef.renderer,g=r.getContext(),T=__T,t=g.createTexture(),f=g.createFramebuffer(),px=new Uint8Array(4),old=g.getParameter(g.TEXTURE_BINDING_2D),of=g.getParameter(g.FRAMEBUFFER_BINDING);
+g.bindTexture(g.TEXTURE_2D,t);g.texImage2D(g.TEXTURE_2D,0,g.RGBA8,1,1,0,g.RGBA,g.UNSIGNED_BYTE,null);g.bindTexture(g.TEXTURE_2D,old);g.bindFramebuffer(g.FRAMEBUFFER,f);g.framebufferTexture2D(g.FRAMEBUFFER,g.COLOR_ATTACHMENT0,g.TEXTURE_2D,t,0);g.bindFramebuffer(g.FRAMEBUFFER,of);
+const wait=()=>{const b=g.getParameter(g.READ_FRAMEBUFFER_BINDING);g.bindFramebuffer(g.READ_FRAMEBUFFER,f);g.readPixels(0,0,1,1,g.RGBA,g.UNSIGNED_BYTE,px);g.bindFramebuffer(g.READ_FRAMEBUFFER,b)};
+const P=__ef.Post,name=new Map([[__ef.world,'the worlds'],[__ef.front,'the ship']]);for(const o of [P,P.vol])for(const k in o){if(o[k]&&o[k].isMaterial)name.set(o[k],'pass '+k);else if(k==='final'||k==='atmo')for(const j in o[k])name.set(o[k][j],'pass '+k)}for(const k in __ef.Mach)if(__ef.Mach[k]&&__ef.Mach[k].isScene)name.set(__ef.Mach[k],'mach '+k);
+const real=r.render.bind(r),ids={};r.render=(s,c)=>{const m=s.children[0]&&s.children[0].material,w=name.get(s)||name.get(m)||T.top();if(!T.busy){const i=ids[w]??=T.id('picture <- '+w),k=T.a(i);try{real(s,c);wait()}finally{T.b(i,k)}}else real(s,c)};
+window.__bench=(n,dt)=>{wait();T.begin();for(let i=0;i<n;i++){__ef.step(1,dt);__ef.render()}wait();return JSON.stringify(T.end())};return 1})()

@@ -1,0 +1,6 @@
+await steps(3); print('first', await ef("typeof __ef"))
+print(await ef("navigator.serviceWorker.ready.then(r=>!!r.active)"))
+await pg.wait_for_timeout(1500); await pg.reload(); await pg.wait_for_function("window.__ef&&window.__ef.warm",timeout=120000); await pg.wait_for_timeout(1000)
+print('cached', await ef("caches.keys().then(async k=>{const c=await caches.open(k[0]);return [k,(await c.keys()).length]})"))
+await pg.context.set_offline(True); await pg.reload(); await pg.wait_for_function("window.__ef&&window.__ef.warm",timeout=120000)
+await ef("__ef.warm.then(()=>1)"); await ef("__ef.render()"); await shot('off0'); print('offline start ok', await ef("[__ef.here().name, !!__ef.here().ground.U.tDay.value]"))

@@ -1,0 +1,2 @@
+await steps(3); await ef("(__ef.place(30,-90,60),__ef.Ship.landed=false,1)"); await steps(6,1/30); await ef("__ef.settle()"); await shot('bt0'); await ef("document.documentElement.classList.add('frost')"); await shot('bt1')
+print('workers', await ef("performance.getEntriesByType('resource').filter(e=>/worker/.test(e.name)).map(e=>e.name.split('/').slice(-2).join('/')).join(' ')"), 'patches', await ef("__ef.WORLDS[0].ground.stats.patches"))

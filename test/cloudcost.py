@@ -1,0 +1,5 @@
+await steps(3)
+await ef("""(()=>{window.__p=async(n)=>{const r=__ef.renderer,gl=r.getContext(),pf=new Float32Array(4),px=new Uint8Array(4),o=r.render,S={};for(let k=0;k<n+1;k++){r.render=function(s,c){const t=this.getRenderTarget(),sync=()=>t?gl.readPixels(0,0,1,1,gl.RGBA,gl.FLOAT,pf):gl.readPixels(0,0,1,1,gl.RGBA,gl.UNSIGNED_BYTE,px);sync();const a=performance.now();o.call(this,s,c);sync();if(k){const q=s.children.length>15?'world':s.children.length>5?'ship':t&&t.width==256&&t.height==256?'field':(s.children[0]&&s.children[0].material===__ef.Post.atmo?'air':s.children[0]&&s.children[0].material===__ef.Post.cloud?'clouds':'rest');S[q]=(S[q]||0)+(performance.now()-a)/n}};__ef.render()}r.render=o;for(const k in S)S[k]=+S[k].toFixed(1);return S}})()""")
+import sys
+for v,(a,b,h) in {'low':(46,8,6),'30 km':(46,8,30),'200':(10,20,200),'orbit':(30,10,900),'high':(0,0,5000)}.items():
+    await ef(f"(__ef.place({a},{b},{h}),__ef.Ship.landed=false,__ef.Ship.speed=0,1)"); await steps(4); await ef("__ef.settle()"); await ef("__ef.render()"); print(v,await ef("__p(6)"),'field reach',await ef("__ef.Post.uA.uWfR?__ef.Post.uA.uWfR.value:0"))

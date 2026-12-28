@@ -1,0 +1,3 @@
+await steps(3)
+print(await ef("""(()=>{const o=[];__ef.Ship.model.traverse(m=>{if(m.isMesh){const a=m.material,g=m.geometry;o.push({side:a.side,maps:['map','normalMap','roughnessMap','metalnessMap','emissiveMap','aoMap','envMap'].filter(k=>a[k]).map(k=>k+':'+(a[k].image?.width||'?')),flat:a.flatShading,attrs:Object.keys(g.attributes).map(k=>k+':'+g.attributes[k].array.constructor.name),n:g.attributes.position.count,idx:g.index.count})}});return JSON.stringify(o)})()"""))
+print(await ef("(()=>{const l=[];__ef.front.traverseVisible(o=>{if(o.isLight)l.push(o.type+':'+o.intensity)});return JSON.stringify(l)})()"))

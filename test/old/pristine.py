@@ -1,0 +1,2 @@
+await ef("__ef.warm.then(()=>1)"); await steps(3)
+print(await ef("""JSON.stringify((()=>{const w=__ef.here(),U=w.ground.U,o={list:w.Deform.list.length,tun:w.Deform.tunnels.length,cut:!!w.cut};for(const k of ['uScar','uFireOn','uCrack','uHeave','uFlat','uIceN','uLvN','uWvN','uBoN','uSeaOn','uPeel','uN1','uGsN'])o[k]=U[k]&&U[k].value;for(const k of ['uFrost','uBurnt','uBulge','uVac','uTe'])o[k]=U[k].value.toArray();return o})())"""))

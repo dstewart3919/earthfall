@@ -1,0 +1,5 @@
+exec(open('test/_qa.py').read(),globals().update(pg=pg,steps=steps,shot=shot,ef=ef) or globals())
+await strike(); await view('over',5,-150); await pick('burnsky'); await tap(); await run(12); await view('near',5,-150,'g0'); await view('close',5,-150,'g1')
+await rebuild(); await view('over',5,-150); await pick('asteroid'); await tap(); await run(5); await view('near',5,-150,'g2'); await run(12); await view('near',5,-150,'g3'); await view('close',5,-150,'g4'); await run(20); await view('near',5,-150,'g5')
+await rebuild(); await view('over',20,-100); await pick('asteroid'); await tap(); await run(12); await view('near',20,-100,'g6'); await view('close',20,-98,'g7')
+await rebuild(); await view('over',20,-100); await pick('moon'); await tap(); await run(14); await view('over',20,-100,'g8'); await view('rim',20,-100,'g9')

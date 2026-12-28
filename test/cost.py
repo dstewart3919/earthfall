@@ -1,5 +1,10 @@
-D="(function(lat,lon){return new __ef.V3(Math.cos(lat*Math.PI/180)*Math.cos(lon*Math.PI/180),Math.cos(lat*Math.PI/180)*Math.sin(lon*Math.PI/180),Math.sin(lat*Math.PI/180))})"
-T="(function(){const g=document.querySelector('canvas').getContext('webgl2'),p=new Uint8Array(4);const t=performance.now();for(let i=0;i<6;i++){__ef.render();g.readPixels(0,0,1,1,g.RGBA,g.UNSIGNED_BYTE,p)}return Math.round((performance.now()-t)/6)})()"
-await steps(5); await ef('__ef.settle()'); await ef(T); print('ground',await ef(T),await ef(T)); await ef("__ef.setMode('strike')"); await ef("__ef.Destroy.orbit.dist=6371*2.8"); await steps(5); await ef('__ef.settle()'); await ef(T); print('orbit',await ef(T))
-for i in range(8): await ef("__ef.fire('asteroid',"+D+f"({10+i*6},{-130+i*9}))")
-await steps(130,1/30); print('8 hits',await ef(T)); await ef("document.getElementById('bRebuild').click()"); await steps(100,1/30); print('after rebuild craters',await ef('__ef.Deform.list.length'),await ef('__ef.state.integ'))
+import json, os
+# what one frame costs (step + draw, waiting for the graphics work to finish), before and after another world is awake
+await ef("__ef.warm.then(()=>1)"); await pg.wait_for_timeout(2000)
+T="""(async()=>{const gl=__ef.renderer.getContext(),px=new Uint8Array(4);const one=()=>{const t=performance.now();__ef.step(1,1/60);const a=performance.now();__ef.render();gl.readPixels(0,0,1,1,gl.RGBA,gl.UNSIGNED_BYTE,px);return [a-t,performance.now()-a]};for(let i=0;i<6;i++)one();const S=[],D=[];for(let i=0;i<%d;i++){const [s,d]=one();S.push(s);D.push(d);await new Promise(f=>setTimeout(f,0))}S.sort((a,b)=>a-b);D.sort((a,b)=>a-b);return JSON.stringify({step:+S[S.length>>1].toFixed(1),draw:+D[D.length>>1].toFixed(1),drawMax:+D[D.length-1].toFixed(1)})})()""" % int(os.environ.get('N','24'))
+print('pad, Earth only     ', await ef(T))
+print(await ef("__ef.raise(%s).then(()=>1)"%os.environ.get('W','1'))); await pg.wait_for_timeout(8000)
+for i in range(6): await steps(4); await ef("__ef.settle()"); await pg.wait_for_timeout(700)
+print('pad, + world awake  ', await ef(T), await ef("JSON.stringify(__ef.WORLDS[%s].ground.stats)"%os.environ.get('W','1')))
+await pg.wait_for_timeout(15000)
+print('pad, 15 s later     ', await ef(T))

@@ -1,0 +1,2 @@
+exec(open('test/_qa.py').read(),globals().update(pg=pg,steps=steps,shot=shot,ef=ef) or globals())
+await ef("localStorage.setItem('earthfall-strike','old')"); await pg.reload(); await pg.wait_for_function("window.__ef&&window.__ef.warm",timeout=120000); await strike(0); await view('over',20,-100); await pick('mega'); await pg.mouse.move(195,422); await pg.mouse.down(); await steps(20,1/30); await shot('old0'); await pg.mouse.up()

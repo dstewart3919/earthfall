@@ -1,0 +1,6 @@
+exec(open('test/_qa.py').read(),globals().update(pg=pg,steps=steps,shot=shot,ef=ef) or globals())
+await strike(); await view('over',20,-100); await pick('burnsky'); await tap()
+for i,t in enumerate([6,6,6,10,20]): await run(t); await view('over',20,-100,f'b{i}')
+await view('far',20,-100,'b5'); print(await st())
+await rebuild(); await view('over',20,-100); await pick('spinapart'); await tap()
+for i,t in enumerate([4,6,6,8,8,8]): await run(t); await view('wide',20,-100,f'b{6+i}'); print(await st())
