@@ -97,7 +97,7 @@ export function setMode(m) {
   if (Jump.on) return;
   state.mode = m;
   const fl = m === 'flight';
-  for (const id of ['bView', 'auto', 'stick', 'thr', 'boost', 'read', 'bFire']) $(id).hidden = !fl;
+  for (const id of ['bView', 'auto', 'stick', 'thr', 'boost', 'read', 'bFire', 'bBlast']) $(id).hidden = !fl;
   $('weap').hidden = $('integ').hidden = fl;
   if (!fl) {
     const b = $('wrow').querySelector('.on'),
@@ -115,8 +115,8 @@ export function setMode(m) {
   tip(
     fl
       ? MOBILE
-        ? 'Left stick steers. Slide the throttle up to take off, or tap Launch to orbit. Fire drops a rock where you point. Drag to look around.'
-        : 'W/S pitch, A/D turn, Shift/Ctrl throttle, Space boost, F fire, C cockpit, drag to look around. L launches to orbit, R returns and lands.'
+        ? 'Left stick steers. Slide the throttle up to take off, or tap Launch to orbit. Hold Blasters to shoot, Meteor drops a rock where you point. Drag to look around.'
+        : 'W/S pitch, A/D turn, Shift/Ctrl throttle, Space boost, E blasters, F meteor, C cockpit, drag to look around. L launches to orbit, R returns and lands.'
       : 'Same world, seen from orbit. Drag to turn, pinch to zoom, tap ' + play.aim.the + ' to fire. The green dot is your ship.',
   );
 }
@@ -219,7 +219,12 @@ export function hud(dt) {
   $('bRebuild').hidden = w.state.phase === 'alive' && !w.Deform.list.length;
   if (state.mode === 'flight') {
     $('read').classList.toggle('long', Ship.alt > 99999 || Ship.speed > 9999);
-    $('alt').textContent = Ship.sh && Ship.sh.inside ? '-' + fmtAlt(-Ship.sh.x * Ship.at.s) : fmtAlt(Ship.alt); // in a shaft: how deep
+    $('alt').textContent =
+      Ship.sh && Ship.sh.inside
+        ? '-' + fmtAlt(-Ship.sh.x * Ship.at.s)
+        : Ship.sub
+          ? '-' + fmtAlt(Math.max(0, R - Ship.pos.length()))
+          : fmtAlt(Ship.alt); // in a shaft: how deep
     $('spd').textContent = fmtSpd(Ship.speed);
     $('far').textContent = Nav.line();
     if (Jump.phase === 'tunnel' || Ship.at === NEBULA) $('alt').textContent = '–';
@@ -244,9 +249,11 @@ export function hud(dt) {
                 ? 'Autopilot: climbing to orbit'
                 : Ship.auto === 'land'
                   ? 'Autopilot: landing'
-                  : Ship.auto === 'dive' || Ship.under
-                    ? Ship.regime()
-                    : 'Autopilot: returning home'
+                  : Ship.auto === 'place'
+                    ? 'Autopilot: flying to ' + Ship.dest.name
+                    : Ship.auto === 'dive' || Ship.under
+                      ? Ship.regime()
+                      : 'Autopilot: returning home'
               : Wx.now.note && !Ship.landed
                 ? Wx.now.note
                 : Ship.regime();

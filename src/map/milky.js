@@ -165,8 +165,11 @@ void main(){
     vec3 p=uO+rd*t;
     float r=length(p.xy);
     vec4 m=texture2D(tMap,p.xy/${(MAP_R * 2).toFixed(1)}+0.5);
-    vec3 n=textureLod(tN,vec3(p.xy*0.21,p.z*0.55),0.0).rgb, n2=textureLod(tN,vec3(p.yx*0.83,p.z*1.9)+0.37,0.0).rgb;
-    float w=max(r-8.0,0.0), z=p.z-0.010*w*w*p.y/max(r,0.01)-(n.b-0.5)*0.10*smoothstep(2.0,5.0,r), az=abs(z); float puff=n.r*0.6+n2.g*0.4;
+    float w=max(r-8.0,0.0), z0=p.z-0.010*w*w*p.y/max(r,0.01);
+    // well above or below the disc, or past its edge, there is too little left for puffs to show in: no lookups
+    bool thin=abs(z0)>0.85 || max(max(m.r,m.g),max(m.b,m.a))<0.004;
+    vec3 n=thin ? vec3(0.45,0.45,0.5) : textureLod(tN,vec3(p.xy*0.21,p.z*0.55),0.0).rgb, n2=thin ? n : textureLod(tN,vec3(p.yx*0.83,p.z*1.9)+0.37,0.0).rgb;
+    float z=z0-(n.b-0.5)*0.10*smoothstep(2.0,5.0,r), az=abs(z); float puff=n.r*0.6+n2.g*0.4;
     float hy=0.075+0.15*puff+0.010*w, ho=0.24+0.02*w; float ey=exp(-az/hy)/(2.0*hy)*(0.15+1.9*puff*puff+0.4*puff), eo=exp(-az/ho)/(2.0*ho);
     vec2 k=mat2(0.90,-0.44,0.44,0.90)*p.xy;
     float x2=k.x*k.x/4.4+k.y*k.y/0.85, bu=sqrt(x2+p.z*p.z/(0.42+0.16*min(k.x*k.x,2.2))), bulge=4.6*exp(-bu*2.1)+5.0*exp(-dot(p,p)*6.0);

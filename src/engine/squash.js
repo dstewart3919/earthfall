@@ -5,7 +5,7 @@
    Every result is compared with the original on the spot, and reading the first one is timed. If this device has
    neither format, or the copy is not close enough, or reading it is slower (a browser without a graphics chip unpacks
    it in software), the originals stay. */
-import { asked } from './settings.js';
+import { asked, measured, keep } from './settings.js';
 import * as THREE from 'three';
 
 const VS = `#version 300 es
@@ -185,6 +185,12 @@ export const squashInfo = { way: 'none', speed: null, done: [] };
 const force = asked('squash') === 'on'; // ?squash=on: use it whatever the timing says
 let kit = null;
 
+const tell = v =>
+  keep(
+    'took-squash' + (squashInfo.way.startsWith('ASTC') ? 'ASTC' : 'BC7'),
+    JSON.stringify({ id: navigator.userAgent, at: Date.now(), v }),
+  );
+
 function setup(gl) {
   if (kit) return kit;
   const bc = gl.getExtension('EXT_texture_compression_bptc'),
@@ -211,7 +217,13 @@ function setup(gl) {
     read = make(READ);
   if (!pack || !same || !read) return kit;
   squashInfo.way = as ? 'ASTC' : 'BC7';
-  return (kit = { ok: true, pack, same, read, format: as ? 0x93b0 : 0x8e8c, make });
+  // found out at an earlier start: 1 it works and is quicker, 2 it is slower here
+  const known = force ? 0 : measured('squash' + squashInfo.way, () => 0);
+  if (known === 2) {
+    squashInfo.way += ', but slower here: not used';
+    return kit;
+  }
+  return (kit = { ok: true, trust: known === 1 ? 4 : 0, pack, same, read, format: as ? 0x93b0 : 0x8e8c, make });
 }
 
 /** tex: a loaded picture, RGB only (what is in its alpha is lost). Gives back a compressed copy, already on the card,
@@ -358,10 +370,11 @@ function* packing(r, tex, name) {
         const [a, b] = (squashInfo.speed = race(gl, K.read, src, out));
         if (b > a * 1.25 + 0.5) {
           good = K.ok = false;
+          tell(2);
           squashInfo.way += ', but slower here: not used';
         }
       }
-      if (good) kit.trust = (kit.trust || 0) + 1;
+      if (good && ++kit.trust === 4) tell(1);
     }
   } catch (e) {
     good = false;

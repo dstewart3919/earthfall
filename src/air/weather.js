@@ -64,6 +64,14 @@ float cloudQuick(vec3 n, vec3 v, Wx w, vec2 k){ float f0=fract(uWt/48.0), f1=fra
   return clamp(pow(mix(cloudTex(q-v*0.8*(f0-0.5)),cloudTex(q-v*0.8*(f1-0.5)),abs(f0*2.0-1.0)),0.72)*k.x*uCov+k.y+max(uCov-1.0,0.0)*0.9,0.0,1.0);
   }
 float cloudCover(vec3 n, vec3 v, Wx w){ return cloudQuick(n,v,w,cloudPre(n,w)); }
+// how much sunlight the clouds let through to a spot. slow: cloudSlow near by. On meshes with corners closer than CLOUDS_AT km
+// it is worked out at the corners: the cloud map has nothing finer than some 20 km
+#define CLOUDS_AT 2.0
+float cloudShade(vec3 up, vec3 sun, vec4 slow){
+  vec3 sp=normalize(up+sun*0.0012);
+  Wx wx=wxAt(sp);
+  return 1.0-0.55*smoothstep(0.32,0.75,cloudQuick(sp,slow.xyz,wx,cloudPreB(sp,wx,slow.w)));
+}
 `;
 
 const list = [];

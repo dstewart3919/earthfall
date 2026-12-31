@@ -3,7 +3,8 @@
    or is made after the weapons are, is read through hub each time. */
 import { SUNW, glow, rockGeo } from './looks.js';
 import { RAYS, makeRay, setRay, layRay } from './beams.js';
-import { STRIKE_OLD } from '../engine/settings.js';
+import { STRIKE_OLD, DRILL_TUBE } from '../engine/settings.js';
+import { makeDig } from './drill.js';
 import * as THREE from 'three';
 import { R, MOBILE, V3, clamp, rand } from '../engine/world.js';
 import { makeEntry } from '../ship/entry.js';
@@ -69,6 +70,18 @@ export function makeWeapons(hub) {
   let lift = 1; // how far below the eye a held beam starts: closer in when the rim of a deep hole is in the way
   const _m4 = new THREE.Matrix4(),
     sst = x => x * x * (3 - 2 * x);
+  /** where a beam along d meets the ground as it is now, near `way`: the wall or the floor of what it has dug */
+  const beamFoot = (from, d, way) => {
+    const p = way.clone().multiplyScalar(R * 1.01),
+      n = new V3();
+    for (let i = 0; i < 90; i++) {
+      const l = p.length();
+      if (l < R + Earth.groundAt(n.copy(p).divideScalar(l))) break;
+      if (l < R * 0.5 || p.dot(d) > R * 0.6) break;
+      p.addScaledVector(d, 45);
+    }
+    return p;
+  };
   const jitter = (dir, ang) =>
     new V3()
       .randomDirection()
@@ -802,11 +815,148 @@ export function makeWeapons(hub) {
     dome(dir) {
       raiseShield(dir, 0.42, 30, [2.4, 0.8, 1.9]);
     },
-    /** the planet cracker: a two-second charge, then everything goes */
-    /* Drill beam: the cracker's beam in purple. It cuts a straight shaft along your line of sight, through every
+    /* Drill beam: the cracker's beam in purple. It digs along your line of sight, into the ground itself (drill.js):
+       down to the core if it meets it, otherwise out of the far side. */
+    drill(dir) {
+      if (DRILL_TUBE) return this.drillTube(dir);
+      const RHO = 300,
+        hit = gnd(dir),
+        d = hit.clone().sub(eye).normalize(),
+        o = hit.clone().addScaledVector(d, -hit.dot(d)),
+        lim = R - RHO * 1.5;
+      if (o.length() > lim) o.setLength(lim); // never just a scrape along the edge
+      const b2 = o.lengthSq(),
+        core = !B.solid && b2 < (Core.CORE_R * 0.96) ** 2,
+        s0 = -Math.sqrt(R * R - b2),
+        s1 = core ? -Math.sqrt(Core.CORE_R ** 2 - b2) : -s0,
+        at = s => o.clone().addScaledVector(d, s),
+        way = at(s0).normalize(), // where it goes in
+        out = at(-s0).normalize();
+      const from = eye
+        .clone()
+        .addScaledVector(_a.set(0, -1, 0).applyQuaternion(camQ), orbit.dist * 0.16)
+        // where the beam comes from: just out of view, so it does not cover the picture
+        .addScaledVector(_b.set(1, 0, 0).applyQuaternion(camQ), orbit.dist * 0.08);
+      const beams = [0, 1].map(() => {
+        const m = makeRay('drill');
+        m.visible = false;
+        group.add(m);
+        return m;
+      });
+      const CHARGE = 0.9,
+        CUT = 1.7,
+        END = CHARGE + CUT + 0.35;
+      let t = 0,
+        dig = null,
+        k0 = -1,
+        fed = 0,
+        done = false,
+        came = false;
+      const burst = (n, r, far) => {
+        // the ground gives way: fire, dust and blocks, as with any other big hit
+        const sea = Earth.isSea(n);
+        if (sea) B.Sea.hit(n, r);
+        Earth.scarAt(n, r * 1.3, 0.8, 0.8);
+        Fire.ignite(n, (r * 0.9) / R, 1, state.t); // a drill, not a bomb: it burns round the rim only
+        Fire.bleed(n, (r * 0.9) / R, (r * 1.45) / R, state.t, { fuel: 1.1, tau: 4 });
+        shock(n, r * 6, [0.6, 0.12, 1.1]);
+        Weather.hit(n, r);
+        boom(n, r);
+        if (far) fireball(n, r * 0.9);
+        const D = state.phase === 'alive' && !B.gas ? rubble() : null;
+        if (D)
+          for (let k = 0; k < (MOBILE ? 9 : 16); k++) {
+            const q = new V3().randomDirection().addScaledVector(n, 1.2).normalize();
+            D.spawn(
+              _a
+                .copy(gnd(n))
+                .addScaledVector(n, 30)
+                .addScaledVector(q, r * 0.5),
+              hub._e.copy(q).multiplyScalar(rand(far ? 160 : 90, far ? 460 : 300)),
+              rand(25, 95),
+              1,
+            );
+          }
+      };
+      items.push({
+        update: dt => {
+          t += dt;
+          const cut = clamp((t - CHARGE) / CUT, 0, 1),
+            fade = 1 - clamp((t - END) / 0.6, 0, 1);
+          if (fade <= 0 || (state.phase === 'gone' && !dig)) {
+            beams.forEach(m => {
+              group.remove(m);
+              m.material.dispose();
+            });
+            return false;
+          }
+          if (t < CHARGE) {
+            layRay(beams[0], from, hit, 10 + 22 * t, 0.5 + 0.35 * Math.sin(t * 45), eye, t, 0.3);
+            beams[0].visible = true;
+            Energy.flare(0, hit, 260 + 420 * t, RAYS.drill.col, 0.5 + 0.5 * (t / CHARGE), 0, 0.5);
+            if (Math.random() < dt * 24) Energy.crawl(dir, hit.length() + 10, 0.12 + 0.14 * t, 9, [0.7, 0.3, 1], 0.25);
+            return;
+          }
+          if (!dig && !done) {
+            if (shielded(dir)) {
+              shieldHit(dir);
+              done = true;
+              t = END;
+            } // a shield stops it at the ground
+            else {
+              hub.hitDir.copy(way);
+              dig = B.gas ? { step() {} } : makeDig({ Deform, Earth }, o, d, s0, s1, RHO, core);
+              if (B.gas) B.Gas.hit(way, RHO * 1.8, 900);
+              burst(way, RHO * 1.7, false);
+              state.shake = Math.max(state.shake, 0.6);
+              hurt(0.5);
+            }
+          }
+          const w = RHO * 0.5 * fade * (1 + 0.1 * Math.sin(t * 60)),
+            foot = dig ? beamFoot(from, d, way) : hit;
+          layRay(beams[0], from, foot, w, 1.6 * fade, eye, t, 0.3);
+          if (!dig) return;
+          // about fifteen steps, not one a frame
+          if (state.phase === 'alive' && (cut - k0 > 0.07 || (cut === 1 && k0 < 1))) dig.step((k0 = cut), state.t);
+          if ((fed -= dt) < 0 && !done) {
+            fed = 0.4;
+            Lava.hit(way, RHO * 1.7, 0.6);
+          }
+          if (!done) state.shake = Math.max(state.shake, 0.3);
+          if (fade > 0.02 && NEW) {
+            // it screws itself in: rock comes up out of the hole in a wide fountain
+            Energy.flare(0, foot, 1300 * fade, RAYS.drill.col, fade, 0, 0.5);
+            Energy.flare(0, foot, 700 * fade, RAYS.drill.col2, fade, 0, 0.9);
+            Energy.spark(gnd(way), way, 6, 2100, { col: [1, 0.55, 0.9], size: 22, life: 1.8, wide: 0.55 });
+          }
+          if (!core && cut > 0.85) {
+            const q = gnd(out);
+            if (!came) {
+              came = true;
+              if (B.gas) B.Gas.hit(out, RHO * 1.8, 900);
+              burst(out, RHO * 2, true);
+              Lava.hit(out, RHO * 1.8, 0.6);
+            }
+            beams[1].visible = true;
+            layRay(
+              beams[1],
+              q,
+              _bf.copy(q).addScaledVector(d, R * 5 * clamp((t - CHARGE - CUT * 0.85) * 4, 0, 1)),
+              w * 0.8,
+              1.6 * fade,
+              eye,
+              t,
+              1,
+            );
+          }
+          if (cut >= 1) done = true;
+        },
+      });
+    },
+    /* The drill beam up to v103. It cuts a straight shaft along your line of sight, through every
        layer. A line that meets the core stops there, and nothing behind the core is touched; any other line comes out
        the far side. */
-    drill(dir) {
+    drillTube(dir) {
       const RHO = 300,
         hit = gnd(dir),
         d = hit.clone().sub(eye).normalize(),
@@ -943,6 +1093,7 @@ export function makeWeapons(hub) {
         },
       });
     },
+    /** the planet cracker: a two-second charge, then everything goes */
     cracker(dir) {
       if (state.phase === 'alive' && !hub.plan && !shielded(dir)) {
         hub.hitDir.copy(dir);

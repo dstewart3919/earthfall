@@ -1,5 +1,5 @@
-/* Another look for the Obsidian Dagger's engines (localStorage earthfall-engines = new). The usual ones, which the user
-   prefers, are in thrust_old.js. Three nozzles in violet, after the user's rig-motion-lab, each made of
+/* Another look for the Obsidian Dagger's engines (localStorage space-engine-engines = new). The usual ones, which the
+   user prefers, are in thrust_old.js. Three nozzles in violet, after the user's rig-motion-lab, each made of
      plume     a real volume: the eye's ray is followed through it. In thick air it is narrow, with shock diamonds that
                move apart as the throttle opens; with no air to hold it in, it swells into a wide pale bell
      sparks    the glowing particles of the first version, finer, torn off and carried away

@@ -6,7 +6,7 @@
      the last fall       again one after the other, deeper
    The shape is a factor on the star's radius for each direction. sun.js adds it to its other dents (the same sum in
    the shader and in code), so light, waves and flying plasma all follow it.
-   localStorage earthfall-collapse = round: even all round, as in v83 to v87. */
+   localStorage space-engine-collapse = round: even all round, as in v83 to v87. */
 import { COLLAPSE } from '../engine/settings.js';
 import * as THREE from 'three';
 

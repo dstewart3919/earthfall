@@ -664,6 +664,26 @@ export function shoot(S, r) {
   });
 }
 
+/** a bolt from the blasters lands on a rock (blaster.js): small ones burst, big ones take a few more. from: which way
+    it came, true directions. Returns true if that broke it */
+export function chip(r, from) {
+  const s = r.P.S[r.i * 4 + 3];
+  if (!s) return true;
+  const need = clamp(Math.ceil(s * 9), 1, 16);
+  if (!r.P.worn) r.P.worn = new Map();
+  const n = (r.P.worn.get(r.i) || 0) + 1;
+  if (n < need) {
+    r.P.worn.set(r.i, n);
+    return false;
+  }
+  r.P.worn.delete(r.i);
+  burst(r.P, r.i, _n.copy(from).applyQuaternion(Qi).clone());
+  return true;
+}
+
+/** is it still there? */
+export const whole = r => r.P.S[r.i * 4 + 3] > 0;
+
 /** put the ship down on a rock, or keep it there. Returns true while the rock has it */
 export function stand(S, dt, thr) {
   if (!ride) return false;

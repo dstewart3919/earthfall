@@ -97,7 +97,7 @@ export function makeSea(B) {
       U.uSeaOn.value = 0;
     },
     update(dt, r) {
-      if (broken || live <= 0) return;
+      if (broken || live <= 0 || B.state.phase === 'gone') return; // on the pieces of a broken world no wave runs
       live -= dt;
       if (!T) {
         if (!r.extensions.has('EXT_color_buffer_float')) {

@@ -1,4 +1,5 @@
 /* Building shaders before they are needed, so that nothing stalls when it first appears. */
+import { practice as digFirst } from '../ground/fields.js';
 import * as THREE from 'three';
 import { LATE, state } from '../engine/world.js';
 import { JUPITER, MARS, VENUS, SATURN, MERCURY } from '../worlds/worlds.js';
@@ -14,7 +15,8 @@ import * as Ice from '../worlds/ringrocks.js';
 import * as Storms from '../air/storms.js';
 import * as Star from '../sun/star.js';
 import * as Galaxy from '../map/galaxy.js';
-import { renderer, here, camera, world } from './stage.js';
+import { renderer, here, camera, world, MANUAL } from './stage.js';
+import { nextFrame } from '../engine/maps.js';
 
 /* Shaders for everything that comes later (lava, waves, blasts, the pieces of a broken world) are built in the first
    seconds of play: on the driver's own threads where the browser can, then drawn once at 8 x 8 pixels, one thing a
@@ -39,15 +41,144 @@ async function buildAll(groups, rt, cam) {
         );
       }
     });
-  const was = renderer.getRenderTarget();
+  await gently(lit, rt, any);
+  await gently(late, rt, any);
+}
+
+const met = new WeakSet();
+
+/** learn each new shader's inputs now, a few at a time. The graphics library asks for them at the first use otherwise,
+    and every such question waits for all the drawing in the queue before it (v106) */
+async function meet() {
+  let t = performance.now();
+  for (const p of [...renderer.info.programs]) {
+    if (met.has(p)) continue;
+    met.add(p);
+    p.getUniforms();
+    p.getAttributes();
+    if (performance.now() - t > 10) {
+      await nextFrame();
+      t = performance.now();
+    }
+  }
+}
+
+/** let the picture run between two pieces of work, for longer after a heavy one (v106) */
+export async function breathe() {
+  const t = performance.now();
+  await nextFrame();
+  const took = performance.now() - t;
+  if (took > 50) await new Promise(f => setTimeout(f, Math.min(120, took)));
+}
+
+/** build the shaders of a scene one after another. All at once, as up to v105, the graphics chip's own queue is full
+    for seconds on a phone and the picture stands still, however patient the page is */
+/* the pieces of a broken world wear the ground's whole shader: the first drawing of one holds the picture for up to a
+   second. They are left for a moment when nothing moves (v106) */
+const huge = o => !MANUAL && o.material && (o.material.fragmentShader || '').length > 60000;
+
+async function atRest(list, sc, w) {
+  const rt = new THREE.WebGLRenderTarget(8, 8, {
+      type: THREE.HalfFloatType,
+      depthTexture: new THREE.DepthTexture(8, 8, THREE.UnsignedIntType),
+    }),
+    cam = new THREE.PerspectiveCamera(50, 1, 0.01, camera.far);
+  cam.position.z = 5;
+  cam.updateMatrixWorld();
+  for (const o of list) {
+    while (!still() || w.state.phase !== 'alive') await new Promise(f => setTimeout(f, 250));
+    const one = new THREE.Group();
+    one.add(new THREE.Mesh(o.geometry, o.material));
+    renderer.setRenderTarget(rt);
+    const b = renderer.compileAsync(one, cam, sc);
+    renderer.setRenderTarget(null);
+    await b.catch(() => {});
+    await meet();
+    while (!still()) await new Promise(f => setTimeout(f, 250));
+    one.children[0].frustumCulled = false;
+    sc.add(one);
+    renderer.setRenderTarget(rt);
+    renderer.render(sc, cam);
+    renderer.setRenderTarget(null);
+    sc.remove(one);
+    await breathe();
+  }
+  rt.dispose();
+}
+
+async function gently(sc, rt, cam, lights = sc, skip = []) {
+  for (const o of [...sc.children]) {
+    if (o.isLight || skip.includes(o)) continue;
+    const was = renderer.getRenderTarget();
+    renderer.setRenderTarget(rt);
+    let b;
+    try {
+      b = renderer.compileAsync(o, cam, lights);
+    } finally {
+      renderer.setRenderTarget(was);
+    }
+    try {
+      await b;
+    } catch (e) {
+      /* built when first needed */
+    }
+    await meet();
+    await nextFrame();
+  }
+}
+
+/** before the first picture: build all it needs together, behind the loading screen, where the browser does it on
+    threads of its own. A first picture that has to wait for its shaders freezes the page */
+export async function firstLook(scenes, w, dressed = true) {
+  const rt = new THREE.WebGLRenderTarget(8, 8, { type: THREE.HalfFloatType }),
+    cam = new THREE.PerspectiveCamera().copy(camera),
+    quad = new THREE.PlaneGeometry(2, 2),
+    had = new Set(),
+    sets = scenes.map(s => [s, new THREE.Scene()]), // each with the lamps it really has: their number is part of a shader
+    late = new THREE.Scene(),
+    put = (sc, o, m) => {
+      if (had.has(m)) return;
+      had.add(m);
+      sc.add(o.isPoints ? new THREE.Points(o.geometry, m) : new THREE.Mesh(o.geometry || quad, m));
+    };
+  cam.layers.enableAll();
+  for (const [s, mine] of sets)
+    s.traverseVisible(o => {
+      if (!o.material || !o.geometry || o.isInstancedMesh || o.isSprite || o.isLine) return;
+      for (const m of [].concat(o.material)) put(o.layers.isEnabled(LATE.LAYER) && !o.layers.isEnabled(0) ? late : mine, o, m);
+    });
+  for (const m of [
+    ...(w.ground.slim || []),
+    w.ground.quick,
+    w.ground.material,
+    ...(w.Surf ? [w.Surf.material] : []),
+    ...(w.River ? [w.River.material] : []),
+    ...(w.Volcano ? [w.Volcano.material] : []),
+  ])
+    put(sets[0][1], {}, m);
+  if (Post.uA) for (const m of Post.first()) put(late, {}, m);
   renderer.setRenderTarget(rt);
-  const b = Promise.all([renderer.compileAsync(lit, any), renderer.compileAsync(late, any)]);
-  renderer.setRenderTarget(was);
+  const b = Promise.all([...sets.map(([s, mine]) => renderer.compileAsync(mine, cam, s)), renderer.compileAsync(late, cam)]);
+  renderer.setRenderTarget(null);
   try {
-    await b;
+    await Promise.race([b, new Promise(f => setTimeout(f, 12000))]);
   } catch (e) {
     /* built when first needed */
   }
+  await meet();
+  if (!dressed) return rt.dispose();
+  // and its pictures: one at a time, not all in the middle of the first drawing
+  const maps = new Set(),
+    see = v => v && v.isTexture && !v.isRenderTargetTexture && v.version > 0 && maps.add(v);
+  for (const m of had) {
+    for (const k in m) see(m[k]);
+    for (const k in m.uniforms) [].concat(m.uniforms[k].value).forEach(see);
+  }
+  for (const t of maps) {
+    renderer.initTexture(t);
+    await nextFrame();
+  }
+  rt.dispose();
 }
 
 /* When shaders may be built. Building one can hold the picture for a moment, and that only shows when the picture is
@@ -119,7 +250,7 @@ export async function warmUp(w, all, early = false) {
 
 async function warmParts(w, all, early) {
   const nap = async () => {
-      await new Promise(f => setTimeout(f, 30));
+      await breathe();
       if (!all) await pause(w);
     },
     rt = new THREE.WebGLRenderTarget(8, 8, { type: THREE.HalfFloatType });
@@ -134,17 +265,11 @@ async function warmParts(w, all, early) {
       kit = w.end.warmKit();
     sc.add(kit, new THREE.DirectionalLight());
     await nap();
-    const was = renderer.getRenderTarget();
-    renderer.setRenderTarget(rt);
-    const built = renderer.compileAsync(sc, cam);
-    renderer.setRenderTarget(was);
-    try {
-      await built;
-    } catch (e) {
-      /* it will be built when it is first needed, as before */
-    }
+    const heavy = all ? kit.children.filter(huge) : [];
+    await gently(kit, rt, cam, sc, heavy);
     for (const o of kit.children) o.visible = false;
     for (const o of [...kit.children]) {
+      if (heavy.includes(o)) continue;
       o.visible = true;
       const t = renderer.getRenderTarget();
       renderer.setRenderTarget(rt);
@@ -155,14 +280,18 @@ async function warmParts(w, all, early) {
     }
     await buildAll(all ? [w.end.group, world] : [w.end.group], rt, cam);
     await nap();
-    kit.children[0].visible = true;
+    if (!heavy.length) kit.children[0].visible = true;
     Shadow.warm(renderer, sc);
     w.end.warmDone();
+    if (heavy.length) atRest(heavy, sc, w).catch(e => console.warn('pieces', e));
     await nap();
     if (!early) {
       w.Lava.warm(renderer);
       await nap();
       w.Sea.warm(renderer);
+      await nap();
+      if (w.Surf) w.Surf.warm(renderer);
+      if (w.Volcano) w.Volcano.warm(renderer);
       await nap();
     }
   }
@@ -236,6 +365,7 @@ async function warmParts(w, all, early) {
     await nap();
   }
   if (all) await Ship.warm(renderer, cam, rt);
+  if (all) await digFirst(nap);
   rt.dispose();
 }
 
@@ -251,7 +381,12 @@ export async function fitOut(w, early = false) {
   cam.updateMatrixWorld();
   const sc = new THREE.Scene(),
     g = new THREE.PlaneGeometry(1, 1),
-    L = [...(w.ground.slim || []), w.ground.material, w.ground.quick].map(m => {
+    L = [
+      ...(w.ground.slim || []),
+      w.ground.material,
+      w.ground.quick,
+      ...(w.Surf ? [w.Surf.material, w.Surf.below, w.Surf.fx.Spume.mesh.material] : []),
+    ].map(m => {
       const o = new THREE.Mesh(g, m);
       o.frustumCulled = false;
       sc.add(o);
@@ -278,8 +413,9 @@ export async function fitOut(w, early = false) {
     back = on();
     renderer.render(sc, cam);
     back();
-    await new Promise(f => setTimeout(f, 40));
+    await breathe();
   } // drawn once, eight pixels wide, so the maps and the program are truly there
+  w.ground.check(renderer);
   rt.dispose();
   g.dispose();
   if (!early) w.fit = true;

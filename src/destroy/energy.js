@@ -8,7 +8,7 @@
               in on themselves (antimatter), 3 a small hot star, 4 a cloud of frost
    They cover what is behind them instead of only adding light, so they look the same over cloud, sea and space. Each
    one fades out as it nears the camera, so none of them can ever fill the screen with light.
-   localStorage earthfall-strike = old: none of this, and the plain beams of up to v89. */
+   localStorage space-engine-strike = old: none of this, and the plain beams of up to v89. */
 import * as THREE from 'three';
 import { STRIKE_OLD } from '../engine/settings.js';
 import { MOBILE, V3, rand, LATE, LOG_PARS_V, LOG_V, LOG_PARS_F, LOG_F } from '../engine/world.js';
@@ -259,8 +259,9 @@ const NOTHING = {
   live: () => [0, 0, 0],
 };
 
-export function makeEnergy(eye) {
-  if (STRIKE_OLD) return NOTHING;
+/** always: also with the old look of the strike weapons (the ship's blasters never had one) */
+export function makeEnergy(eye, always = false) {
+  if (STRIKE_OLD && !always) return NOTHING;
   const L = strip([['iA', 4, NL], ['iB', 4, NL], ['iC', 4, NL]]), // prettier-ignore
     S = strip([['iP', 4, NS], ['iV', 4, NS], ['iC', 4, NS], ['iG', 3, NS]]), // prettier-ignore
     F = strip([['iA', 4, NF], ['iC', 4, NF], ['iT', 3, NF]]), // prettier-ignore

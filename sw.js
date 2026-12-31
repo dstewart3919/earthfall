@@ -2,13 +2,13 @@
 // Pictures, models and the 3D library never change under the same name: taken from the device first.
 // The page and its code: from the network when there is one (so an update shows at once), from the device when there is not.
 // Change V with every release: the old store is then thrown away.
-const V = 'earthfall-v99';
+const V = 'space-engine-v114';
 self.addEventListener('install', () => self.skipWaiting());
 self.addEventListener('activate', e =>
   e.waitUntil(
     caches
       .keys()
-      .then(k => Promise.all(k.filter(n => n.startsWith('earthfall-') && n !== V).map(n => caches.delete(n))))
+      .then(k => Promise.all(k.filter(n => /^(earthfall|space-engine)-/.test(n) && n !== V).map(n => caches.delete(n))))
       .then(() => self.clients.claim()),
   ),
 );

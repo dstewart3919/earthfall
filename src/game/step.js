@@ -5,12 +5,14 @@ import { EARTH, MOON, COMET, SUN, NEBULA, PULSAR, Sys, hereabouts, WORLDS, place
 import * as Orbs from '../worlds/orbs.js';
 import { Weather } from '../air/weather.js';
 import * as Sun from '../sun/sun.js';
-import { Ship } from '../ship/ship.js';
+import { Ship, scene as front } from '../ship/ship.js';
 import { Tiles } from '../ground/tiles.js';
 import { Jump } from '../jump/jump.js';
 import * as Rift from '../jump/rift.js';
 import * as Orphans from '../worlds/orphans.js';
 import * as Depths from '../ship/depths.js';
+import * as Glass from '../picture/lens.js';
+import { Wade } from '../ship/wade.js';
 import * as SunDive from '../sun/sundive.js';
 import * as Plunge from '../deep/plunge.js';
 import * as Edge from '../deep/edge.js';
@@ -42,10 +44,27 @@ import * as Wx from '../deep/spaceweather.js';
 import { MOONWARD } from '../ground/terrain.js';
 import { play } from './play.js';
 import { readInput, HOLD, holding, ptrs, screenDir, pointerDir } from './input.js';
+import * as Blasters from '../ship/blaster.js';
+import * as Countdown from '../ui/countdown.js';
 import { clear, syncAuto, fit, landfall, follow, toTheMap, pulled } from './travel.js';
 import { tip, fmtAlt, fmtSpd, hud } from './panels.js';
-import { _up, _e2, sky, _q, camera, here, _e, $, fov, renderer, named, fx, _shd } from './stage.js';
+import { _up, _e2, sky, snow, _q, camera, here, _e, $, fov, renderer, named, fx, _shd } from './stage.js';
 import { hear } from './events.js';
+
+/** the mark where the blasters point */
+function aimMark(show) {
+  const m = $('aim');
+  if (show) {
+    const p = _up.copy(Blasters.Blaster.aimAt).sub(eye).applyMatrix4(camera.matrixWorldInverse);
+    show = p.z < 0;
+    if (show) {
+      p.applyMatrix4(camera.projectionMatrix);
+      m.style.transform = `translate(${((p.x * 0.5 + 0.5) * innerWidth).toFixed(1)}px,${((0.5 - p.y * 0.5) * innerHeight).toFixed(1)}px)`;
+      m.classList.toggle('lock', Blasters.Blaster.locked);
+    }
+  }
+  if (m.hidden === show) m.hidden = !show;
+}
 
 /* ---------- frame ---------- */
 export function step(dt) {
@@ -190,6 +209,14 @@ export function step(dt) {
       (p.applyMatrix4(camera.projectionMatrix), m.set(clamp(p.x * 0.5 + 0.5, 0.05, 0.95), clamp(p.y * 0.5 + 0.5, 0.05, 0.95)));
   } // the tunnel runs the way the ship is going
   Rift.update(dt, Jump, Ship, camera, state.mode === 'flight');
+  {
+    const fl = state.mode === 'flight',
+      can = fl && !Jump.on && Zoom.S < 2.7,
+      px = 1 / (innerHeight * Math.min(devicePixelRatio, 1.5) * 0.5 * camera.projectionMatrix.elements[5]);
+    Blasters.update(dt, can, px, Sound);
+    aimMark(can && Blasters.Blaster.idle < 2);
+    Countdown.update(dt, fl, clear, fit, () => Sound.tick(0.32, 0.35));
+  }
   Depths.update(dt, Ship, camera, state.mode === 'flight');
   SunDive.update(dt, Ship, camera, state.mode === 'flight');
   if (state.mode === 'flight') Plunge.draw(camera, Ship);
@@ -212,6 +239,10 @@ export function step(dt) {
   });
   {
     const h = here();
+    if (EARTH.Surf) {
+      const f = Glass.update(dt, EARTH.eye, camera.quaternion, camera, state.mode === 'flight' && Ship.at === EARTH && !Jump.on && Wade.on);
+      EARTH.ground.U.uSub.value = f < 1 ? 1 : 0; // its floor is drawn as soon as any of the picture is under water
+    }
     for (const w of made()) if (w.ground.group.visible || w === h) w.ground.update(w === h ? (Jump.full ? 14 : MOBILE ? 4 : 6) : 0.5);
   }
   Tiles.update();
@@ -256,7 +287,8 @@ export function step(dt) {
       1 / ((renderer.domElement.height * 0.5) / Math.tan((camera.fov * Math.PI) / 360)),
       Math.max(Belt.on() ? 0.6 : 0, w === COMET ? 1 : 0),
     );
-    Wash.update(dt, Ship, fl ? Ship.burn : 0, Ship.alt, 0.006);
+    Wash.update(dt, Ship, fl && !Ship.sub ? Ship.burn : 0, Ship.alt, 0.006);
+    fx.ship = Ship.sub ? Ship : null;
     Trails.update((innerHeight * 0.5) / Math.tan((camera.fov * Math.PI) / 360));
     for (const q of made()) {
       if (q.star || q.far) continue;
@@ -431,7 +463,20 @@ export function step(dt) {
     if (w !== here() && w.eye.length() > w.R * 80) continue; // too far off to see: its lava and waves wait
     w.Lava.update(dt, renderer);
     w.Sea.update(dt, renderer);
+    if (w.River) w.River.update();
+    if (w.Volcano) w.Volcano.update(dt, renderer);
+    if (w.Surf)
+      w.Surf.update(
+        dt,
+        renderer,
+        w.ground.calmSea(),
+        state.mode === 'flight' && Ship.at === w && !Jump.on ? Ship : null,
+        _e2.copy(w.sun).transformDirection(camera.matrixWorldInverse),
+      );
   }
+  // drawn with the ship, so that it can stand before it
+  if (EARTH.Surf && !EARTH.Surf.fx.Spume.mesh.parent) front.add(EARTH.Surf.fx.Spume.mesh);
+  if (EARTH.Surf) snow.update(here() === EARTH && EARTH.Surf.deep > 0, EARTH.eye, renderer.domElement.height);
   if (EARTH.ground && EARTH.ground.U.tDay.value) {
     if (!play.Sharp) play.Sharp = makeSharp(renderer, EARTH.ground.U);
     const e = EARTH.eye,

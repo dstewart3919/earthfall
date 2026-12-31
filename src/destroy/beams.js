@@ -2,7 +2,7 @@
    that wind round it like a rope, and knots of light that run down it to the ground. Each weapon has its own: how many
    strands, how tight they wind, how torn the skin is, and two colours. It is thin where it starts and full width where
    it strikes, so it does not look like a torch held at the camera.
-   localStorage earthfall-strike = old: the smooth tube of up to v89 (beamMat in looks.js). */
+   localStorage space-engine-strike = old: the smooth tube of up to v89 (beamMat in looks.js). */
 import * as THREE from 'three';
 import { STRIKE_OLD } from '../engine/settings.js';
 import { V3, LATE, state, LOG_PARS_V, LOG_V, LOG_PARS_F, LOG_F, V4 } from '../engine/world.js';

@@ -3,7 +3,7 @@
    drive charges. Not evenly: that only looks like zooming (v88). The circle is cut into bands of random width, and
    each is sucked in at its own moment, in no order, until all of them have gone. star.js sets it; the last pass of
    post.js applies it.
-   localStorage earthfall-collapse = round: even all round, as in v83 to v87; = scale: the star itself shrinks to
+   localStorage space-engine-collapse = round: even all round, as in v83 to v87; = scale: the star itself shrinks to
    nothing and the picture is left alone, as up to v82. */
 import { COLLAPSE } from '../engine/settings.js';
 import * as THREE from 'three';

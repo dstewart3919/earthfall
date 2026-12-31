@@ -1,4 +1,4 @@
-/* The ship's engines (localStorage earthfall-engines = new: the ones of v92, in thrust.js), as in the
+/* The ship's engines (localStorage space-engine-engines = new: the ones of v92, in thrust.js), as in the
    user's rig-motion-lab (lab-fx.js, type 'thruster', with the Dagger's own three nozzles and violet colour). Nothing
    is simulated: every particle's place, size and colour follow from its number and the time. There the page worked
    them out each frame; here the vertex shader does, so a ship costs one small draw call.

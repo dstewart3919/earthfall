@@ -9,7 +9,7 @@
               way out is the way in, mirrored)
      r: how close there (share of the closest), g: the angle to the end or the closest point, less a quarter turn, b:
      the angle at which a given closeness is reached, a: 1 / the closest distance
-   localStorage earthfall-hole = steps: followed step by step as up to v84. */
+   localStorage space-engine-hole = steps: followed step by step as up to v84. */
 import { HOLE_STEPS } from '../engine/settings.js';
 import * as THREE from 'three';
 

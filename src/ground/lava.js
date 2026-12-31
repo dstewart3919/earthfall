@@ -171,7 +171,7 @@ vec3 lavaCol(float t){
   return vec3(1.0,0.02+0.45*k2*k,0.004+0.16*k2*k2*k2)*(k2*k2*k*7.5)*smoothstep(0.2,0.42,k);
 }
 // glow by temperature: dull red, orange, yellow
-vec4 skin(vec2 u, vec2 gx, vec2 gy){ return textureGrad(tRock,vec3(u,0.0),gx,gy); }
+vec4 skin(vec2 u, vec2 gx, vec2 gy){ return textureGrad(tRock,vec3(u,ROCK_AT),gx,gy); }
 void lavaOver(inout vec3 col, vec3 up, vec3 N, vec3 V, float dist, float time, float shade){
   for(int i=${NW - 1};i>=0;i--){
     if(i>=uLvN) continue;
@@ -242,6 +242,7 @@ const target = (count, type, filter, w = N) =>
   new THREE.WebGLRenderTarget(w, N, { count, type, minFilter: filter, magFilter: filter, depthBuffer: false, generateMipmaps: false });
 
 export function makeLava(B) {
+  let turn = 0;
   const { state, Deform } = B,
     wins = [],
     slots = Array.from({ length: SRC }, () => V4());
@@ -478,7 +479,14 @@ export function makeLava(B) {
         auto = r.autoClear;
       r.autoClear = false;
       let sounded = false;
+      // on the pieces of a broken world nobody follows a stream: one field a frame, in turn
+      const gone = state.phase === 'gone';
+      turn++;
       for (const w of wins) {
+        if (gone && wins[turn % wins.length] !== w) {
+          w.fade = Math.min(1, w.fade + dt * 1.5);
+          continue;
+        }
         const live = state.t - w.last < LIFE;
         if (live && !sounded && (w.row || w.ver !== Deform.version)) {
           sounded = true;

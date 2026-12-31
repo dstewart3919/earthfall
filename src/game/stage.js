@@ -9,8 +9,10 @@ import { Ship, scene as front } from '../ship/ship.js';
 import * as Rift from '../jump/rift.js';
 import * as Deep from '../deep/deepsky.js';
 import * as Trails from '../air/trails.js';
+import * as Blasters from '../ship/blaster.js';
 import * as Skyfall from '../air/skyfall.js';
 import * as Wash from '../ship/wash.js';
+import { makeSnow } from '../picture/undersea.js';
 import * as Ice from '../worlds/ringrocks.js';
 import * as Belt from '../worlds/belt.js';
 import * as Storms from '../air/storms.js';
@@ -52,6 +54,23 @@ export const renderer = new THREE.WebGLRenderer({
   logarithmicDepthBuffer: true,
   powerPreference: 'high-performance',
 });
+
+/* three.js's own waits for the shaders of a list of materials, and breaks (and never comes back) if one of them is
+   disposed of in the meantime, as when a world blows up while its shaders are being built */
+renderer.compileAsync = (what, cam, lit = null) => {
+  const left = renderer.compile(what, cam, lit);
+  return new Promise(done => {
+    const look = () => {
+      for (const m of [...left]) {
+        const p = renderer.properties.get(m).currentProgram;
+        if (!p || p.isReady()) left.delete(m);
+      }
+      if (left.size) setTimeout(look, 10);
+      else done(what);
+    };
+    setTimeout(look, 1);
+  });
+};
 
 renderer.debug.checkShaderErrors = MANUAL; // asking whether each shader came out right makes the page wait for it: only the tests do
 renderer.outputColorSpace = THREE.LinearSRGBColorSpace; // the final pass does its own tone mapping
@@ -141,7 +160,10 @@ world.add(
   Rift.group,
 );
 
-front.add(Wx.hull);
+front.add(Wx.hull, ...Blasters.meshes);
+/** white water, bubbles and specks: drawn with the ship, so that they can stand before it (ship/spume.js) */
+export const snow = makeSnow();
+front.add(snow.mesh);
 
 export const fx = { sunAngR: 0.04, rays: 1, flare: 1, heat: 0, exposure: 1 };
 export let fov = 58;

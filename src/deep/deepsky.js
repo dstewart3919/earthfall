@@ -63,7 +63,14 @@ float colm(vec3 p,vec2 wob,vec2 a,float top,float r0){
   float r=r0*(1.0+0.75*max(0.0,top-p.z));
   return smoothstep(r,r*0.5,length(vec3(q,max(0.0,p.z-top))));
 }
+bool near1(vec3 p,vec2 a,float top,float r0){
+  vec3 q=vec3(p.xy-a,max(0.0,p.z-top));
+  float r=r0*(1.0+0.75*max(0.0,top-p.z))+0.05*(p.z+1.2);
+  return dot(q,q)<r*r;
+}
 float dens(vec3 p){
+  // clear of all three columns however far they bend, and above the bank they stand in: empty, without a single lookup
+  if(p.z>-0.37 && !near1(p,vec2(-0.22,0.05),0.42,0.085) && !near1(p,vec2(0.08,-0.10),0.18,0.07) && !near1(p,vec2(0.30,0.16),-0.08,0.06)) return 0.0;
   vec2 w=0.07*(vec2(nz(p*1.3),nz(p*1.3+0.5))-0.5)*(p.z+1.2); // the same bend for all three: looked up once
   float d=max(max(colm(p,w,vec2(-0.22,0.05),0.42,0.085),colm(p,w,vec2(0.08,-0.10),0.18,0.07)),colm(p,w,vec2(0.30,0.16),-0.08,0.06));
   d=max(d,smoothstep(-0.50,-0.78,p.z+(p.z<-0.35 ? 0.25*(nz(p*1.1)-0.5) : 0.0)));
@@ -184,6 +191,7 @@ void main(){
     const int NS=${MOBILE ? 60 : 96};
     float dt=(t1-t0)/float(NS), t=t0+dt*ign();
     for(int i=0;i<NS;i++){
+      if(T<0.003) break; // nothing behind this shows
       vec3 p=uO+rd*t;
       float d;
       vec3 em;

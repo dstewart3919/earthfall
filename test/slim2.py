@@ -1,0 +1,8 @@
+await ef("__ef.warm.then(()=>1)"); await steps(3)
+await ef("(__ef.place(38,-109,.6),__ef.Ship.landed=false,__ef.Ship.speed=0,1)"); await steps(3); await ef("(__ef.settle(),1)"); await steps(2)
+await ef("""(()=>{window.snap=()=>{const U=__ef.here().ground.U,o={};for(const k in U){const v=U[k].value;o[k]=v&&v.isTexture?v.uuid.slice(0,6)+':'+v.version:JSON.stringify(v)}return o};window.px=()=>{const r=__ef.renderer,g=r.getContext(),P=__ef.Post,W=P.scene.width,H=P.scene.height;__ef.render();r.setRenderTarget(P.scene);r.clear();r.render(__ef.world,__ef.camera);const b=new Float32Array(64*64*4);g.readPixels(W/2-200,H/2-200,64,64,g.RGBA,g.FLOAT,b);let s=[0,0,0];for(let i=0;i<b.length;i+=4)for(let q=0;q<3;q++)s[q]+=b[i+q]/4096;return s.map(v=>+v.toFixed(3))};window.A=snap();return 1})()""")
+print('before',await ef("px()")); await ef("(window.A=snap(),1)")
+await ef("__ef.Ship.at.Deform.add(new __ef.V3(0,0,1),1,.2,0),1"); await steps(1)
+print('after',await ef("px()"))
+print(await ef("(()=>{const B=snap(),o={};for(const k in B)if(A[k]!==B[k])o[k]=[String(A[k]).slice(0,120),String(B[k]).slice(0,120)];return JSON.stringify(o)})()"))
+print(await ef("""(()=>{const G=__ef.here().ground,U=G.U,o={};const t=(k,v)=>{const w=U[k].value;U[k].value=v;__ef.render;const r=__ef.renderer,P=__ef.Post,g=r.getContext();r.setRenderTarget(P.scene);r.clear();r.render(__ef.world,__ef.camera);const b=new Float32Array(4);g.readPixels(P.scene.width/2-170,P.scene.height/2-170,1,1,g.RGBA,g.FLOAT,b);U[k].value=w;o[k]=[...b].map(v=>+v.toFixed(3))};t('uTime',U.uTime.value);t('uScar',0);t('uFireOn',0);t('uSeaOn',0);const Q=[];G.group.traverseVisible(m=>{if(m.isMesh)Q.push([G.material,G.quick,...G.slim].indexOf(m.material))});o.mats=Q.join('');return JSON.stringify(o)})()"""))

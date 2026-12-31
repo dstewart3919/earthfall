@@ -2,6 +2,7 @@
    a crater to the world's one record of damage (deform.js); the ground rebuilds around it, and it is there from orbit
    and from the ship alike, because there is only one planet. The weapons themselves are in weapons.js, and what
    everything is made of in looks.js. */
+import { Dirt } from './dirt.js';
 import { makeCrust } from './crust.js';
 import { makeWeapons } from './weapons.js';
 import { SUNW, glow, beamGeo, makeRockMat, rockGeo, makeDiskMat, makeChunkMats } from './looks.js';
@@ -19,6 +20,7 @@ import { makeCore } from './core.js';
 import { makeCutter } from './cutter.js';
 import { makeSmoke } from './smoke.js';
 import { makeBillow } from './billow.js';
+import { soilOf } from './blastfx.js';
 import { makeDoom } from './doom.js';
 import { makeSkyglow } from '../air/skyglow.js';
 import { makeRuin } from './ruin.js';
@@ -28,8 +30,9 @@ import { makeVacuum } from './vacuum.js';
 import { makePeel } from './peel.js';
 import { makeEmbers } from './embers.js';
 import { makeEnergy } from './energy.js';
+import { makeBlast } from './blast.js';
 import { RAYS, makeRay, setRay, layRay } from './beams.js';
-import { STRIKE_OLD } from '../engine/settings.js';
+import { STRIKE_OLD, SPLASH_OLD } from '../engine/settings.js';
 import { LAYER } from '../engine/shadow.js';
 import { dent, ballHitsMesh, rayHitsMesh, Debris, Dust } from './shards.js';
 import { tRock } from '../ground/pom.js';
@@ -42,6 +45,7 @@ export function makeDestroy(B) {
     Cutter = makeCutter(B),
     Smoke = makeSmoke(B),
     Billow = makeBillow(B.eye),
+    Puff = makeBillow(B.eye, MOBILE ? 260 : 460, soilOf(B), 0.9), // dirt, dust and spray of the blasters' hits
     Embers = makeEmbers(B.eye),
     Energy = makeEnergy(B.eye),
     TOP = R + B.top; // Earth: the ground of this world, whichever it is
@@ -90,7 +94,8 @@ export function makeDestroy(B) {
   /** point on the Earth under a screen ray (unit direction), or null */
   const groundR = (x, y, z) => R + Earth.heightAt(x, y, z, 0.05);
   /** where a ray meets the ground as it is now, holes and all: a direction from the planet's middle, or null */
-  function pick(origin, dir) {
+  /** fine: the least step, km. From close to the ground the usual one goes straight through a ridge */
+  function pick(origin, dir, fine = 6) {
     dir = B.inw(dir);
     if (state.phase === 'gone' || state.phase === 'cut') return null;
     const top = TOP,
@@ -107,7 +112,7 @@ export function makeDestroy(B) {
         const r = p.length() || 1;
         return r - groundR(p.x / r, p.y / r, p.z / r);
       };
-    for (let i = 0; i < 260 && t <= far; i++) {
+    for (let i = 0; i < (fine < 6 ? 700 : 260) && t <= far; i++) {
       const h = above(t);
       if (h <= 0) {
         let lo = last,
@@ -121,7 +126,7 @@ export function makeDestroy(B) {
         return p.normalize();
       }
       last = t;
-      t += Math.max(6, h * 0.35);
+      t += Math.max(fine, fine < 6 ? t * 0.004 : 0, h * 0.35);
     }
     return null;
   }
@@ -306,6 +311,8 @@ export function makeDestroy(B) {
     if (!gouge && !quiet && !B.gas && radiusKm >= 150 && radiusKm <= 1000 && !c.through && Deform.list.length < 420)
       spray = ejecta(at, radiusKm);
     B.Sea.hit(at, radiusKm);
+    // seen from low down: water stands up kilometres high
+    if (c.sea && !SPLASH_OLD && B.Surf && radiusKm < 90 && B.eye.length() - R < 60 + radiusKm * 40) B.Surf.fx.big(at, radiusKm);
     if (!quiet && radiusKm > 20) {
       // white-hot drops, flung out in curves that fall back round the hole
       const sp = 520 * Math.pow(radiusKm / 100, 0.42);
@@ -1357,7 +1364,10 @@ void main(){
     Earth.setHeat(Deform.list, state.t);
     if (state.phase !== 'gone') Fire.update(dt, state.t);
     else Fire.fade(dt);
+    Earth.settleDirt(dt);
     Billow.update(dt, camera);
+    Puff.update(dt, camera);
+    Blast.update(dt, camera);
     Energy.update(dt, 1 / PX(camera));
     Earth.thaw(dt);
     Embers.update(dt, state.t, innerHeight * Math.min(devicePixelRatio, 1.5) * 0.5 * camera.projectionMatrix.elements[5] * B.s);
@@ -1571,7 +1581,25 @@ void main(){
     cutOn: Cutter.where,
     ends,
   });
-  group.add(Smoke.mesh, Billow.mesh, Embers.mesh, ...Energy.meshes);
+  group.add(Smoke.mesh, Billow.mesh, Puff.mesh, Embers.mesh, ...Energy.meshes);
+  const Blast = makeBlast({
+    B,
+    group,
+    Earth,
+    Deform,
+    Energy,
+    Billow,
+    Puff,
+    state,
+    items,
+    gnd,
+    shielded,
+    shieldHit,
+    hurt,
+    burnPiece,
+    rubble,
+    aim: d => hitDir.copy(d),
+  });
   const smash = makeCollide({
     B,
     group,
@@ -1797,6 +1825,7 @@ void main(){
       dust = null;
     }
     Billow.clear();
+    Puff.clear();
     Embers.clear();
     Energy.clear();
     Earth.noIce();
@@ -1851,6 +1880,12 @@ void main(){
     add(new THREE.CylinderGeometry(1, 1, 1, 6, 1, true), glow(1, 1, 1));
     add(beamGeo, makeRay('laser').material);
     for (const m of Energy.meshes) add(m.geometry, m.material);
+    // what a small craft's shots throw: one shared set, so only the first world builds it
+    if (Earth.Fields)
+      for (const m of Dirt.make(Earth.U.tGround, Earth.U.tWn).children) {
+        m.geometry.instanceCount ||= 1; // a piece of no size
+        add(m.geometry, m.material);
+      }
     if (Peel) {
       const o = new THREE.Mesh(Peel.part.geometry, Peel.part.material);
       kit.add(o);
@@ -1884,6 +1919,7 @@ void main(){
     showShip,
     pickPiece,
     shootPiece,
+    blast: Blast,
     burnPiece,
     beamPiece,
     update,

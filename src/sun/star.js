@@ -228,6 +228,8 @@ const feed = makeFeed({
   },
 });
 
+let pecks = 0;
+
 const Weapons = {
   asteroid(d) {
     drop(d, { r: 34, power: 0.35, dmg: 0.03 });
@@ -815,6 +817,18 @@ Object.assign(SUN.end, {
   },
   cometHit: dir => {
     if (S.phase === 'alive') strike(dir, 60, 0.8, 0.06);
+  },
+  /** a bolt from the ship's blasters: a small wound now and then, or there would be nothing else left of the skin */
+  blast: {
+    // far: how far the shot came, true km. The pit is about a tenth of that across, or close by it would swallow the ship
+    ground(dir, km, far) {
+      if (S.phase !== 'alive') return null;
+      if (++pecks % 5 === 0) Sun.wound(dir, clamp(far * 5e-5, 0.35, 12), 0.04);
+      if (far > 6e4 && pecks % 3 === 0) Splash.burst(dir, 1, 0.25, 0.012);
+      hurt(0.0003);
+      return 'sun';
+    },
+    piece() {},
   },
   beamPiece() {},
   shootPiece() {},

@@ -5,7 +5,7 @@
      by button   "Skip the air" in orbit: down, four bounces, then the ship is yours again on the way up.
    The way the ship points is turned along a curve, and everything else (speed, heat, the trail) follows from the
    flying itself.
-   localStorage earthfall-skip = off: the air only burns, as up to v83. */
+   localStorage space-engine-skip = off: the air only burns, as up to v83. */
 import { SKIP_OFF } from '../engine/settings.js';
 import * as THREE from 'three';
 import { V3, state, clamp, sstep } from '../engine/world.js';

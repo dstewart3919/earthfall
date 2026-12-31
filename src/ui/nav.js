@@ -6,6 +6,7 @@ import { meeting } from '../worlds/clock.js';
 import { WORLDS, EARTH, MOON, Sys, hereabouts, sunSwell, sunView } from '../worlds/worlds.js';
 import { Ship } from '../ship/ship.js';
 import { Jump } from '../jump/jump.js';
+import { placesOf } from '../worlds/places.js';
 
 const $ = id => document.getElementById(id),
   _p = new V3(),
@@ -241,6 +242,54 @@ export function panel(open, go, from = null, fly = true, steer = false) {
     if (fly && !steer && (w.rings || w.belt)) box.append(ringRow(w, p, go));
   }
   if (fly && !steer && from && (from.rings || from.belt)) box.prepend(ringRow(from, p, go));
+  if (fly && !steer && from && placesOf(from) && from.state.phase === 'alive') box.prepend(...placeRows(from, p, go));
+}
+
+/** places on the world one is at: one row that opens the list */
+function placeRows(w, p, go) {
+  const L = placesOf(w),
+    rows = [],
+    row = (title, note, label, hot, act) => {
+      const r = document.createElement('div');
+      r.className = 'drow';
+      const n = document.createElement('div'),
+        b = document.createElement('b'),
+        s = document.createElement('span'),
+        q = document.createElement('button');
+      b.textContent = title;
+      s.textContent = note;
+      n.append(b, s);
+      q.append(label);
+      if (hot) q.className = 'hot';
+      q.onclick = act;
+      r.append(n, document.createElement('span'), q);
+      return r;
+    };
+  const head = row(
+    'Places on ' + w.the.replace('The', 'the'),
+    w.name === 'earth'
+      ? 'volcanoes, canyons, deserts, reefs'
+      : L.slice(0, 3)
+          .map(q => q.name)
+          .join(', '),
+    'Show',
+    true,
+    () => {
+      const open = rows[0].hidden;
+      for (const r of rows) r.hidden = !open;
+      head.lastChild.textContent = open ? 'Hide' : 'Show';
+    },
+  );
+  for (const q of L) {
+    const r = row(q.name, (q.fire ? 'volcano: ' : '') + q.note, 'Fly', false, () => {
+      p.hidden = true;
+      go('place', w, q);
+    });
+    r.hidden = true;
+    r.style.paddingLeft = '10px';
+    rows.push(r);
+  }
+  return [head, ...rows];
 }
 
 function ringRow(w, p, go) {

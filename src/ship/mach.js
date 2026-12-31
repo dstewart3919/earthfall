@@ -299,7 +299,7 @@ export function mask(model) {
   const h = new THREE.Group();
   h.add(m);
   h.scale.set(1.05, 1.18, 1.03);
-  holder.add(h);
+  holder.add(h, m.clone(true)); // and as it is: swollen from the middle, a thin wingtip no longer lies over itself
   const m2 = m.clone(true),
     dark = new THREE.MeshBasicMaterial({ color: 0, depthTest: false, depthWrite: false, side: THREE.DoubleSide, toneMapped: false });
   m2.traverse(o => {

@@ -36,10 +36,12 @@ const from = l => l.map(f => path.join(root, 'src', f)),
   workers = ['destroy/cut.worker.js', 'ground/ground.worker.js', 'engine/maps.worker.js'];
 const r = await build({ ...options, entryPoints: from(T ? workers : ['main.js', ...workers]) });
 if (T) {
-  await build({ ...options, entryPoints: from(['main.js']), plugins: [three, T.plugin] });
-  const f = path.join(out, 'main.js');
+  await build({ ...options, entryPoints: from(['main.js', ...workers]), plugins: [three, T.plugin] }); // the workers too, each with a watch of its own
   fs.writeFileSync(path.join(out, 'timers.js'), T.runtime());
-  fs.writeFileSync(f, "import './timers.js';\n" + fs.readFileSync(f, 'utf8'));
+  for (const n of ['main.js', ...workers.map(w => path.basename(w))]) {
+    const f = path.join(out, n);
+    fs.writeFileSync(f, "import './timers.js';\n" + fs.readFileSync(f, 'utf8'));
+  }
   console.log('bench: a timer in', T.names.length, 'functions');
 }
 for (const [f, o] of Object.entries(r.metafile.outputs))

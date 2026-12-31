@@ -274,6 +274,53 @@ export function makeSound(ctx) {
       n.start(t, Math.random());
       n.stop(t + long + 0.02);
     },
+    /** a shot from the blasters: a hard click and a tone that falls three octaves. Heard through the hull as well */
+    blaster(loud = 1) {
+      const t = now(),
+        k = 0.94 + 0.12 * Math.random(),
+        long = 0.17,
+        o = ctx.createOscillator(),
+        o2 = ctx.createOscillator(),
+        f = F('lowpass', 5200, 2.5),
+        g = G(0);
+      o.type = 'sawtooth';
+      o2.type = 'square';
+      o.frequency.setValueAtTime(1750 * k, t);
+      o.frequency.exponentialRampToValueAtTime(190 * k, t + long);
+      o2.frequency.setValueAtTime(1180 * k, t);
+      o2.frequency.exponentialRampToValueAtTime(95 * k, t + long);
+      f.frequency.setValueAtTime(5200, t);
+      f.frequency.exponentialRampToValueAtTime(500, t + long);
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.exponentialRampToValueAtTime(0.13 * loud, t + 0.004);
+      g.gain.exponentialRampToValueAtTime(0.0006, t + long);
+      o.connect(f);
+      o2.connect(f);
+      chain(f, g, master);
+      for (const q of [o, o2]) {
+        q.start(t);
+        q.stop(t + long + 0.02);
+      }
+      this.tick(0.22 * loud);
+    },
+    /** a bolt lands: a short crack with some weight in it. loud: less the further off */
+    zap(loud = 0.5) {
+      const t = now(),
+        n = ctx.createBufferSource(),
+        long = 0.14 + 0.22 * loud,
+        f = F('lowpass', 900 + 3800 * loud, 0.8),
+        g = G(0);
+      n.buffer = white.b;
+      n.loop = true;
+      f.frequency.setValueAtTime(900 + 3800 * loud, t);
+      f.frequency.exponentialRampToValueAtTime(140, t + long);
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.exponentialRampToValueAtTime(0.42 * loud, t + 0.006);
+      g.gain.exponentialRampToValueAtTime(0.0006, t + long);
+      chain(n, f, g, master);
+      n.start(t, Math.random() * 2);
+      n.stop(t + long + 0.02);
+    },
     /** something thrown: a rush of air falling in pitch */
     whoosh(loud = 0.3, long = 1.2) {
       const t = now(),
@@ -348,4 +395,6 @@ export const Sound = {
   sonic: live(() => S.sonic()),
   whoosh: live((...a) => S.whoosh(...a)),
   tick: live((...a) => S.tick(...a)),
+  blaster: live((...a) => S.blaster(...a)),
+  zap: live((...a) => S.zap(...a)),
 };

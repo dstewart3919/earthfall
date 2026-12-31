@@ -13,12 +13,19 @@ import * as THREE from 'three';
 import { MOBILE, V4, state, clamp, LOG_PARS_V, LOG_V, LOG_PARS_F, LOG_F } from '../engine/world.js';
 import { noiseTex } from '../destroy/billow.js';
 import { NOZZLES } from './thrust.js';
+import { SHIP_FIRST } from '../engine/settings.js';
+import { isDagger, dress } from './dagger.js';
 
 /* ----- outlines: half-width, half-height and middle height of the shell, a distance s behind its front ----- */
 const S = 78 / 347,
   span = [0, 8, 20, 32, 44, 56, 68, 80, 92, 104, 116, 128, 140, 152, 163],
   lead = [148, 160, 192, 224, 252, 280, 302, 321, 325, 330, 359, 374, 389, 403, 440]; // the Dagger's leading edge, from its build script
-const LE = span.map((v, i) => [v * S, (321.5 - lead[i]) * S]); // half-span, z
+
+// half-span, z. The second list is measured on the Dagger of v100 (dagger3.glb)
+const LE = SHIP_FIRST
+  ? span.map((v, i) => [v * S, (321.5 - lead[i]) * S])
+  : // prettier-ignore
+    [[0, 39.2], [1, 37.1], [2, 33.6], [3, 31.9], [4, 27.6], [6, 21.3], [8, 14.8], [10, 9.5], [12, 4.7], [14, 1.7], [16, -1.5], [18, -4.5], [20, -6.7], [22, -7.5], [24, -7.6], [26, -13.3], [28, -15.1], [30, -17], [32, -20.3], [34, -23.5], [35, -26.3], [36, -30.9], [36.6, -35.6]];
 
 const leadAt = x => {
   x = Math.abs(x);
@@ -395,13 +402,16 @@ export function heatHull(model) {
   const U = {
       uSoot: { value: 0 },
       uSkin: { value: 0 },
+      uBurn: { value: 1 }, // the light inside the engines; the fleet's are always lit
+      uClock: { value: 0 },
       tHotN: { value: noiseTex() },
       uEng: { value: V4() }, // the power of the three engines (thrust.js), and how hot their nozzles are
       uPod: { value: NOZZLES.map(([x, y, r]) => new THREE.Vector3(x, y, r)) },
     },
     done = new Set(),
     eng = V4();
-  let now = 0;
+  let now = 0,
+    lit = 1;
   model.traverse(o => {
     if (!o.isMesh) return;
     const p = o.geometry.attributes.position,
@@ -424,17 +434,22 @@ export function heatHull(model) {
     o.onBeforeRender = () => {
       U.uSkin.value = now;
       U.uEng.value.copy(eng);
+      U.uBurn.value = lit;
+      U.uClock.value = state.t % 600;
     };
     o.onAfterRender = () => {
       U.uSkin.value = 0; // the fleet's copies share the material
       U.uEng.value.set(0, 0, 0, 0);
+      U.uBurn.value = 1;
     };
     for (const m of [o.material].flat()) {
       if (done.has(m)) continue;
       done.add(m);
-      m.customProgramCacheKey = () => 'hot-hull';
+      const own = isDagger(o);
+      m.customProgramCacheKey = () => (own ? 'hot-dagger' : 'hot-hull');
       m.onBeforeCompile = s => {
         Object.assign(s.uniforms, U);
+        if (own) dress(s);
         s.vertexShader = s.vertexShader
           .replace('#include <common>', '#include <common>\nattribute vec4 aLead; varying vec4 vLead;')
           .replace('#include <begin_vertex>', '#include <begin_vertex>\nvLead=aLead;');
@@ -484,8 +499,9 @@ export function heatHull(model) {
       m.needsUpdate = true;
     }
   });
-  return (k, soot = 0, powers = null, hot = 0) => {
+  return (k, soot = 0, powers = null, hot = 0, burn = 1) => {
     now = k;
+    lit = burn;
     if (powers) eng.set(powers.x, powers.y, powers.z, hot);
     U.uSoot.value = soot;
   };

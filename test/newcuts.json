@@ -1,0 +1,1595 @@
+{
+"sea": [
+[
+"swell far (swellAt)",
+[
+"Swell sw=swellAt(up,dist,uTime,smoothstep(5.0,40.0,dist)*big);",
+"Swell sw=Swell(vec3(0.0),1.0,0.5,0.0);"
+]
+],
+[
+"cloud shadow on sea",
+[
+"if(sunH>-0.02){\n    vec3 sp",
+"if(false){\n    vec3 sp"
+]
+],
+[
+"wake rings (wkFine)",
+[
+"wkFine(vQ,P,dist,sl,fo,rough_);",
+""
+]
+],
+[
+"wave layers 0-2",
+[
+"if(big>0.0 && w0>0.0)",
+"if(false)"
+],
+[
+"if(big>0.0 && w1>0.0)",
+"if(false)"
+],
+[
+"if(w2>0.0){\n      vec4 b2",
+"if(false){\n      vec4 b2"
+]
+],
+[
+"gust noise",
+[
+"dist<90.0 ? mix(0.55",
+"dist<0.0 ? mix(0.55"
+]
+],
+[
+"breakers",
+[
+"if(dep<17.0 && dist<60.0)",
+"if(false)"
+]
+],
+[
+"bed seen through",
+[
+"if(th<26.0 && dist<14.0)",
+"if(false)"
+]
+],
+[
+"sunlight sunAt",
+[
+"vec3 sL=sunAt(vP+uEyeUp,uSun);\n  float sA",
+"vec3 sL=vec3(1.0);\n  float sA"
+]
+],
+[
+"foam lace",
+[
+"if(foam>0.01)",
+"if(false)"
+]
+],
+[
+"tsunami map",
+[
+"if(uSeaOn>0.5){\n    vec2 uv",
+"if(false){\n    vec2 uv"
+]
+],
+[
+"sun glint",
+[
+"col+=sunCol*cs*sunIn(",
+"col+=0.0*sunIn("
+]
+],
+[
+"all of the sea's pixels",
+[
+"  vec3 up=normalize(vP+uEyeUp), V=-normalize(vDir), P=vP+uOff;",
+"  if(vP.x<1.0e9){ gl_FragColor=vec4(0.0,0.02,0.05,1.0); return; }\n  vec3 up=normalize(vP+uEyeUp), V=-normalize(vDir), P=vP+uOff;"
+]
+]
+],
+"seahigh": [
+[
+"swell far (swellAt)",
+[
+"Swell sw=swellAt(up,dist,uTime,smoothstep(5.0,40.0,dist)*big);",
+"Swell sw=Swell(vec3(0.0),1.0,0.5,0.0);"
+]
+],
+[
+"cloud shadow on sea",
+[
+"if(sunH>-0.02){\n    vec3 sp",
+"if(false){\n    vec3 sp"
+]
+],
+[
+"wake rings (wkFine)",
+[
+"wkFine(vQ,P,dist,sl,fo,rough_);",
+""
+]
+],
+[
+"wave layers 0-2",
+[
+"if(big>0.0 && w0>0.0)",
+"if(false)"
+],
+[
+"if(big>0.0 && w1>0.0)",
+"if(false)"
+],
+[
+"if(w2>0.0){\n      vec4 b2",
+"if(false){\n      vec4 b2"
+]
+],
+[
+"gust noise",
+[
+"dist<90.0 ? mix(0.55",
+"dist<0.0 ? mix(0.55"
+]
+],
+[
+"breakers",
+[
+"if(dep<17.0 && dist<60.0)",
+"if(false)"
+]
+],
+[
+"bed seen through",
+[
+"if(th<26.0 && dist<14.0)",
+"if(false)"
+]
+],
+[
+"sunlight sunAt",
+[
+"vec3 sL=sunAt(vP+uEyeUp,uSun);\n  float sA",
+"vec3 sL=vec3(1.0);\n  float sA"
+]
+],
+[
+"foam lace",
+[
+"if(foam>0.01)",
+"if(false)"
+]
+],
+[
+"tsunami map",
+[
+"if(uSeaOn>0.5){\n    vec2 uv",
+"if(false){\n    vec2 uv"
+]
+],
+[
+"sun glint",
+[
+"col+=sunCol*cs*sunIn(",
+"col+=0.0*sunIn("
+]
+],
+[
+"all of the sea's pixels",
+[
+"  vec3 up=normalize(vP+uEyeUp), V=-normalize(vDir), P=vP+uOff;",
+"  if(vP.x<1.0e9){ gl_FragColor=vec4(0.0,0.02,0.05,1.0); return; }\n  vec3 up=normalize(vP+uEyeUp), V=-normalize(vDir), P=vP+uOff;"
+]
+]
+],
+"surf": [
+[
+"swell far (swellAt)",
+[
+"Swell sw=swellAt(up,dist,uTime,smoothstep(5.0,40.0,dist)*big);",
+"Swell sw=Swell(vec3(0.0),1.0,0.5,0.0);"
+]
+],
+[
+"cloud shadow on sea",
+[
+"if(sunH>-0.02){\n    vec3 sp",
+"if(false){\n    vec3 sp"
+]
+],
+[
+"wake rings (wkFine)",
+[
+"wkFine(vQ,P,dist,sl,fo,rough_);",
+""
+]
+],
+[
+"wave layers 0-2",
+[
+"if(big>0.0 && w0>0.0)",
+"if(false)"
+],
+[
+"if(big>0.0 && w1>0.0)",
+"if(false)"
+],
+[
+"if(w2>0.0){\n      vec4 b2",
+"if(false){\n      vec4 b2"
+]
+],
+[
+"gust noise",
+[
+"dist<90.0 ? mix(0.55",
+"dist<0.0 ? mix(0.55"
+]
+],
+[
+"breakers",
+[
+"if(dep<17.0 && dist<60.0)",
+"if(false)"
+]
+],
+[
+"bed seen through",
+[
+"if(th<26.0 && dist<14.0)",
+"if(false)"
+]
+],
+[
+"sunlight sunAt",
+[
+"vec3 sL=sunAt(vP+uEyeUp,uSun);\n  float sA",
+"vec3 sL=vec3(1.0);\n  float sA"
+]
+],
+[
+"foam lace",
+[
+"if(foam>0.01)",
+"if(false)"
+]
+],
+[
+"tsunami map",
+[
+"if(uSeaOn>0.5){\n    vec2 uv",
+"if(false){\n    vec2 uv"
+]
+],
+[
+"sun glint",
+[
+"col+=sunCol*cs*sunIn(",
+"col+=0.0*sunIn("
+]
+],
+[
+"all of the sea's pixels",
+[
+"  vec3 up=normalize(vP+uEyeUp), V=-normalize(vDir), P=vP+uOff;",
+"  if(vP.x<1.0e9){ gl_FragColor=vec4(0.0,0.02,0.05,1.0); return; }\n  vec3 up=normalize(vP+uEyeUp), V=-normalize(vDir), P=vP+uOff;"
+]
+]
+],
+"*earth": [],
+"alps": [
+[
+"all of the ground's pixels",
+[
+"  vec3 N=normalize(vN); vec3 up=normalize(vP+uEyeUp);",
+"  if(vP.x<1.0e9){ gl_FragColor=vec4(0.1,0.1,0.05,1.0); return; }\n  vec3 N=normalize(vN); vec3 up=normalize(vP+uEyeUp);"
+]
+],
+[
+"land look, whole",
+[
+"if(look && far_>0.0",
+"if(false && far_>0.0"
+]
+],
+[
+"cloud shadow on land",
+[
+"cs*=1.0-0.55*smoothstep(0.32,0.75,shadeOf(sp,wx,slow));",
+"cs*=1.0;"
+]
+],
+[
+"sky light",
+[
+"skyLight(n,up,dot(up,uSun))*skyK",
+"vec3(0.1,0.14,0.22)"
+]
+],
+[
+"sharp map",
+[
+"if(uShC.w>0.0){",
+"if(false){"
+]
+],
+[
+"beach",
+[
+"dist<300.0 && bed<0.016",
+"dist<0.0 && bed<0.016"
+]
+],
+[
+"look: fine noise n3 n4",
+[
+"n3=vno(wp*6.5), n4=dist<9.0 ? vno(wp*31.0) : 0.5",
+"n3=0.5, n4=0.5"
+]
+],
+[
+"look: broad noise n1 n2",
+[
+"float n1=vno(WIDE*0.19), n2=vno(wp*1.25)*0.62+vno(wp*0.43+3.7)*0.38",
+"float n1=0.5, n2=0.5"
+]
+],
+[
+"look: second size of each material",
+[
+"if(w<1.0){ vec4 t=texture(tGround",
+"if(w<0.0){ vec4 t=texture(tGround"
+]
+],
+[
+"look: rock faces",
+[
+"if(rock>0.0){\n    vec2 w",
+"if(false){\n    vec2 w"
+]
+],
+[
+"look: scree",
+[
+"if(scree>0.01){\n    vec4 t=part(uLm[8],q,dist,9.0);\n    t.rgb=tint",
+"if(false){\n    vec4 t=part(uLm[8],q,dist,9.0);\n    t.rgb=tint"
+]
+],
+[
+"look: woods",
+[
+"if(wood>0.0){\n    float fir",
+"if(false){\n    float fir"
+]
+],
+[
+"look: bushes",
+[
+"if(bushes>0.0)",
+"if(false)"
+]
+],
+[
+"look: grass",
+[
+"if(grass>0.0 && wood<1.0)",
+"if(false)"
+]
+],
+[
+"look: dry earth",
+[
+"if(dry>0.0 && grass<1.0)",
+"if(false)"
+]
+],
+[
+"look: fields",
+[
+"if(farm>0.0){\n    f=above",
+"if(false){\n    f=above"
+]
+],
+[
+"look: snow",
+[
+"if(snow>0.0){\n    vec4 t=part",
+"if(false){\n    vec4 t=part"
+]
+],
+[
+"volcano ash",
+[
+"uVo[0].w>0.0) for",
+"uVo[0].w>9e9) for"
+]
+],
+[
+"close material + parallax",
+[
+"if(near>0.0 && water<0.5 && newSea<0.5 && uSeam<=0.0){",
+"if(false){"
+]
+]
+],
+"fields": [
+[
+"all of the ground's pixels",
+[
+"  vec3 N=normalize(vN); vec3 up=normalize(vP+uEyeUp);",
+"  if(vP.x<1.0e9){ gl_FragColor=vec4(0.1,0.1,0.05,1.0); return; }\n  vec3 N=normalize(vN); vec3 up=normalize(vP+uEyeUp);"
+]
+],
+[
+"land look, whole",
+[
+"if(look && far_>0.0",
+"if(false && far_>0.0"
+]
+],
+[
+"cloud shadow on land",
+[
+"cs*=1.0-0.55*smoothstep(0.32,0.75,shadeOf(sp,wx,slow));",
+"cs*=1.0;"
+]
+],
+[
+"sky light",
+[
+"skyLight(n,up,dot(up,uSun))*skyK",
+"vec3(0.1,0.14,0.22)"
+]
+],
+[
+"sharp map",
+[
+"if(uShC.w>0.0){",
+"if(false){"
+]
+],
+[
+"beach",
+[
+"dist<300.0 && bed<0.016",
+"dist<0.0 && bed<0.016"
+]
+],
+[
+"look: fine noise n3 n4",
+[
+"n3=vno(wp*6.5), n4=dist<9.0 ? vno(wp*31.0) : 0.5",
+"n3=0.5, n4=0.5"
+]
+],
+[
+"look: broad noise n1 n2",
+[
+"float n1=vno(WIDE*0.19), n2=vno(wp*1.25)*0.62+vno(wp*0.43+3.7)*0.38",
+"float n1=0.5, n2=0.5"
+]
+],
+[
+"look: second size of each material",
+[
+"if(w<1.0){ vec4 t=texture(tGround",
+"if(w<0.0){ vec4 t=texture(tGround"
+]
+],
+[
+"look: rock faces",
+[
+"if(rock>0.0){\n    vec2 w",
+"if(false){\n    vec2 w"
+]
+],
+[
+"look: scree",
+[
+"if(scree>0.01){\n    vec4 t=part(uLm[8],q,dist,9.0);\n    t.rgb=tint",
+"if(false){\n    vec4 t=part(uLm[8],q,dist,9.0);\n    t.rgb=tint"
+]
+],
+[
+"look: woods",
+[
+"if(wood>0.0){\n    float fir",
+"if(false){\n    float fir"
+]
+],
+[
+"look: bushes",
+[
+"if(bushes>0.0)",
+"if(false)"
+]
+],
+[
+"look: grass",
+[
+"if(grass>0.0 && wood<1.0)",
+"if(false)"
+]
+],
+[
+"look: dry earth",
+[
+"if(dry>0.0 && grass<1.0)",
+"if(false)"
+]
+],
+[
+"look: fields",
+[
+"if(farm>0.0){\n    f=above",
+"if(false){\n    f=above"
+]
+],
+[
+"look: snow",
+[
+"if(snow>0.0){\n    vec4 t=part",
+"if(false){\n    vec4 t=part"
+]
+],
+[
+"volcano ash",
+[
+"uVo[0].w>0.0) for",
+"uVo[0].w>9e9) for"
+]
+],
+[
+"close material + parallax",
+[
+"if(near>0.0 && water<0.5 && newSea<0.5 && uSeam<=0.0){",
+"if(false){"
+]
+]
+],
+"river": [
+[
+"all of the ground's pixels",
+[
+"  vec3 N=normalize(vN); vec3 up=normalize(vP+uEyeUp);",
+"  if(vP.x<1.0e9){ gl_FragColor=vec4(0.1,0.1,0.05,1.0); return; }\n  vec3 N=normalize(vN); vec3 up=normalize(vP+uEyeUp);"
+]
+],
+[
+"land look, whole",
+[
+"if(look && far_>0.0",
+"if(false && far_>0.0"
+]
+],
+[
+"cloud shadow on land",
+[
+"cs*=1.0-0.55*smoothstep(0.32,0.75,shadeOf(sp,wx,slow));",
+"cs*=1.0;"
+]
+],
+[
+"sky light",
+[
+"skyLight(n,up,dot(up,uSun))*skyK",
+"vec3(0.1,0.14,0.22)"
+]
+],
+[
+"sharp map",
+[
+"if(uShC.w>0.0){",
+"if(false){"
+]
+],
+[
+"beach",
+[
+"dist<300.0 && bed<0.016",
+"dist<0.0 && bed<0.016"
+]
+],
+[
+"look: fine noise n3 n4",
+[
+"n3=vno(wp*6.5), n4=dist<9.0 ? vno(wp*31.0) : 0.5",
+"n3=0.5, n4=0.5"
+]
+],
+[
+"look: broad noise n1 n2",
+[
+"float n1=vno(WIDE*0.19), n2=vno(wp*1.25)*0.62+vno(wp*0.43+3.7)*0.38",
+"float n1=0.5, n2=0.5"
+]
+],
+[
+"look: second size of each material",
+[
+"if(w<1.0){ vec4 t=texture(tGround",
+"if(w<0.0){ vec4 t=texture(tGround"
+]
+],
+[
+"look: rock faces",
+[
+"if(rock>0.0){\n    vec2 w",
+"if(false){\n    vec2 w"
+]
+],
+[
+"look: scree",
+[
+"if(scree>0.01){\n    vec4 t=part(uLm[8],q,dist,9.0);\n    t.rgb=tint",
+"if(false){\n    vec4 t=part(uLm[8],q,dist,9.0);\n    t.rgb=tint"
+]
+],
+[
+"look: woods",
+[
+"if(wood>0.0){\n    float fir",
+"if(false){\n    float fir"
+]
+],
+[
+"look: bushes",
+[
+"if(bushes>0.0)",
+"if(false)"
+]
+],
+[
+"look: grass",
+[
+"if(grass>0.0 && wood<1.0)",
+"if(false)"
+]
+],
+[
+"look: dry earth",
+[
+"if(dry>0.0 && grass<1.0)",
+"if(false)"
+]
+],
+[
+"look: fields",
+[
+"if(farm>0.0){\n    f=above",
+"if(false){\n    f=above"
+]
+],
+[
+"look: snow",
+[
+"if(snow>0.0){\n    vec4 t=part",
+"if(false){\n    vec4 t=part"
+]
+],
+[
+"volcano ash",
+[
+"uVo[0].w>0.0) for",
+"uVo[0].w>9e9) for"
+]
+],
+[
+"close material + parallax",
+[
+"if(near>0.0 && water<0.5 && newSea<0.5 && uSeam<=0.0){",
+"if(false){"
+]
+]
+],
+"etna": [
+[
+"all of the ground's pixels",
+[
+"  vec3 N=normalize(vN); vec3 up=normalize(vP+uEyeUp);",
+"  if(vP.x<1.0e9){ gl_FragColor=vec4(0.1,0.1,0.05,1.0); return; }\n  vec3 N=normalize(vN); vec3 up=normalize(vP+uEyeUp);"
+]
+],
+[
+"land look, whole",
+[
+"if(look && far_>0.0",
+"if(false && far_>0.0"
+]
+],
+[
+"cloud shadow on land",
+[
+"cs*=1.0-0.55*smoothstep(0.32,0.75,shadeOf(sp,wx,slow));",
+"cs*=1.0;"
+]
+],
+[
+"sky light",
+[
+"skyLight(n,up,dot(up,uSun))*skyK",
+"vec3(0.1,0.14,0.22)"
+]
+],
+[
+"sharp map",
+[
+"if(uShC.w>0.0){",
+"if(false){"
+]
+],
+[
+"beach",
+[
+"dist<300.0 && bed<0.016",
+"dist<0.0 && bed<0.016"
+]
+],
+[
+"look: fine noise n3 n4",
+[
+"n3=vno(wp*6.5), n4=dist<9.0 ? vno(wp*31.0) : 0.5",
+"n3=0.5, n4=0.5"
+]
+],
+[
+"look: broad noise n1 n2",
+[
+"float n1=vno(WIDE*0.19), n2=vno(wp*1.25)*0.62+vno(wp*0.43+3.7)*0.38",
+"float n1=0.5, n2=0.5"
+]
+],
+[
+"look: second size of each material",
+[
+"if(w<1.0){ vec4 t=texture(tGround",
+"if(w<0.0){ vec4 t=texture(tGround"
+]
+],
+[
+"look: rock faces",
+[
+"if(rock>0.0){\n    vec2 w",
+"if(false){\n    vec2 w"
+]
+],
+[
+"look: scree",
+[
+"if(scree>0.01){\n    vec4 t=part(uLm[8],q,dist,9.0);\n    t.rgb=tint",
+"if(false){\n    vec4 t=part(uLm[8],q,dist,9.0);\n    t.rgb=tint"
+]
+],
+[
+"look: woods",
+[
+"if(wood>0.0){\n    float fir",
+"if(false){\n    float fir"
+]
+],
+[
+"look: bushes",
+[
+"if(bushes>0.0)",
+"if(false)"
+]
+],
+[
+"look: grass",
+[
+"if(grass>0.0 && wood<1.0)",
+"if(false)"
+]
+],
+[
+"look: dry earth",
+[
+"if(dry>0.0 && grass<1.0)",
+"if(false)"
+]
+],
+[
+"look: fields",
+[
+"if(farm>0.0){\n    f=above",
+"if(false){\n    f=above"
+]
+],
+[
+"look: snow",
+[
+"if(snow>0.0){\n    vec4 t=part",
+"if(false){\n    vec4 t=part"
+]
+],
+[
+"volcano ash",
+[
+"uVo[0].w>0.0) for",
+"uVo[0].w>9e9) for"
+]
+],
+[
+"close material + parallax",
+[
+"if(near>0.0 && water<0.5 && newSea<0.5 && uSeam<=0.0){",
+"if(false){"
+]
+]
+],
+"land60": [
+[
+"all of the ground's pixels",
+[
+"  vec3 N=normalize(vN); vec3 up=normalize(vP+uEyeUp);",
+"  if(vP.x<1.0e9){ gl_FragColor=vec4(0.1,0.1,0.05,1.0); return; }\n  vec3 N=normalize(vN); vec3 up=normalize(vP+uEyeUp);"
+]
+],
+[
+"land look, whole",
+[
+"if(look && far_>0.0",
+"if(false && far_>0.0"
+]
+],
+[
+"cloud shadow on land",
+[
+"cs*=1.0-0.55*smoothstep(0.32,0.75,shadeOf(sp,wx,slow));",
+"cs*=1.0;"
+]
+],
+[
+"sky light",
+[
+"skyLight(n,up,dot(up,uSun))*skyK",
+"vec3(0.1,0.14,0.22)"
+]
+],
+[
+"sharp map",
+[
+"if(uShC.w>0.0){",
+"if(false){"
+]
+],
+[
+"beach",
+[
+"dist<300.0 && bed<0.016",
+"dist<0.0 && bed<0.016"
+]
+],
+[
+"look: fine noise n3 n4",
+[
+"n3=vno(wp*6.5), n4=dist<9.0 ? vno(wp*31.0) : 0.5",
+"n3=0.5, n4=0.5"
+]
+],
+[
+"look: broad noise n1 n2",
+[
+"float n1=vno(WIDE*0.19), n2=vno(wp*1.25)*0.62+vno(wp*0.43+3.7)*0.38",
+"float n1=0.5, n2=0.5"
+]
+],
+[
+"look: second size of each material",
+[
+"if(w<1.0){ vec4 t=texture(tGround",
+"if(w<0.0){ vec4 t=texture(tGround"
+]
+],
+[
+"look: rock faces",
+[
+"if(rock>0.0){\n    vec2 w",
+"if(false){\n    vec2 w"
+]
+],
+[
+"look: scree",
+[
+"if(scree>0.01){\n    vec4 t=part(uLm[8],q,dist,9.0);\n    t.rgb=tint",
+"if(false){\n    vec4 t=part(uLm[8],q,dist,9.0);\n    t.rgb=tint"
+]
+],
+[
+"look: woods",
+[
+"if(wood>0.0){\n    float fir",
+"if(false){\n    float fir"
+]
+],
+[
+"look: bushes",
+[
+"if(bushes>0.0)",
+"if(false)"
+]
+],
+[
+"look: grass",
+[
+"if(grass>0.0 && wood<1.0)",
+"if(false)"
+]
+],
+[
+"look: dry earth",
+[
+"if(dry>0.0 && grass<1.0)",
+"if(false)"
+]
+],
+[
+"look: fields",
+[
+"if(farm>0.0){\n    f=above",
+"if(false){\n    f=above"
+]
+],
+[
+"look: snow",
+[
+"if(snow>0.0){\n    vec4 t=part",
+"if(false){\n    vec4 t=part"
+]
+],
+[
+"volcano ash",
+[
+"uVo[0].w>0.0) for",
+"uVo[0].w>9e9) for"
+]
+],
+[
+"close material + parallax",
+[
+"if(near>0.0 && water<0.5 && newSea<0.5 && uSeam<=0.0){",
+"if(false){"
+]
+]
+],
+"orbit": [
+[
+"all of the ground's pixels",
+[
+"  vec3 N=normalize(vN); vec3 up=normalize(vP+uEyeUp);",
+"  if(vP.x<1.0e9){ gl_FragColor=vec4(0.1,0.1,0.05,1.0); return; }\n  vec3 N=normalize(vN); vec3 up=normalize(vP+uEyeUp);"
+]
+],
+[
+"land look, whole",
+[
+"if(look && far_>0.0",
+"if(false && far_>0.0"
+]
+],
+[
+"cloud shadow on land",
+[
+"cs*=1.0-0.55*smoothstep(0.32,0.75,shadeOf(sp,wx,slow));",
+"cs*=1.0;"
+]
+],
+[
+"sky light",
+[
+"skyLight(n,up,dot(up,uSun))*skyK",
+"vec3(0.1,0.14,0.22)"
+]
+],
+[
+"sharp map",
+[
+"if(uShC.w>0.0){",
+"if(false){"
+]
+],
+[
+"beach",
+[
+"dist<300.0 && bed<0.016",
+"dist<0.0 && bed<0.016"
+]
+],
+[
+"look: fine noise n3 n4",
+[
+"n3=vno(wp*6.5), n4=dist<9.0 ? vno(wp*31.0) : 0.5",
+"n3=0.5, n4=0.5"
+]
+],
+[
+"look: broad noise n1 n2",
+[
+"float n1=vno(WIDE*0.19), n2=vno(wp*1.25)*0.62+vno(wp*0.43+3.7)*0.38",
+"float n1=0.5, n2=0.5"
+]
+],
+[
+"look: second size of each material",
+[
+"if(w<1.0){ vec4 t=texture(tGround",
+"if(w<0.0){ vec4 t=texture(tGround"
+]
+],
+[
+"look: rock faces",
+[
+"if(rock>0.0){\n    vec2 w",
+"if(false){\n    vec2 w"
+]
+],
+[
+"look: scree",
+[
+"if(scree>0.01){\n    vec4 t=part(uLm[8],q,dist,9.0);\n    t.rgb=tint",
+"if(false){\n    vec4 t=part(uLm[8],q,dist,9.0);\n    t.rgb=tint"
+]
+],
+[
+"look: woods",
+[
+"if(wood>0.0){\n    float fir",
+"if(false){\n    float fir"
+]
+],
+[
+"look: bushes",
+[
+"if(bushes>0.0)",
+"if(false)"
+]
+],
+[
+"look: grass",
+[
+"if(grass>0.0 && wood<1.0)",
+"if(false)"
+]
+],
+[
+"look: dry earth",
+[
+"if(dry>0.0 && grass<1.0)",
+"if(false)"
+]
+],
+[
+"look: fields",
+[
+"if(farm>0.0){\n    f=above",
+"if(false){\n    f=above"
+]
+],
+[
+"look: snow",
+[
+"if(snow>0.0){\n    vec4 t=part",
+"if(false){\n    vec4 t=part"
+]
+],
+[
+"volcano ash",
+[
+"uVo[0].w>0.0) for",
+"uVo[0].w>9e9) for"
+]
+],
+[
+"close material + parallax",
+[
+"if(near>0.0 && water<0.5 && newSea<0.5 && uSeam<=0.0){",
+"if(false){"
+]
+]
+],
+"mars": [
+[
+"all of the ground's pixels",
+[
+"  vec3 N=normalize(vN); vec3 up=normalize(vP+uEyeUp);",
+"  if(vP.x<1.0e9){ gl_FragColor=vec4(0.1,0.1,0.05,1.0); return; }\n  vec3 N=normalize(vN); vec3 up=normalize(vP+uEyeUp);"
+]
+],
+[
+"dry look, whole",
+[
+"if(uLook>1.5 && AIRLESS && uSeam<=0.0 && far_>0.0",
+"if(false && far_>0.0"
+]
+],
+[
+"craters by noise (PIT)",
+[
+"if(AIRLESS && uSeam<=0.0)\n  {",
+"if(false)\n  {"
+]
+],
+[
+"wide look",
+[
+"if(uWide>0.0 && uLook>1.5 && dist>40.0",
+"if(false && dist>40.0"
+]
+],
+[
+"dry: noises",
+[
+"float n1=vno(WIDE*0.085), n2=vno(wp*0.93)*0.6+vno(wp*0.33+3.7)*0.4, n3=vno(wp*4.7), n4=dist<9.0 ? vno(wp*23.0) : 0.5;",
+"float n1=0.5,n2=0.5,n3=0.5,n4=0.5;"
+]
+],
+[
+"dry: second size",
+[
+"if(w<1.0){ vec4 t=texture(tGround",
+"if(w<0.0){ vec4 t=texture(tGround"
+]
+],
+[
+"dry: rock faces",
+[
+"if(rock>0.0){\n    vec2 w=vec2(abs(dot(N,uGa)),abs(dot(N,uGb)));\n    w=w*w; w*=w; w/=max(w.x+w.y,1e-5);\n    float bd",
+"if(false){\n    vec2 w=vec2(abs(dot(N,uGa)),abs(dot(N,uGb)));\n    w=w*w; w*=w; w/=max(w.x+w.y,1e-5);\n    float bd"
+]
+],
+[
+"dry: stones",
+[
+"if(st>0.01)",
+"if(false)"
+]
+],
+[
+"dry: plates",
+[
+"if(pl>0.01)",
+"if(false)"
+]
+],
+[
+"dry: dunes",
+[
+"if(dn>0.01){",
+"if(false){"
+]
+],
+[
+"dry: scree",
+[
+"if(scree>0.01){ vec4 t=part(uLm[8],q,dist,9.0); t.rgb=toned",
+"if(false){ vec4 t=part(uLm[8],q,dist,9.0); t.rgb=toned"
+]
+],
+[
+"dry: beds",
+[
+"if(bands>0.01)",
+"if(false)"
+]
+],
+[
+"dry: growth",
+[
+"if(green>0.0 && rock<1.0)",
+"if(false)"
+]
+],
+[
+"close material + parallax",
+[
+"if(near>0.0 && water<0.5 && newSea<0.5 && uSeam<=0.0){",
+"if(false){"
+]
+]
+],
+"mars60": [
+[
+"all of the ground's pixels",
+[
+"  vec3 N=normalize(vN); vec3 up=normalize(vP+uEyeUp);",
+"  if(vP.x<1.0e9){ gl_FragColor=vec4(0.1,0.1,0.05,1.0); return; }\n  vec3 N=normalize(vN); vec3 up=normalize(vP+uEyeUp);"
+]
+],
+[
+"dry look, whole",
+[
+"if(uLook>1.5 && AIRLESS && uSeam<=0.0 && far_>0.0",
+"if(false && far_>0.0"
+]
+],
+[
+"craters by noise (PIT)",
+[
+"if(AIRLESS && uSeam<=0.0)\n  {",
+"if(false)\n  {"
+]
+],
+[
+"wide look",
+[
+"if(uWide>0.0 && uLook>1.5 && dist>40.0",
+"if(false && dist>40.0"
+]
+],
+[
+"dry: noises",
+[
+"float n1=vno(WIDE*0.085), n2=vno(wp*0.93)*0.6+vno(wp*0.33+3.7)*0.4, n3=vno(wp*4.7), n4=dist<9.0 ? vno(wp*23.0) : 0.5;",
+"float n1=0.5,n2=0.5,n3=0.5,n4=0.5;"
+]
+],
+[
+"dry: second size",
+[
+"if(w<1.0){ vec4 t=texture(tGround",
+"if(w<0.0){ vec4 t=texture(tGround"
+]
+],
+[
+"dry: rock faces",
+[
+"if(rock>0.0){\n    vec2 w=vec2(abs(dot(N,uGa)),abs(dot(N,uGb)));\n    w=w*w; w*=w; w/=max(w.x+w.y,1e-5);\n    float bd",
+"if(false){\n    vec2 w=vec2(abs(dot(N,uGa)),abs(dot(N,uGb)));\n    w=w*w; w*=w; w/=max(w.x+w.y,1e-5);\n    float bd"
+]
+],
+[
+"dry: stones",
+[
+"if(st>0.01)",
+"if(false)"
+]
+],
+[
+"dry: plates",
+[
+"if(pl>0.01)",
+"if(false)"
+]
+],
+[
+"dry: dunes",
+[
+"if(dn>0.01){",
+"if(false){"
+]
+],
+[
+"dry: scree",
+[
+"if(scree>0.01){ vec4 t=part(uLm[8],q,dist,9.0); t.rgb=toned",
+"if(false){ vec4 t=part(uLm[8],q,dist,9.0); t.rgb=toned"
+]
+],
+[
+"dry: beds",
+[
+"if(bands>0.01)",
+"if(false)"
+]
+],
+[
+"dry: growth",
+[
+"if(green>0.0 && rock<1.0)",
+"if(false)"
+]
+],
+[
+"close material + parallax",
+[
+"if(near>0.0 && water<0.5 && newSea<0.5 && uSeam<=0.0){",
+"if(false){"
+]
+]
+],
+"moon": [
+[
+"all of the ground's pixels",
+[
+"  vec3 N=normalize(vN); vec3 up=normalize(vP+uEyeUp);",
+"  if(vP.x<1.0e9){ gl_FragColor=vec4(0.1,0.1,0.05,1.0); return; }\n  vec3 N=normalize(vN); vec3 up=normalize(vP+uEyeUp);"
+]
+],
+[
+"dry look, whole",
+[
+"if(uLook>1.5 && AIRLESS && uSeam<=0.0 && far_>0.0",
+"if(false && far_>0.0"
+]
+],
+[
+"craters by noise (PIT)",
+[
+"if(AIRLESS && uSeam<=0.0)\n  {",
+"if(false)\n  {"
+]
+],
+[
+"wide look",
+[
+"if(uWide>0.0 && uLook>1.5 && dist>40.0",
+"if(false && dist>40.0"
+]
+],
+[
+"dry: noises",
+[
+"float n1=vno(WIDE*0.085), n2=vno(wp*0.93)*0.6+vno(wp*0.33+3.7)*0.4, n3=vno(wp*4.7), n4=dist<9.0 ? vno(wp*23.0) : 0.5;",
+"float n1=0.5,n2=0.5,n3=0.5,n4=0.5;"
+]
+],
+[
+"dry: second size",
+[
+"if(w<1.0){ vec4 t=texture(tGround",
+"if(w<0.0){ vec4 t=texture(tGround"
+]
+],
+[
+"dry: rock faces",
+[
+"if(rock>0.0){\n    vec2 w=vec2(abs(dot(N,uGa)),abs(dot(N,uGb)));\n    w=w*w; w*=w; w/=max(w.x+w.y,1e-5);\n    float bd",
+"if(false){\n    vec2 w=vec2(abs(dot(N,uGa)),abs(dot(N,uGb)));\n    w=w*w; w*=w; w/=max(w.x+w.y,1e-5);\n    float bd"
+]
+],
+[
+"dry: stones",
+[
+"if(st>0.01)",
+"if(false)"
+]
+],
+[
+"dry: plates",
+[
+"if(pl>0.01)",
+"if(false)"
+]
+],
+[
+"dry: dunes",
+[
+"if(dn>0.01){",
+"if(false){"
+]
+],
+[
+"dry: scree",
+[
+"if(scree>0.01){ vec4 t=part(uLm[8],q,dist,9.0); t.rgb=toned",
+"if(false){ vec4 t=part(uLm[8],q,dist,9.0); t.rgb=toned"
+]
+],
+[
+"dry: beds",
+[
+"if(bands>0.01)",
+"if(false)"
+]
+],
+[
+"dry: growth",
+[
+"if(green>0.0 && rock<1.0)",
+"if(false)"
+]
+],
+[
+"close material + parallax",
+[
+"if(near>0.0 && water<0.5 && newSea<0.5 && uSeam<=0.0){",
+"if(false){"
+]
+]
+],
+"venus": [
+[
+"all of the ground's pixels",
+[
+"  vec3 N=normalize(vN); vec3 up=normalize(vP+uEyeUp);",
+"  if(vP.x<1.0e9){ gl_FragColor=vec4(0.1,0.1,0.05,1.0); return; }\n  vec3 N=normalize(vN); vec3 up=normalize(vP+uEyeUp);"
+]
+],
+[
+"dry look, whole",
+[
+"if(uLook>1.5 && AIRLESS && uSeam<=0.0 && far_>0.0",
+"if(false && far_>0.0"
+]
+],
+[
+"craters by noise (PIT)",
+[
+"if(AIRLESS && uSeam<=0.0)\n  {",
+"if(false)\n  {"
+]
+],
+[
+"wide look",
+[
+"if(uWide>0.0 && uLook>1.5 && dist>40.0",
+"if(false && dist>40.0"
+]
+],
+[
+"dry: noises",
+[
+"float n1=vno(WIDE*0.085), n2=vno(wp*0.93)*0.6+vno(wp*0.33+3.7)*0.4, n3=vno(wp*4.7), n4=dist<9.0 ? vno(wp*23.0) : 0.5;",
+"float n1=0.5,n2=0.5,n3=0.5,n4=0.5;"
+]
+],
+[
+"dry: second size",
+[
+"if(w<1.0){ vec4 t=texture(tGround",
+"if(w<0.0){ vec4 t=texture(tGround"
+]
+],
+[
+"dry: rock faces",
+[
+"if(rock>0.0){\n    vec2 w=vec2(abs(dot(N,uGa)),abs(dot(N,uGb)));\n    w=w*w; w*=w; w/=max(w.x+w.y,1e-5);\n    float bd",
+"if(false){\n    vec2 w=vec2(abs(dot(N,uGa)),abs(dot(N,uGb)));\n    w=w*w; w*=w; w/=max(w.x+w.y,1e-5);\n    float bd"
+]
+],
+[
+"dry: stones",
+[
+"if(st>0.01)",
+"if(false)"
+]
+],
+[
+"dry: plates",
+[
+"if(pl>0.01)",
+"if(false)"
+]
+],
+[
+"dry: dunes",
+[
+"if(dn>0.01){",
+"if(false){"
+]
+],
+[
+"dry: scree",
+[
+"if(scree>0.01){ vec4 t=part(uLm[8],q,dist,9.0); t.rgb=toned",
+"if(false){ vec4 t=part(uLm[8],q,dist,9.0); t.rgb=toned"
+]
+],
+[
+"dry: beds",
+[
+"if(bands>0.01)",
+"if(false)"
+]
+],
+[
+"dry: growth",
+[
+"if(green>0.0 && rock<1.0)",
+"if(false)"
+]
+],
+[
+"close material + parallax",
+[
+"if(near>0.0 && water<0.5 && newSea<0.5 && uSeam<=0.0){",
+"if(false){"
+]
+]
+],
+"exo": [
+[
+"all of the ground's pixels",
+[
+"  vec3 N=normalize(vN); vec3 up=normalize(vP+uEyeUp);",
+"  if(vP.x<1.0e9){ gl_FragColor=vec4(0.1,0.1,0.05,1.0); return; }\n  vec3 N=normalize(vN); vec3 up=normalize(vP+uEyeUp);"
+]
+],
+[
+"dry look, whole",
+[
+"if(uLook>1.5 && AIRLESS && uSeam<=0.0 && far_>0.0",
+"if(false && far_>0.0"
+]
+],
+[
+"craters by noise (PIT)",
+[
+"if(AIRLESS && uSeam<=0.0)\n  {",
+"if(false)\n  {"
+]
+],
+[
+"wide look",
+[
+"if(uWide>0.0 && uLook>1.5 && dist>40.0",
+"if(false && dist>40.0"
+]
+],
+[
+"dry: noises",
+[
+"float n1=vno(WIDE*0.085), n2=vno(wp*0.93)*0.6+vno(wp*0.33+3.7)*0.4, n3=vno(wp*4.7), n4=dist<9.0 ? vno(wp*23.0) : 0.5;",
+"float n1=0.5,n2=0.5,n3=0.5,n4=0.5;"
+]
+],
+[
+"dry: second size",
+[
+"if(w<1.0){ vec4 t=texture(tGround",
+"if(w<0.0){ vec4 t=texture(tGround"
+]
+],
+[
+"dry: rock faces",
+[
+"if(rock>0.0){\n    vec2 w=vec2(abs(dot(N,uGa)),abs(dot(N,uGb)));\n    w=w*w; w*=w; w/=max(w.x+w.y,1e-5);\n    float bd",
+"if(false){\n    vec2 w=vec2(abs(dot(N,uGa)),abs(dot(N,uGb)));\n    w=w*w; w*=w; w/=max(w.x+w.y,1e-5);\n    float bd"
+]
+],
+[
+"dry: stones",
+[
+"if(st>0.01)",
+"if(false)"
+]
+],
+[
+"dry: plates",
+[
+"if(pl>0.01)",
+"if(false)"
+]
+],
+[
+"dry: dunes",
+[
+"if(dn>0.01){",
+"if(false){"
+]
+],
+[
+"dry: scree",
+[
+"if(scree>0.01){ vec4 t=part(uLm[8],q,dist,9.0); t.rgb=toned",
+"if(false){ vec4 t=part(uLm[8],q,dist,9.0); t.rgb=toned"
+]
+],
+[
+"dry: beds",
+[
+"if(bands>0.01)",
+"if(false)"
+]
+],
+[
+"dry: growth",
+[
+"if(green>0.0 && rock<1.0)",
+"if(false)"
+]
+],
+[
+"close material + parallax",
+[
+"if(near>0.0 && water<0.5 && newSea<0.5 && uSeam<=0.0){",
+"if(false){"
+]
+]
+]
+}

@@ -1,0 +1,3 @@
+await ef("__ef.warm.then(()=>1)"); await steps(3)
+await ef("(__ef.place(40.75,-73.95,.469),__ef.Ship.landed=false,__ef.Ship.speed=0,1)"); await steps(3); await ef("new Promise(r=>setTimeout(()=>r(1),3000))"); await ef("(__ef.settle(),1)"); await steps(10,1/30)
+print('step alone, ms',await ef("""(()=>{const o={};for(const on of [0,1]){__ef.Blasters.Blaster.hold(!!on);const a=[];for(let i=0;i<150;i++){const t=performance.now();__ef.step(1,1/30);a.push(performance.now()-t)}a.sort((x,y)=>y-x);o[on]={worst:a.slice(0,5).map(v=>+v.toFixed(1)),mid:+a[75].toFixed(2)}}__ef.Blasters.Blaster.hold(false);return JSON.stringify(o)})()"""))

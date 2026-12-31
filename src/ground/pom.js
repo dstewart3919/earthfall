@@ -12,47 +12,24 @@
    and molten rock are well above 1, so the bloom pass picks them up as sparkles and glow. */
 import * as THREE from 'three';
 import { MOBILE, swap } from '../engine/world.js';
+import { Atlas, ROCK_AT } from './atlas.js';
 
 export const ROCK = { magma: 0, veins: 1, iron: 2, gold: 3, obsidian: 4, basalt: 5, breccia: 6, gabbro: 7 };
-export const tRock = { value: null };
-
-{
-  // a 1 x 1 stand-in until the picture is in
-  const t = new THREE.DataArrayTexture(new Uint8Array(8 * 4).fill(90), 1, 1, 8);
-  t.needsUpdate = true;
-  tRock.value = t;
-  const im = new Image();
-  im.onload = () => {
-    const s = im.naturalWidth,
-      layers = im.naturalHeight / s,
-      cv = document.createElement('canvas');
-    cv.width = s;
-    cv.height = im.naturalHeight;
-    const g = cv.getContext('2d', { willReadFrequently: true });
-    g.drawImage(im, 0, 0);
-    const px = g.getImageData(0, 0, s, im.naturalHeight).data;
-    const a = new THREE.DataArrayTexture(new Uint8Array(px.buffer), s, s, layers);
-    a.format = THREE.RGBAFormat;
-    a.wrapS = a.wrapT = THREE.RepeatWrapping;
-    a.minFilter = THREE.LinearMipmapLinearFilter;
-    a.magFilter = THREE.LinearFilter;
-    a.generateMipmaps = true;
-    a.anisotropy = 4;
-    a.needsUpdate = true;
-    tRock.value = a;
-  };
-  im.src = 'assets/rock.webp';
-}
+/** rock-smasher's materials lie in the ground's own stack (atlas.js), from ROCK_AT on */
+export const tRock = Atlas;
 
 export const ROCK_GLSL = `
-uniform highp sampler2DArray tRock;
+#define ROCK_AT ${ROCK_AT}.0
+#ifndef tRock
+uniform highp sampler2DArray tRock; // the ground's shader calls it tGround: one picture, one name
+#endif
 float gEm=0.0;                       // light given off at this pixel (brightest channel). Written as alpha = 1 + gEm: post.js turns it into light shafts
 void emit(inout vec3 c, vec3 e){ c+=e; gEm+=max(e.r,max(e.g,e.b)); }
 struct Rk { vec3 alb; vec3 n; float h; float sh; float hot; float spark; };
 #ifndef ROCK_SHADE
 #define ROCK_SHADE true // the comet does without the shade inside its stone: it moved 0.07% of the pixels and cost an eighth of its time (v99)
 #endif
-#define RKH(q) textureGrad(tRock,vec3(q,layer),gx,gy).a
+#define RKH(q) textureGrad(tRock,vec3(q,layer+ROCK_AT),gx,gy).a
 // p, n, V, L in one space (unit n, V, L). tile = repeats per unit of p. depth = relief as a share of one repeat.
 Rk rkMat(vec3 p, vec3 n, vec3 V, vec3 L, float layer, float tile, float depth){
   vec3 a=abs(n), T, B, Nx; vec2 uv;
@@ -86,7 +63,7 @@ Rk rkMat(vec3 p, vec3 n, vec3 V, vec3 L, float layer, float tile, float depth){
       }
     }
     c=(A+Bq)*0.5; }
-  vec4 t=textureGrad(tRock,vec3(c,layer),gx,gy); Rk r; r.alb=pow(t.rgb,vec3(2.2)); r.h=t.a;
+  vec4 t=textureGrad(tRock,vec3(c,layer+ROCK_AT),gx,gy); Rk r; r.alb=pow(t.rgb,vec3(2.2)); r.h=t.a;
   r.n=n;
   if(fade>0.004){
     float e=1.5/512.0, hx=RKH(c+vec2(e,0.0))-RKH(c-vec2(e,0.0)), hy=RKH(c+vec2(0.0,e))-RKH(c-vec2(0.0,e)), k=depth/(2.0*e)*1.4*fade;
@@ -118,7 +95,11 @@ const from = ROCK_GLSL.indexOf('#define RKH'),
   to = ROCK_GLSL.indexOf('// light it. heat');
 
 export const GROUND_POM_GLSL = swap(
-  ROCK_GLSL.slice(from, to).replaceAll('RKH', 'GKH').replaceAll('tRock', 'tGround').replaceAll('rkMat(', 'gndMat('),
+  ROCK_GLSL.slice(from, to)
+    .replaceAll('RKH', 'GKH')
+    .replaceAll('tRock', 'tGround')
+    .replaceAll('+ROCK_AT', '')
+    .replaceAll('rkMat(', 'gndMat('),
   'step(layer,1.5)',
   '0.0',
 );

@@ -60,7 +60,7 @@ let hub,
   asp = 1;
 
 /* v76: the close-in map is drawn by sysmap.js (lit worlds, a burning star, ribbons, a ruled disc, the far belts).
-   localStorage earthfall-map = plain puts back the dots and thin lines */
+   localStorage space-engine-map = plain puts back the dots and thin lines */
 const PLAIN = MAP_PLAIN;
 
 let SM = null,

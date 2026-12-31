@@ -92,7 +92,16 @@ export function makeSharp(renderer, U) {
     const i = (((x - x0) % (1 << z)) + (1 << z)) % (1 << z),
       j = y - y0;
     if (i >= N || j < 0 || j >= N) return;
-    renderer.copyTextureToTexture(t, rt.texture, null, new THREE.Vector2(i * PX, j * PX));
+    // straight to the graphics card. three.js's own copyTextureToTexture asks it five questions first, and each answer
+    // waits until everything drawn so far is done
+    const gl = renderer.getContext();
+    if (!renderer.properties.get(rt.texture).__webglTexture) renderer.initRenderTarget(rt);
+    renderer.state.bindTexture(gl.TEXTURE_2D, renderer.properties.get(rt.texture).__webglTexture);
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
+    gl.texSubImage2D(gl.TEXTURE_2D, 0, i * PX, j * PX, gl.RGBA, gl.UNSIGNED_BYTE, t.image);
+    renderer.state.unbindTexture();
     have.add(z + '/' + x + '/' + y);
     info.laid++;
   };

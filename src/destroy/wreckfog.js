@@ -60,7 +60,7 @@ void main(){
     float r=length(p);
     if(r>0.40 && r<RM){
       vec3 q=p/(1.0+uAge*0.018);
-      float n1=nz(q*0.23+0.11), n2=nz(q*0.71+n1*0.25), n3=nz(q*1.9+n2*0.3+uAge*0.002);
+      float n1=nz(q*0.23+0.11), n2=nz(q*0.71+n1*0.25), n3=n1*0.55+n2*0.32>0.31 ? nz(q*1.9+n2*0.3+uAge*0.002) : 0.0; // under that, no n3 makes it dust
       float d=max(0.0,n1*0.55+n2*0.32+n3*0.22-0.53)*(1.0-smoothstep(RM*0.50,RM,r))*smoothstep(0.40,0.62,r);
       if(d>0.002){
         d*=5.2;

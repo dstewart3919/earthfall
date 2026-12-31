@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { R, V3, eye, sunDir, state, clamp, lerp, sstep, LOG_PARS_V, LOG_V, LOG_PARS_F, LOG_F } from '../engine/world.js';
 import { closeHull } from './backs.js';
-import { SHIP_FULL, ENGINES_OLD, ENGINES_LIT } from '../engine/settings.js';
+import { SHIP_FULL, SHIP_FIRST, ENGINES_OLD, ENGINES_LIT } from '../engine/settings.js';
 import { EARTH, worldAt } from '../worlds/worlds.js';
 import { Light, sunShare } from '../engine/light.js';
 import { Shafts } from './shafts.js';
@@ -12,6 +12,7 @@ import { makeThrust } from './thrust.js';
 import * as Mach from './mach.js';
 import * as Shed from './shed.js';
 import * as Feel from './feel.js';
+import { Wade } from './wade.js';
 import { makeEntry, heatHull } from './entry.js';
 import { Jump } from '../jump/jump.js';
 import { makeCockpit } from './cockpit.js';
@@ -79,6 +80,22 @@ const _q3 = new THREE.Quaternion(),
   _eu = new THREE.Euler();
 let jets, entry, skin; // engines (thrust.js), re-entry fire and the glow of the hull (entry.js)
 
+/** a model kept gzipped (tools/dagger.mjs): a fifth of the download. Nothing where the browser cannot open it: then
+    the plain one */
+async function squeezed(url) {
+  try {
+    const r = await fetch(url);
+    if (!r.ok) return null;
+    const raw = new Uint8Array(await r.arrayBuffer()),
+      // some servers open it on the way
+      zip = raw[0] === 0x1f && raw[1] === 0x8b,
+      b = zip ? await new Response(new Blob([raw]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer() : raw.buffer;
+    return await new GLTFLoader().parseAsync(b, '');
+  } catch (e) {
+    return null;
+  }
+}
+
 export const Ship = {
   ...Shafts,
   ...Pilot,
@@ -138,7 +155,8 @@ export const Ship = {
   ready: false,
 
   async init(onProgress) {
-    const g = await new GLTFLoader().loadAsync(SHIP_FULL ? 'assets/dagger.glb' : 'assets/dagger2k.glb');
+    const file = SHIP_FULL ? 'assets/dagger.glb' : SHIP_FIRST ? 'assets/dagger2k.glb' : 'assets/dagger3.glb',
+      g = (file.includes('dagger3') && (await squeezed('assets/dagger3.bin'))) || (await new GLTFLoader().loadAsync(file));
     onProgress();
     const model = g.scene;
     model.scale.setScalar(M);
@@ -148,7 +166,7 @@ export const Ship = {
         o.frustumCulled = false;
         if (o.material) {
           o.material.envMapIntensity = 0.6;
-          if (!SHIP_FULL) {
+          if (SHIP_FIRST && !SHIP_FULL) {
             o.material.side = THREE.FrontSide;
             o.geometry = closeHull(o.geometry);
           }
@@ -207,6 +225,7 @@ export const Ship = {
     this.r.set(1, 0, 0).applyQuaternion(this.q);
   },
   under: false,
+  sub: false /* under the sea (wade.js) */,
   press: 0 /* under: below the cloud tops of a giant (depths.js). press: how long the nose has been held down on them */,
   /** can the ship go down into this world? */
   soft(w) {
@@ -224,6 +243,7 @@ export const Ship = {
       altitude = p => w.altitude(p),
       gone = w.state.phase === 'gone',
       up = upAt(w, this.pos, _up);
+    if (this.sub && (Jump.on || !w.Surf || gone)) Wade.leave(this, w, false);
     this.alt = altitude(this.pos);
     const sh = (this.sh = this.findShaft(w));
     if ((gone || (sh && sh.inside)) && this.landed) this.landed = false; // the ground went from under it
@@ -397,7 +417,7 @@ export const Ship = {
         }
       }
     }
-    if ((this.alt < (w.belt ? 260 : Math.max(3000, w.R * 0.4)) || this.auto === 'return') && !(sh && sh.inside)) {
+    if ((this.alt < (w.belt ? 260 : Math.max(3000, w.R * 0.4)) || this.auto === 'return' || this.auto === 'place') && !(sh && sh.inside)) {
       // keep the planet "down"
       const level = _a.copy(up).addScaledVector(this.f, -up.dot(this.f));
       if (level.lengthSq() > 0.01) {
@@ -454,6 +474,10 @@ export const Ship = {
       top = top + (Math.min(top, pace) - top) * Math.min(1, k * 3);
       if (this.speed > top * 3) this.speed += (top * 3 - this.speed) * Math.min(1, dt * 4);
     } // among the rocks: the closer they are the slower
+    if (this.sub) {
+      top = Wade.top(this);
+      if (this.speed > top * 3) this.speed += (top * 3 - this.speed) * Math.min(1, dt * 3.5);
+    }
     if (this.under) {
       const deep = Depths.depthOf(w, this.pos);
       top =
@@ -526,6 +550,7 @@ export const Ship = {
     // ground: skim, and settle when slow
     if (sh && sh.inside) this.holdInShaft(sh, w);
     this.alt = altitude(this.pos);
+    if (w.Surf) Wade.step(this, w, up, thr, gear(w), dt);
     if (this.under) {
       const lim = Depths.seaOf(w) - 2.5,
         deep = Depths.depthOf(w, this.pos);
@@ -560,7 +585,7 @@ export const Ship = {
       want =
         clamp((this.speed - 1.6) / 5, 0, 1) *
         clamp(air * 6, 0, 1) *
-        (w.air && this.alt < w.air.km && !(sh && sh.inside) && !this.under ? 1 : 0);
+        (w.air && this.alt < w.air.km && !(sh && sh.inside) && !this.under && !this.sub ? 1 : 0);
     this.heat +=
       // in thick gas the hull glows and a bow wave stands off the nose, as on re-entry
       (Math.max(want, Math.min(0.9, (this.gas || 0) * 1.4) * clamp(0.25 + this.throttle, 0, 1)) - this.heat) * Math.min(1, dt * 1.5);
@@ -642,7 +667,7 @@ export const Ship = {
       entry.bend(Math.tan(this.belly));
       this.glow += (this.heat - this.glow) * (1 - Math.exp(-dt * (this.heat > this.glow ? 0.9 : 0.16)));
       this.soot *= Math.exp(-dt / 45);
-      skin(Math.max(this.glow, 0.62 * Shed.Shed.sun), this.soot, jets.powers, jets.heat ? jets.heat() : 0);
+      skin(Math.max(this.glow, 0.62 * Shed.Shed.sun), this.soot, jets.powers, jets.heat ? jets.heat() : 0, Math.min(1.3, this.burn * 0.8));
     } // the skin heats behind the air and stays hot after it
     // looking around: after a while it drifts back to straight ahead
     this.lookT += dt;
@@ -713,7 +738,8 @@ export const Ship = {
           k,
         );
       const ca = w.state.phase === 'gone' || this.under ? 1 : w.altitude(this.camPos);
-      if (ca < 0.004 && !(this.sh && this.sh.inside)) this.camPos.addScaledVector(up, 0.004 - ca);
+      if (w.Surf && !this.under) Wade.eye(this, w, dt);
+      if (ca < 0.004 && !(w.Surf && Wade.on) && !(this.sh && this.sh.inside)) this.camPos.addScaledVector(up, 0.004 - ca);
     }
     // sunlight on the hull: off in the planet's shadow
     const rel = _c.copy(this.pos).sub(w.C),
@@ -775,12 +801,13 @@ export const Ship = {
     } // in the tunnel its light is all there is
     if (w.edge) Edge.light(sunLight, fill);
     Depths.light(sunLight, fill);
+    if (this.sub) Wade.light(this, sunLight, fill, up);
     if (Depths.now.k > 0) fill.position.copy(up);
     else if (w.edge) fill.position.copy(w.home);
     if (Jump.on) {
       Feel.bounce.intensity = 0;
       fill.position.set(0, 1, 0);
-    } else if (Depths.now.k > 0 || w.edge) Feel.bounce.intensity = 0;
+    } else if (Depths.now.k > 0 || w.edge || this.sub) Feel.bounce.intensity = 0;
     else Feel.planetlight(this, holder.position, fill);
   },
   /** put the model where the ship is, relative to the camera (call after the camera has moved) */
@@ -882,6 +909,7 @@ export const Ship = {
     if (sh && sh.inside) return sh.core && sh.c.s1 - sh.k < 200 ? 'At the core' : 'In a shaft';
     const own = Plunge.place() || Skip.place(this);
     if (own) return own;
+    if (this.sub) return Wade.place(this);
     if (this.under && this.at.star && !Depths.now.as) return 'Going under';
     if (this.under) return this.auto === 'dive' ? 'Diving: ' + Depths.place().toLowerCase() : Depths.place();
     if (this.at.edge) return Edge.now.side > 0 ? 'Between the stars' : 'In the last of the solar wind';

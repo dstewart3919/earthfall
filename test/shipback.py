@@ -1,7 +1,6 @@
 # which faces of the ship's hull are seen from behind (inside out in the model): writes shots/backs.json
 await ef("__ef.warm.then(()=>1)")
-r=await ef("""(()=>{const T=__ef.THREE||null,r=__ef.renderer,g=r.getContext();let M=null;__ef.front.traverse(o=>{if(o.name==='Obsidian_Dagger_1')M=o});const G=M.geometry,ix=G.index?G.index.array:null,P=G.attributes.position,n=(ix?ix.length:P.count)/3;
-const p=new Float32Array(n*9);for(let i=0;i<n*3;i++){const k=ix?ix[i]:i;p[i*3]=P.getX(k);p[i*3+1]=P.getY(k);p[i*3+2]=P.getZ(k)}
+r=await ef("""(()=>{const T=__ef.THREE||null,r=__ef.renderer,g=r.getContext();const MM=[];__ef.front.traverse(o=>{if(o.isMesh&&/^Obsidian_Dagger_[12]$/.test(o.name)&&!MM.some(m=>m.name===o.name))MM.push(o)});MM.sort((a,b)=>a.name<b.name?-1:1);const G=MM[0].geometry,P=G.attributes.position,ix=1,Q=[];for(const m of MM){const g=m.geometry,a=g.attributes.position;for(const k of g.index.array)Q.push(a.getX(k),a.getY(k),a.getZ(k))}const p=new Float32Array(Q),n=p.length/9;
 let lo=[1e9,1e9,1e9],hi=[-1e9,-1e9,-1e9];for(let i=0;i<p.length;i++){const a=i%3;lo[a]=Math.min(lo[a],p[i]);hi[a]=Math.max(hi[a],p[i])}const c=lo.map((v,i)=>(v+hi[i])/2),R=Math.hypot(...hi.map((v,i)=>v-c[i]));
 const cv=document.createElement('canvas'),S=1400;cv.width=cv.height=S;const q=cv.getContext('webgl2',{antialias:false,preserveDrawingBuffer:true});
 const sh=(t,s)=>{const x=q.createShader(t);q.shaderSource(x,s);q.compileShader(x);return x};const pr=q.createProgram();

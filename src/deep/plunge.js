@@ -8,7 +8,7 @@
                          else, each time a different place.
    What is inside a real one nobody knows, and nothing says there is a way out: that part is made up, and the game says
    so.
-   localStorage earthfall-plunge = off keeps the ship two radii out, as up to v83. */
+   localStorage space-engine-plunge = off keeps the ship two radii out, as up to v83. */
 import { PLUNGE_OFF } from '../engine/settings.js';
 import * as THREE from 'three';
 import { V3, state, clamp, sstep } from '../engine/world.js';

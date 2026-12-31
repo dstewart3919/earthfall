@@ -4,6 +4,10 @@
    o: { airless, s (the world's scale), relief }. relief: { lo, span (km: the map's lowest point and range), pits
    (0..1, the share of places without a small crater), deep }. Deform: the world's damage record (deform.js). */
 import { R, HEIGHT_EXAG, clamp } from '../engine/num.js';
+import { makeLand } from './landform.js';
+import { makeDry } from './dry.js';
+import * as Volc from './volcanoes.js';
+import { crests, gullies, noise, G as G_ } from './erode.js';
 
 const lerp = (a, b, t) => a + (b - a) * t;
 export const SEG = 32; // cells per patch side
@@ -45,10 +49,14 @@ export const FACES = [
 export function makeHeight(cfg, Deform) {
   const G = !!(cfg.relief && cfg.relief.gas),
     s = cfg.s,
-    rel = cfg.relief || { lo: -9.5, span: 21, pits: 0.35, deep: 1 };
+    rel = cfg.relief || { lo: -9.5, span: 21, pits: 0.35, deep: 1 },
+    volc = Volc.makeVolcanoes(cfg.airless ? rel.kind : 'earth', s);
   let EW = 0,
     EH = 0,
-    E = null; // elevation map, 0..255 (the Moon's: 0..65535)
+    E = null, // elevation map, 0..255 (the Moon's: 0..65535)
+    // the Earth's finer map (tools/make_rivers.py): how rough the land is, worked out from it. With it E is 255 *
+    // sqrt(height / 6.6 km)
+    EG = null;
   let BW = 0,
     BH = 0,
     BM = null; // the sea floor (the Earth only): 255 at sea level, 0 about 8 km down. NASA / GEBCO
@@ -141,16 +149,27 @@ export function makeHeight(cfg, Deform) {
     h = Math.imul(h ^ (h >>> 13), 1274126177);
     return ((h ^ (h >>> 16)) >>> 0) / 4294967295;
   }
+  // the terrain generator (landform.js). Off until it has its map (setLand): then the ground is as it was up to v107
+  const Land = makeLand(vnoise);
   /* ---------- deformed ground ----------
    Natural height, changed by whatever the deformation record (deform.js) says happened here. */
   const _s = { cut: 0, rim: 0, burn: 0, r: 0 };
   /** fills out.h (km above the sphere), out.cut (km removed) and out.burn (0..1 scorched) */
-  function sampleGround(x, y, z, cell, out) {
+  function sampleGround(x, y, z, cell, out, hills = cell) {
     const lo = Math.atan2(y, x),
       la = Math.asin(clamp(z, -1, 1));
-    let h = naturalHeight(x, y, z, cell, lo, la);
+    let h = naturalHeight(x, y, z, hills, lo, la),
+      floor = 0; // the sea's, below 0, where nothing has happened to it: out.h is that, and out.wet says that the sea lies over it
+    out.lo = lo;
+    out.la = la;
+    out.wet = false;
+    if (Land.on && h < 0) {
+      floor = h;
+      h = 0;
+      out.wet = true;
+    }
     if (!Deform.list.length && !Deform.melted) {
-      out.h = h;
+      out.h = h + floor;
       out.cut = out.burn = 0;
       return out;
     }
@@ -161,17 +180,18 @@ export function makeHeight(cfg, Deform) {
       _s.rim = _s.dryRim;
     } // the sea runs back into a hole in the sea bed, not over the land beside it: a crater on the shore stays a crater on its land side
     if (_s.cut <= 0 && _s.rim <= 0) {
-      out.h = h;
+      out.h = h + floor;
       out.cut = 0;
       out.burn = _s.burn;
       return out;
     }
-    if (!G && !cfg.airless && h === 0 && _s.burn <= 1.5) {
+    // land: a blaster's hole in low ground by the coast. The height map has that at 0 like the sea, blast.js knows better
+    if (!G && !cfg.airless && h === 0 && _s.burn <= 1.5 && !_s.land) {
       const e1 = Math.min(1, Math.max(0, (_s.soft - 40) / 80)),
         e2 = Math.min(1, _s.hard / 12),
         dry = Math.max(e1 * e1 * (3 - 2 * e1), e2 * e2 * (3 - 2 * e2));
       if (dry <= 0) {
-        out.h = 0;
+        out.h = floor;
         out.cut = 0;
         out.burn = 0;
         return out;
@@ -181,9 +201,11 @@ export function makeHeight(cfg, Deform) {
         _s.burn *= dry;
         _s.rim *= dry;
       }
-      h = -bedAt(lo, la) * dry; /* where the sea is gone, the real sea floor: trenches, ridges, shelves */
+      out.wet = false;
+      h = Math.min(floor, -bedAt(lo, la)) * dry; /* where the sea is gone, the real sea floor: trenches, ridges, shelves */
     } /* the sea stays where the ground under it has only sagged or burnt: it used to vanish over the whole sag round a crater, leaving a flat orange sea bed a thousand km wide, and burning coasts came out as dry squares the size of the fire's grid. A real hole (hard) or a deep enough sag (soft) is dry, and the sea pours over its edge */
     if (_s.burn > 1.5) {
+      out.wet = false;
       out.h = -_s.cut;
       out.cut = _s.cut;
       out.burn = 2;
@@ -204,24 +226,145 @@ export function makeHeight(cfg, Deform) {
     out.burn = _s.burn;
     return out;
   }
+  /** how rough the land is, on a map a quarter as fine: how much its heights vary within 25 km. 0..255, 255 *
+      sqrt(spread / 0.7 km) */
+  function roughness() {
+    const w = EW >> 2,
+      h = EH >> 2,
+      a = new Float32Array(w * h),
+      b = new Float32Array(w * h),
+      g = new Uint8Array(w * h),
+      K = new Float32Array(256);
+    for (let v = 0; v < 256; v++) K[v] = 6.6 * (v / 255) ** 2; // (0.0003: what the picture's own packing adds)
+    for (let j = 0; j < h; j++)
+      for (let i = 0; i < w; i++) {
+        let s = 0,
+          q = 0;
+        for (let y = 0; y < 4; y++)
+          for (let x = 0; x < 4; x++) {
+            const k = K[E[(j * 4 + y) * EW + i * 4 + x]];
+            s += k;
+            q += k * k;
+          }
+        a[j * w + i] = s / 16;
+        b[j * w + i] = q / 16;
+      }
+    const W = [0.5, 1, 0.5];
+    for (let j = 0; j < h; j++)
+      for (let i = 0; i < w; i++) {
+        let s = 0,
+          q = 0,
+          n = 0;
+        for (let y = -1; y <= 1; y++)
+          for (let x = -1; x <= 1; x++) {
+            const k = clamp(j + y, 0, h - 1) * w + ((i + x + w) % w),
+              f = W[x + 1] * W[y + 1];
+            s += a[k] * f;
+            q += b[k] * f;
+            n += f;
+          }
+        s /= n;
+        g[j * w + i] = Math.min(255, 255 * Math.sqrt(Math.sqrt(Math.max(0, q / n - s * s - 0.0003)) / 0.7));
+      }
+    EG = g;
+  }
+  /** how rough the land is round here: the spread of its heights, km */
+  function roughAt(lo, la) {
+    const w = EW >> 2,
+      h = EH >> 2,
+      u = (lo / (2 * Math.PI) + 0.5) * w - 0.5,
+      v = clamp((0.5 - la / Math.PI) * h - 0.5, 0, h - 1.001),
+      ix = Math.floor(u),
+      iy = Math.floor(v),
+      tx = u - ix,
+      ty = v - iy,
+      a = ((ix % w) + w) % w,
+      b = (a + 1) % w,
+      j = iy * w,
+      g = lerp(lerp(EG[j + a], EG[j + b], tx), lerp(EG[j + w + a], EG[j + w + b], tx), ty) / 255;
+    return 0.7 * g * g;
+  }
+  /** the Earth's land: the map's heights, crests as wild as the map says it is there, and what water has cut into them */
+  function relief(x, y, z, cell, sd, lo, la) {
+    const v = rawElev(x, y, z, lo, la),
+      top = 6.6 * HEIGHT_EXAG,
+      km0 = top * v * v,
+      // the map's own slope, over 3 km
+      st = 3 / R,
+      c = Math.max(0.05, Math.cos(la)),
+      ve = rawElev(x, y, z, lo + st / c, la),
+      vn = rawElev(x, y, z, lo, Math.min(la + st, 1.5707)),
+      ge = (top * ve * ve - km0) / 3,
+      gn = (top * vn * vn - km0) / 3,
+      cl = Math.cos(lo),
+      sl = Math.sin(lo);
+    G_.x = -sl * ge - Math.sin(la) * cl * gn;
+    G_.y = cl * ge - Math.sin(la) * sl * gn;
+    G_.z = Math.cos(la) * gn;
+    const km = volc.cone(x, y, z, lo, la, km0, G_, noise), // a volcano's cone, where there is one
+      own = 1 - 0.85 * Math.sqrt(Volc.at.f), // its flanks are its own: the map's roughness here is the mountain itself
+      S = sd * HEIGHT_EXAG * own,
+      wild = clamp(S * 3.2 - 0.12, 0, 1);
+    let h = crests(x, y, z, cell, S + 0.012, wild);
+    h += gullies(x, y, z, cell, 5.6, 1.15, 0.35 + 0.5 * wild, 0.02 + 0.15 * wild);
+    h = Math.max(km + h, km * 0.3);
+    const dry = Land.at.sand * wild;
+    if (dry > 0.15 && cell < 0.4) {
+      // dry and rough: the beds of rock show as steps, hard ones as cliffs, soft ones as slopes under them
+      const T = 0.2 + 0.09 * noise(x * 310, y * 310, z * 310),
+        q = h / T + 0.35 * noise(x * 1400, y * 1400, z * 1400),
+        i = Math.floor(q),
+        t = q - i,
+        c = t < 0.62 ? t * 0.45 : 0.279 + (t - 0.62) * 1.897;
+      h += (c - t) * T * Math.min(1, (dry - 0.15) * 3);
+    }
+    return h;
+  }
   const _g0 = { h: 0, cut: 0, burn: 0 };
-  const isSea = d => !cfg.airless && elevAt(d.x, d.y, d.z) <= 0.003;
+  const isSea = d =>
+    !cfg.airless &&
+    (Land.on ? Land.shore(d.x, d.y, d.z, 0.01, Math.atan2(d.y, d.x), Math.asin(clamp(d.z, -1, 1))) < 0 : elevAt(d.x, d.y, d.z) <= 0.003);
   /* water put there by the player (terra.js): the surface you see and stand on is the sea wherever it covers the
      ground. aH keeps the bed, so the shader knows how deep it is */
   let sea = -1e4;
-  const top = g => (g.h < sea && g.h > sea - 200 ? sea : g.h);
+  const top = g => (g.wet ? Math.max(0, sea) : g.h < sea && g.h > sea - 200 ? sea : g.h);
   function heightAt(x, y, z, cell = 0) {
     return top(sampleGround(x, y, z, cell, _g0));
+  }
+  /** the ground itself, the sea's floor where there is sea: for a ship under water */
+  function floorAt(x, y, z, cell = 0) {
+    return sampleGround(x, y, z, cell, _g0).h;
   }
   /** terrain height in km above the sphere along unit direction (x,y,z). `cell` = spacing of the mesh asking,
     so detail finer than the mesh can show is left out. */
   function naturalHeight(x, y, z, cell = 0, lo, la) {
     if (G) return cloudTop(x, y, z, cell);
     if (cfg.airless) return moonHeight(x, y, z, cell, lo, la);
+    if (EG && Land.on) {
+      const d = Land.shore(x, y, z, cell, lo, la);
+      if (d < 0) return Land.floor(x, y, z, d, bedAt(lo, la));
+      const sd = roughAt(lo, la);
+      Volc.at.v = null;
+      const l = Land.land(x, y, z, cell, d, relief(x, y, z, cell, sd, lo, la), clamp(sd * 4.5 - 0.05, 0, 1), lo, la);
+      return Volc.at.v ? volc.crater(l, noise, x, y, z) : l;
+    }
     const e = elevAt(x, y, z, lo, la);
+    if (Land.on) {
+      const d = Land.shore(x, y, z, cell, lo, la);
+      if (d < 0) return Land.floor(x, y, z, d, bedAt(lo, la));
+      return Land.land(x, y, z, cell, d, hillsAt(x, y, z, cell, e, 1), clamp(e * 6 - 0.05, 0, 1));
+    }
     if (e < 0.0015) return 0; // ocean
     const land = clamp((e - 0.0015) / 0.012, 0, 1),
-      rough = clamp(e * 6 - 0.05, 0, 1) * land; // lowlands stay flat
+      h = hillsAt(x, y, z, cell, e, land);
+    // the bundled city picture sits on flat ground: generated hills under real streets would look wrong
+    const c = x * CITY[0] + y * CITY[1] + z * CITY[2],
+      flat = c > 0.99996 ? 1 : c < 0.99992 ? 0 : (c - 0.99992) / 0.00004;
+    return Math.max(0.002, h * (1 - flat) + 0.012 * flat) * land;
+  }
+  /** the map's height with ridges on it */
+  function hillsAt(x, y, z, cell, e, land) {
+    const rough = clamp(e * 6 - 0.05, 0, 1) * land; // lowlands stay flat
     let h = e * 8.85 * HEIGHT_EXAG,
       wl = 40,
       amp = 1.9,
@@ -234,10 +377,7 @@ export function makeHeight(cfg, Deform) {
       h += (r - 0.35) * amp * rough * (i ? 0.35 + 0.65 * prev : 1);
       prev = r;
     }
-    // the bundled city picture sits on flat ground: generated hills under real streets would look wrong
-    const c = x * CITY[0] + y * CITY[1] + z * CITY[2],
-      flat = c > 0.99996 ? 1 : c < 0.99992 ? 0 : (c - 0.99992) / 0.00004;
-    return Math.max(0.002, h * (1 - flat) + 0.012 * flat) * land;
+    return h;
   }
   /* a giant has no ground: this is the top of its clouds, heaped up in domes and long rolls along the wind */
   function cloudTop(x, y, z, cell) {
@@ -252,7 +392,11 @@ export function makeHeight(cfg, Deform) {
   }
   /* the Moon: measured heights (NASA LOLA), then craters of every smaller size. Each octave cuts space into cells with
      at most one bowl in each, so a crater costs one lookup; rolling regolith fills in between */
+  const dry = rel.kind
+    ? makeDry(rel.kind, { raw: rawElev, s, lo: rel.lo, span: rel.span, pits: rel.pits, deep: rel.deep, vnoise, hash3, volc })
+    : null;
   function moonHeight(x, y, z, cell, lo, la) {
+    if (dry) return dry(x, y, z, cell, lo, la);
     let h = ((((rawElev(x, y, z, lo, la) * 255) / 65535) * rel.span + rel.lo) * HEIGHT_EXAG) / s;
     for (let wl = 170, i = 0; i < 9 && wl > cell * 3; i++, wl *= 0.45) {
       const f = R / wl,
@@ -303,6 +447,7 @@ export function makeHeight(cfg, Deform) {
       hs = new Float32Array(n3 * n3),
       cuts = new Float32Array(n3 * n3),
       burns = new Float32Array(n3 * n3),
+      shores = new Float32Array(n3 * n3).fill(9),
       uvs = new Float32Array(n3 * n3 * 2);
     const uC = Math.atan2(n.dir[1], n.dir[0]) / (2 * Math.PI) + 0.5;
     for (let j = 0, k = 0; j < n3; j++)
@@ -317,21 +462,22 @@ export function makeHeight(cfg, Deform) {
         x *= il;
         y *= il;
         z *= il;
-        const sg = sampleGround(x, y, z, cell, _gs),
+        const sg = sampleGround(x, y, z, cell, _gs, n.hills || cell),
           h = sg.h,
           r = R + top(sg);
+        if (Land.on) shores[k] = Land.at.km;
         cuts[k] = sg.cut;
         burns[k] = sg.burn;
         grid[k * 3] = x * r - Cx;
         grid[k * 3 + 1] = y * r - Cy;
         grid[k * 3 + 2] = z * r - Cz;
         hs[k] = h;
-        let u = Math.atan2(y, x) / (2 * Math.PI) + 0.5;
+        let u = sg.lo / (2 * Math.PI) + 0.5;
         if (u - uC > 0.5) u -= 1;
         else if (uC - u > 0.5) u += 1; // keep the seam out of the patch
         if (Math.abs(z) > 0.999999) u = uC;
         uvs[k * 2] = u;
-        uvs[k * 2 + 1] = Math.asin(clamp(z, -1, 1)) / Math.PI + 0.5;
+        uvs[k * 2 + 1] = sg.la / Math.PI + 0.5;
       }
     const nv = n1 * n1 + n1 * 4,
       pos = new Float32Array(nv * 3),
@@ -339,7 +485,8 @@ export function makeHeight(cfg, Deform) {
       uv = new Float32Array(nv * 2),
       aH = new Float32Array(nv),
       aCut = new Float32Array(nv),
-      aBurn = new Float32Array(nv);
+      aBurn = new Float32Array(nv),
+      aS = new Float32Array(nv); // how far it is to the shore, km, + on land
     let far = 0,
       lo = 1e9,
       hi = -1e9; // the lowest and highest point of it above the round world: what the horizon can hide (terrain.js)
@@ -374,9 +521,10 @@ export function makeHeight(cfg, Deform) {
         aH[k] = hs[g];
         aCut[k] = cuts[g];
         aBurn[k] = burns[g];
+        aS[k] = shores[g];
       }
     // skirts: a dropped copy of each edge hides the cracks between patches of different detail
-    const drop = n.width * 0.12;
+    const drop = Math.max(n.width * 0.12, (n.hills || 0) * 0.6); // hills: a fine patch among far coarser ones (terrain.js)
     let k = n1 * n1;
     for (let ed = 0; ed < 4; ed++)
       for (let t = 0; t < n1; t++, k++) {
@@ -396,14 +544,29 @@ export function makeHeight(cfg, Deform) {
         aH[k] = aH[q];
         aCut[k] = aCut[q];
         aBurn[k] = aBurn[q];
+        aS[k] = aS[q];
       }
+    // is there sea on it (surf.js)? 1: some, or land low enough for the wash. 2: nothing else, and too deep to see the
+    // floor
+    let sea = 0;
+    if (Land.on) {
+      let low = 1e9,
+        high = -1e9,
+        cut = 0;
+      for (let q = 0; q < aH.length; q++) {
+        if (aH[q] < low) low = aH[q];
+        if (aH[q] > high) high = aH[q];
+        if (aCut[q] > cut) cut = aCut[q];
+      }
+      sea = low >= 0.0045 ? 0 : high < -0.036 && cut < 0.001 ? 2 : 1;
+    }
     for (let q = 0; q < nv; q++) {
       const x = pos[q * 3],
         y = pos[q * 3 + 1],
         z = pos[q * 3 + 2];
       far = Math.max(far, x * x + y * y + z * z);
     }
-    return { pos, nor, uv, aH, aCut, aBurn, far: Math.sqrt(far), lo, hi };
+    return { pos, nor, uv, aH, aCut, aBurn, aS, sea, far: Math.sqrt(far), lo, hi };
   }
   /** rows j0..j1 of the ground under a lava window (lava.js), N cells across */
   const _lb = { h: 0, cut: 0, burn: 0 },
@@ -421,10 +584,11 @@ export function makeHeight(cfg, Deform) {
         _ld.y = y *= il;
         _ld.z = z *= il;
         const g = sampleGround(x, y, z, w.cell, _lb);
-        out[o] = clamp(g.h, -R * 0.97, 80) * w.k;
+        out[o] = clamp(g.wet && !w.deep ? 0 : g.h, -R * 0.97, 80) * w.k; // deep: the sea floor is asked for, not the sea (shore.js)
         out[o + 1] = g.cut > w.cell * 0.02 && g.burn < 1.5 ? 1 : 0;
         out[o + 2] = g.burn > 1.5 || (g.cut < 0.01 && isSea(_ld)) ? 1 : 0;
-        out[o + 3] = 0;
+        out[o + 3] = g.wet ? 1 : 0;
+        if (w.deep) out[o + 1] = Land.at.km;
       }
     return out;
   }
@@ -432,11 +596,48 @@ export function makeHeight(cfg, Deform) {
     setSea(v) {
       sea = v;
     },
-    natural: (x, y, z) => naturalHeight(x, y, z, 60),
-    setMap(e, w, h) {
+    natural: (x, y, z) => naturalHeight(x, y, z, 60, Math.atan2(y, x), Math.asin(clamp(z, -1, 1))),
+    /** fine: it is the Earth's finer map */
+    setMap(e, w, h, fine = false) {
       E = e;
       EW = w;
       EH = h;
+      EG = null;
+      if (fine) roughness();
+      if (dry) volc.settle((x, y, z) => ((((rawElev(x, y, z) * 255) / 65535) * rel.span + rel.lo) * HEIGHT_EXAG) / s);
+    },
+    setLand(m, c, r) {
+      Land.set(m, c, r);
+    },
+    get land() {
+      return Land;
+    },
+    volc,
+    /** the water of the rivers round a place (rivers.js) */
+    rivers: a =>
+      Land.rivers.on
+        ? Land.rivers.ribbons(a.C, a.r, (x, y, z) => Land.shore(x, y, z, 0.05, Math.atan2(y, x), Math.asin(clamp(z, -1, 1))))
+        : null,
+    /** the lava of a volcano (volcanoes.js): i, its number */
+    lava(i) {
+      const v = volc.list[i],
+        g = Volc.lavaOf(
+          v,
+          (x, y, z, c) => naturalHeight(x, y, z, c, Math.atan2(y, x), Math.asin(clamp(z, -1, 1))),
+          (x, y, z) =>
+            cfg.airless
+              ? naturalHeight(x, y, z, 0.05, Math.atan2(y, x), Math.asin(clamp(z, -1, 1))) - sea
+              : Land.shore(x, y, z, 0.05, Math.atan2(y, x), Math.asin(clamp(z, -1, 1))),
+          cfg.airless ? sea : 0,
+        );
+      return {
+        pos: new Float32Array(g.pos),
+        lav: new Float32Array(g.lav),
+        kin: new Float32Array(g.kin),
+        idx: new Uint32Array(g.idx),
+        ends: g.ends,
+        lake: g.lake,
+      };
     },
     setBed(b, w, h) {
       BM = b;
@@ -459,12 +660,13 @@ export function makeHeight(cfg, Deform) {
       return { g, w, h };
     },
     get map() {
-      return { E, EW, EH };
+      return { E, EW, EH, fine: !!EG };
     },
     elevAt,
     sampleGround,
     isSea,
     heightAt,
+    floorAt,
     vnoise,
     patch,
     bed,

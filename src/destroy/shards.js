@@ -268,6 +268,7 @@ export class Debris {
     const PER = CAP / KINDS;
     this.cap = CAP;
     this.life = new Float32Array(CAP).fill(1e9);
+    this.g = new Float32Array(CAP); // a pull of its own, km/s2: small rocks from small holes. 0: the world's
     this.onEnd = null; // onEnd(i): a crumb has worn away
     mat.uniforms.uSun = sun;
     this.group = group;
@@ -321,12 +322,13 @@ export class Debris {
       }
   }
   /** pos and vel in world km and km/s */
-  spawn(pos, vel, size, heat = 0, life = 1e9) {
+  spawn(pos, vel, size, heat = 0, life = 1e9, g = 0) {
     const CAP = this.cap,
       i = this.next;
     this.next = (i + 1) % CAP;
     this.live = Math.min(CAP, this.live + 1);
     this.life[i] = life;
+    this.g[i] = g;
     if (this.iced) heat = -1;
     this.p.set([pos.x, pos.y, pos.z], i * 3);
     this.v.set([vel.x, vel.y, vel.z], i * 3);
@@ -360,7 +362,7 @@ export class Debris {
           size[i] = 0;
         } // back on the ground, or swallowed by the core
         else {
-          const g = (-GM / (r2 * r)) * dt;
+          const g = (this.g[i] ? -this.g[i] / r : -GM / (r2 * r)) * dt;
           v[o] += x * g;
           v[o + 1] += y * g;
           v[o + 2] += z * g;

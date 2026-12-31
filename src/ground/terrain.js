@@ -2,16 +2,22 @@
 // terrain patches that refines as the camera gets closer.
 // Heights come from a NASA elevation map plus fractal detail; colour from NASA Blue Marble imagery,
 // with close-up ground materials made in the parallax texture tool.
+import { NYC_WATER } from './nycwater.js';
 import { groundShaders, NCR, NT, NICE } from './terrain_shader.js';
 import * as THREE from 'three';
 import { tRock } from './pom.js';
+import { Atlas, begin as beginAtlas, also, COVER } from './atlas.js';
 import { setOf, numbers } from '../engine/materials.js';
 import { W } from '../air/weather.js';
-import { makeHeight, patchIndex, FACES } from './height.js';
+import { makeHeight, patchIndex, FACES, SEG } from './height.js';
+import { makeFields, fieldUniforms, setCard } from './fields.js';
 import { makeJobs } from './groundjobs.js';
-import { squash, squashSoon } from '../engine/squash.js';
+import { lookOf } from './landlook.js';
+import { readRivers } from './rivers.js';
+import { squashSoon } from '../engine/squash.js';
 import { heights, feed, nextFrame } from '../engine/maps.js';
 import { NOISE_GLSL, tNz } from '../engine/noise.js';
+import * as Switch from '../engine/settings.js';
 import { cutUniforms } from '../destroy/slice.js';
 import { gasUniforms, makeGas } from './gasfx.js';
 import { Lamp } from '../air/skyfall.js';
@@ -46,12 +52,47 @@ export function makeTerrain(B, cfg) {
   const SPLIT = MOBILE ? 1.6 : 2.0; // split a patch when closer than this many patch widths
   /* ---------- height field: height.js, shared with the worker ---------- */
   const H = makeHeight({ airless: cfg.airless, s: B.s, relief: cfg.relief }, Deform),
-    { elevAt, sampleGround, isSea, heightAt, vnoise } = H,
+    { elevAt, sampleGround, isSea, vnoise } = H,
+    /** the ground as it is: the planet's own, and what small craft have done to it (fields.js) */
+    heightAt = (x, y, z, cell) => H.heightAt(x, y, z, cell) + (Fields && Fields.list.length ? Fields.moved(x, y, z) : 0),
     Jobs = makeJobs(B);
+  /** is it water you see there? isSea goes by the height map, which has low coasts and all of New York at 0 like the
+      sea. This goes by the pictures: the photo of New York, and the map of the world's water */
+  let wet = null,
+    seas = null, // { px, w, h }
+    lands = null; // the same for the colour of the land
+  /** what colour the land is there, linear, or null */
+  const landAt = d => {
+    if (!lands || d.dot(U.uCityAt.value) > 0.9998) return null;
+    const i = Math.min(511, ((Math.atan2(d.y, d.x) / (2 * Math.PI) + 0.5) * 512) | 0),
+      j = Math.min(255, ((0.5 - Math.asin(clamp(d.z, -1, 1)) / Math.PI) * 256) | 0),
+      k = (j * 512 + i) * 4;
+    return [0, 1, 2].map(q => Math.pow(lands[k + q] / 255, 2.2));
+  };
+  const isWater = d => {
+    if (!isSea(d)) return false;
+    if (H.land.on) return true; // it goes by the true shore
+
+    if (d.dot(U.uCityAt.value) > 0.9998) {
+      const c = U.uCity.value,
+        x = (((Math.atan2(d.y, d.x) - c.x) / c.y) * 0.5 + 0.5) * 256,
+        y = (0.5 - ((0.5 * Math.log((1 + d.z) / (1 - d.z)) - c.z) / c.w) * 0.5) * 256;
+      if (x >= 0 && x < 256 && y >= 0 && y < 256) {
+        wet ||= Uint8Array.from(atob(NYC_WATER), q => q.charCodeAt(0));
+        const i = (y | 0) * 256 + (x | 0);
+        return !!((wet[i >> 3] >> (7 - (i & 7))) & 1);
+      }
+    }
+    if (!seas) return true;
+    const i = Math.min(seas.w - 1, ((Math.atan2(d.y, d.x) / (2 * Math.PI) + 0.5) * seas.w) | 0),
+      j = Math.min(seas.h - 1, ((0.5 - Math.asin(clamp(d.z, -1, 1)) / Math.PI) * seas.h) | 0);
+    return seas.px[j * seas.w + i] > 110;
+  };
+  let Fields = null;
   let E = null; // the height map, once it is loaded
-  function setMap(e, w, h) {
+  function setMap(e, w, h, fine = false) {
     E = e;
-    H.setMap(e, w, h);
+    H.setMap(e, w, h, fine);
     if (cfg.relief && cfg.relief.tall) Deform.shape = H.outline();
     Jobs.map({ airless: cfg.airless, s: B.s, relief: cfg.relief }, H.map);
   }
@@ -60,7 +101,9 @@ export function makeTerrain(B, cfg) {
   function setSurface(fn) {
     surface = fn;
   }
+  let sub = false; // the ship is under the sea: it is the floor that counts
   function groundAt(dir) {
+    if (sub) return H.floorAt(dir.x, dir.y, dir.z, 0.008) + (Fields && Fields.list.length ? Fields.moved(dir.x, dir.y, dir.z) : 0);
     return surface ? surface(dir) : heightAt(dir.x, dir.y, dir.z, 0.008) + (B.Gas && B.Gas.busy ? B.Gas.heightAt(dir.x, dir.y, dir.z) : 0);
   }
   /** height of point p (world) above the terrain */
@@ -90,6 +133,7 @@ export function makeTerrain(B, cfg) {
     ...B.Waves.U,
     ...B.Lava.U,
     ...B.Sea.U,
+    ...fieldUniforms(B),
     tNight: { value: null },
     tRing: { value: null },
     uKind: { value: new THREE.Vector4(cfg.airless ? 1 : 0, cfg.dusty ? 1 : 0, cfg.hazy ? 1 : 0, 0) },
@@ -97,13 +141,18 @@ export function makeTerrain(B, cfg) {
     uRing: { value: cfg.rings ? new V3(cfg.rings.r0, cfg.rings.r1, 1) : new V3(1, 2, 0) },
     tWater: { value: null },
     tCloudMap: { value: null },
+    uCell: { value: 1e3 }, // how far apart this patch's corners are, km
     ...W,
     ...numbers(setOf(cfg)),
-    tGround: { value: null },
+    ...lookOf(B.name, cfg.s),
+    tGround: Atlas,
     tRock,
     tScar: { value: new THREE.CanvasTexture(scar) },
     tCity: { value: null },
     uSeam: { value: 0 },
+    uLand: { value: 0 }, // 1: the terrain generator is at work (landform.js)
+    uSub: { value: 0 }, // 1: the camera is under the sea
+    uSeaNear: { value: 0 }, // 0..1: how much of the sea is drawn by surf.js. The ground under it is then lowered to its true floor
     // New York inset (NASA HLS, 30 m): centre longitude, half width (radians), centre and half height in Mercator y
     // the hottest craters, for glow and firelight: xyz = centre direction, w = angular radius | x = heat
     tFire: { value: fireTex },
@@ -121,7 +170,9 @@ export function makeTerrain(B, cfg) {
     uCity: { value: new THREE.Vector4(-1.2908448330057671, 0.008436894333371027, 0.7792622402459056, 0.007669903939428124) },
     uScar: { value: 0 }, // 1 once anything has been drawn into the scar map
     uCityAt: {
-      value: new V3(Math.cos(-1.29084483) / Math.cosh(0.77926224), Math.sin(-1.29084483) / Math.cosh(0.77926224), Math.tanh(0.77926224)),
+      value: !Switch.PHOTO
+        ? new V3()
+        : new V3(Math.cos(-1.29084483) / Math.cosh(0.77926224), Math.sin(-1.29084483) / Math.cosh(0.77926224), Math.tanh(0.77926224)),
     }, // the same middle, as a direction
     uSun: { value: B.sun },
     ...B.light,
@@ -150,6 +201,7 @@ export function makeTerrain(B, cfg) {
     uBoT: { value: new Float32Array(10) },
     uBoN: { value: 0 },
   };
+  if (!cfg.gas) Fields = makeFields(B, U, (x, y, z) => H.heightAt(x, y, z, 0.008), landAt);
   // places where the city lights have gone out: middle, how far (km), and for how long. They go area by area,
   // flickering, the near ones first
   let boAt = 0;
@@ -199,6 +251,7 @@ export function makeTerrain(B, cfg) {
       });
   const untouched = () =>
     !Deform.list.length &&
+    !(Fields && Fields.list.length) &&
     !Deform.tunnels.length &&
     !(B.cut || U.uScar.value || U.uFireOn.value || U.uCrack.value || U.uHeave.value || U.uFlat.value) &&
     !(U.uIceN.value || U.uLvN.value || U.uWvN.value || U.uBoN.value || U.uSeaOn.value || U.uPeel.value || U.uN1.value) &&
@@ -206,6 +259,22 @@ export function makeTerrain(B, cfg) {
     U.uTe.value.x < -9000 &&
     U.uTe.value.y <= 0.001 &&
     U.uTe.value.z <= 0.001;
+  /** nothing is going on that only the painted sea can show (surf.js) */
+  const calmSea = () =>
+    !(
+      B.cut ||
+      Deform.tunnels.length ||
+      Deform.melted ||
+      U.uCrack.value ||
+      U.uHeave.value ||
+      U.uFlat.value ||
+      U.uIceN.value ||
+      U.uWvN.value
+    ) &&
+    !(U.uFrost.value.w || U.uBurnt.value.w || U.uBulge.value.w || U.uVac.value.x || U.uVac.value.y) &&
+    U.uTe.value.x < -9000 &&
+    U.uTe.value.y <= 0.001 &&
+    state.phase === 'alive';
   let pristine = false;
 
   /* ---------- patches ---------- */
@@ -224,6 +293,7 @@ export function makeTerrain(B, cfg) {
       this.parent = parent;
       this.children = null;
       this.mesh = null;
+      this.hills = 0; // made fine only to show a small hole: its hills are no finer than those round it, or it would stand out as a square
       this.queued = false;
       this.job = 0; // job: the number of the work under way for it in the worker
       this.dir = this.point(a + this.size / 2, b + this.size / 2, new V3());
@@ -243,6 +313,7 @@ export function makeTerrain(B, cfg) {
         b: this.b,
         size: this.size,
         width: this.width,
+        hills: this.hills,
         C: this.center.toArray(),
         dir: this.dir.toArray(),
       };
@@ -290,6 +361,7 @@ export function makeTerrain(B, cfg) {
       put('aH', p.aH, 1);
       put('aCut', p.aCut, 1);
       put('aBurn', p.aBurn, 1);
+      if (B.Surf) put('aS', p.aS, 1);
       geo.setIndex(index);
       geo.boundingSphere = new THREE.Sphere(new V3(), p.far + (cfg.gas ? 2400 : 0)); // a giant's clouds heave (gasfx.js)
       this.hi = p.hi;
@@ -298,19 +370,62 @@ export function makeTerrain(B, cfg) {
       if (this.mesh) {
         this.drop();
         this.mesh.geometry = geo;
+        this.water(p.sea, geo);
         return;
       } // rebuilt after the ground changed
       const m = (this.mesh = new THREE.Mesh(geo, material));
       m.matrixAutoUpdate = false;
       m.visible = false;
       const off = new V3(((C.x % P) + P) % P, ((C.y % P) + P) % P, ((C.z % P) + P) % P),
-        up = C.clone();
+        up = C.clone(),
+        at = this.dir,
+        ga = U.uGa.value,
+        gb = U.uGb.value;
       m.onBeforeRender = () => {
         U.uOff.value.copy(off);
+        U.uGo.value.set(C.dot(ga) % 320, C.dot(gb) % 320); // every tile's size goes into 320 km, however turned (landlook.js)
         U.uEyeUp.value.copy(up);
+        U.uCell.value = cfg.airless ? 1e3 : this.width / SEG;
+        U.uVoN.value = 0;
+        if (U.uVo.value[0].w > 0)
+          for (const o of U.uVo.value)
+            if (o.w > 0 && Math.hypot(at.x - o.x, at.y - o.y, at.z - o.z) * R < o.w * 1.35 + this.width) U.uVoN.value = 1;
+        if (U.uWnN.value) U.uWp.value.set(m.position.x, m.position.y, m.position.z, this.width / SEG);
         m.material.uniformsNeedUpdate = true;
       };
       group.add(m);
+      this.water(p.sea, geo);
+    }
+    /** the sea near by lies on the same patch, as a surface of its own (surf.js) */
+    water(kind, geo) {
+      this.kind = B.Surf ? kind : 0;
+      let s = this.mesh.children[0];
+      if (!this.kind) {
+        if (s) this.mesh.remove(s);
+        return;
+      }
+      if (s) {
+        s.geometry = geo;
+        geo.addGroup(0, Infinity, 0);
+        geo.addGroup(0, Infinity, 1);
+        return;
+      }
+      s = new THREE.Mesh(geo, B.Surf.material);
+      s.matrixAutoUpdate = false;
+      s.renderOrder = -5; // before everything else that can be seen through
+      s.visible = false;
+      const C = this.center,
+        off = new V3(((C.x % P) + P) % P, ((C.y % P) + P) % P, ((C.z % P) + P) % P),
+        up = C.clone();
+      geo.addGroup(0, Infinity, 0);
+      geo.addGroup(0, Infinity, 1); // both sides of the surface, while the eye goes through it
+      s.onBeforeRender = (r, sc, cam, g, mat) => {
+        U.uOff.value.copy(off);
+        U.uEyeUp.value.copy(up);
+        B.Surf.patch(C, this.width / SEG);
+        mat.uniformsNeedUpdate = true;
+      };
+      this.mesh.add(s);
     }
     dispose() {
       this.gone = true;
@@ -345,17 +460,41 @@ export function makeTerrain(B, cfg) {
   /** v95: is all of it below the horizon? By its own highest point, so nothing that could be seen is left out. (The
       rough test in visit decides what is worth splitting; about half of what passed it was never on the screen) */
   function sunk(n, ang, eyeLen) {
-    const r = R + lowest - 0.1 - Math.max(0, eyeLen - R) / 5000;
+    const r = lowline;
     return ang - Math.asin(clamp(n.far / R, 0, 1)) > Math.acos(clamp(r / eyeLen, 0, 1)) + Math.acos(clamp(r / (R + n.hi), 0, 1));
   }
+  /** a small hole in this patch that its mesh is too coarse to show, near enough to be seen? d: how far the patch is */
+  function smallHole(n, d) {
+    for (const c of Deform.small)
+      if (
+        n.width > c.r * 6 &&
+        c.r > d * 0.007 &&
+        Math.hypot(n.dir.x - c.x, n.dir.y - c.y, n.dir.z - c.z) < (n.width * 0.75) / R + c.a * 1.5
+      )
+        return true;
+    return false;
+  }
+  /** the same for a hole dug by small craft (fields.js). These are true columns of earth, so the mesh goes on being
+      split until it shows them, past the finest there is elsewhere */
+  function smallDig(n, d) {
+    for (const c of Fields.spots)
+      if (
+        n.width > c.r * 2.6 &&
+        c.r > d * 0.006 &&
+        Math.hypot(n.dir.x - c.x, n.dir.y - c.y, n.dir.z - c.z) < (n.width * 0.75) / R + c.a * 1.8
+      )
+        return true;
+    return false;
+  }
+  // the same for every patch, worked out once a frame (update)
+  let skyline = 0,
+    lowline = 0;
   function visit(n, eyeLen, eyeDirV) {
     const d = _a.subVectors(n.center, lodEye).length();
     // behind the horizon? (angle between patch and camera vs how far the camera can see)
     const ang = Math.acos(clamp(n.dir.dot(eyeDirV), -1, 1)),
       horizon =
-        Math.acos(clamp((R - Deform.maxCut) / (eyeLen + 2), 0, 1)) +
-        (Deform.maxCut > 1 ? Math.acos(1 - Deform.maxCut / R) : 0) +
-        (B.cut ? 0.6 : 0.035) +
+        skyline +
         (n.width * 0.8) / R +
         // a tip that stands far out is seen from beyond the round world's horizon
         (tall ? Math.acos(R / (R + (n.hi === undefined ? tall : n.hi))) : 0);
@@ -365,8 +504,12 @@ export function makeTerrain(B, cfg) {
       const a = Math.acos(clamp(_a.subVectors(n.center, eye).dot(_fw) / d, -1, 1));
       if (a < 0.95 / zoomed + (n.width * 0.8) / d) near = d / zoomed;
     } /* in the telescope: finer, but only what it is pointed at */
-    const want =
-      !hidden && n.level < MAX_LEVEL && near < (tall ? (n.width * n.center.length()) / R : n.width) * (n.children ? SPLIT * 1.15 : SPLIT);
+    const close = n.level < MAX_LEVEL && near < (tall ? (n.width * n.center.length()) / R : n.width) * (n.children ? SPLIT * 1.15 : SPLIT),
+      want =
+        !hidden &&
+        (close ||
+          (Deform.small.length > 0 && n.level < MAX_LEVEL && smallHole(n, d)) ||
+          (Fields && Fields.spots.length > 0 && n.level < 23 && smallDig(n, d)));
     if (want) {
       if (!n.children) {
         const h = n.size / 2;
@@ -376,7 +519,19 @@ export function makeTerrain(B, cfg) {
           new Node(n.face, n.level + 1, n.a, n.b + h, n),
           new Node(n.face, n.level + 1, n.a + h, n.b + h, n),
         ];
+        if (!close) for (const c of n.children) c.hills = n.hills || n.width / SEG;
       }
+      if (close && n.children[0].hills)
+        for (const c of n.children) {
+          // near enough for all its detail now
+          c.hills = 0;
+          c.dirty = !!c.mesh;
+          if (c.mesh && !c.queued) {
+            c.prio = d / c.width;
+            c.queued = true;
+            queue.push(c);
+          }
+        }
       let ready = true;
       for (const c of n.children)
         if (!c.mesh) {
@@ -399,21 +554,62 @@ export function makeTerrain(B, cfg) {
     }
     if (n.mesh) {
       n.mesh.visible = !hidden && !(pristine && sunk(n, ang, eyeLen));
-      n.mesh.material = pristine ? slim[d > n.width * 1.3 ? 1 : 0] : whole && d > n.width * 1.3 ? quick : material;
+      n.mesh.material = pristine || lame ? slim[d > n.width * 1.3 ? 1 : 0] : whole && d > n.width * 1.3 ? quick : material;
       n.mesh.position.subVectors(n.center, eye);
-      n.mesh.updateMatrix();
+      if (n.kind) {
+        const s = n.mesh.children[0];
+        s.visible = U.uSeaNear.value > 0;
+        s.material = B.Surf.cross ? B.Surf.both : U.uSub.value ? B.Surf.below : B.Surf.material;
+        // the floor of the deep is not to be seen
+        n.mesh.layers.mask = n.kind === 2 && s.visible && U.uSeaNear.value >= 1 && !U.uSub.value ? 0 : 1;
+      } else n.mesh.layers.mask = 1;
+      // it never turns or grows: only its place goes into the matrix
+      const e = n.mesh.matrix.elements,
+        q = n.mesh.position;
+      e[12] = q.x;
+      e[13] = q.y;
+      e[14] = q.z;
       n.mesh.matrixWorldNeedsUpdate = true;
       if (!hidden) stats.patches++;
     }
   }
   if (cfg.gas) B.Gas = makeGas(U);
-  let zoomed = 1;
+  /** did this device take the shader for damaged ground? If ever one does not, the ground goes on being drawn with the
+      short one: no holes to be seen, but it is there. (On phones v105 and v106 asked for one picture too many, and the
+      ground was gone at the first hit) */
+  let lame = false;
+  function check(renderer) {
+    const gl = renderer.getContext();
+    lame = [material, quick].some(m => {
+      const p = m && renderer.properties.get(m).currentProgram;
+      return p && !gl.isContextLost() && !gl.getProgramParameter(p.program, gl.LINK_STATUS);
+    });
+    if (lame)
+      console.error(
+        'the ground: this device does not take its full shader',
+        gl.getProgramInfoLog(renderer.properties.get(material).currentProgram.program),
+      );
+    return !lame;
+  }
+  const _lay = new V3();
+  let zoomed = 1,
+    owed = 0; // time the columns have not been moved on for yet
+  /** time goes on for what small craft have dug: it slides and settles */
+  const settleDirt = dt => (owed = Math.min(0.1, owed + dt));
   const _fw = new V3(),
     _ed = new V3(),
     _mt = new THREE.Matrix4();
   /** is the ground in view as fine as it should be? */
   const ready = () => !queue.length && !Jobs.busy;
+  const laid = new V3();
+  /** the land's textures lie on a flat map; far from its middle that would stretch them, so it is laid anew */
+  function lay(d) {
+    laid.copy(d);
+    U.uGa.value.set(-d.y, d.x, 1e-6).normalize();
+    U.uGb.value.crossVectors(d, U.uGa.value).normalize();
+  }
   function update(budgetMs = 5) {
+    if (U.uLook.value && laid.dot(_lay.copy(B.eye).normalize()) < 0.94) lay(_lay);
     U.uBs.value.set(B.s, 1 / B.s);
     U.uTime.value = state.t;
     U.uCrack.value = state.crack;
@@ -423,6 +619,8 @@ export function makeTerrain(B, cfg) {
     group.visible = state.phase !== 'gone';
     eye.copy(worldEye);
     if (B.cut && B.cut.on) B.cut.seen(eye);
+    if (Fields) Fields.update(owed, eye);
+    owed = 0;
     if (!group.visible) return;
     stats.patches = 0;
     whole = !Deform.tunnels.length && !B.cut;
@@ -447,6 +645,11 @@ export function makeTerrain(B, cfg) {
     _ed.copy(eye).divideScalar(el);
     zoomed = state.zoom;
     if (zoomed > 1.3) B.inw(state.look, _fw);
+    skyline =
+      Math.acos(clamp((R - Deform.maxCut) / (el + 2), 0, 1)) +
+      (Deform.maxCut > 1 ? Math.acos(1 - Deform.maxCut / R) : 0) +
+      (B.cut ? 0.6 : 0.035);
+    lowline = R + lowest - 0.1 - Math.max(0, el - R) / 5000;
     for (const r of roots) visit(r, el, _ed);
     // the most urgent missing patches first: from the worker if there is one, or here, within the time budget
     queue = queue.filter(n => !n.gone && (!n.parent || (n.parent.children && n.parent.children.includes(n))) && (!n.mesh || n.dirty));
@@ -497,13 +700,26 @@ export function makeTerrain(B, cfg) {
     }
   }
 
+  /** the same, with the work done by the background worker and the page free meanwhile. While loading */
+  async function settleSoon(ms = 6000) {
+    const t0 = performance.now();
+    for (let calm = 0; calm < 2 && performance.now() - t0 < ms;) {
+      update(6);
+      calm = ready() ? calm + 1 : 0;
+      await nextFrame();
+    }
+    settle();
+  }
+
   /** the ground changed within `ang` radians of `dir` (a new crater): rebuild the patches that cover it */
-  function invalidate(dir, ang) {
+  /** soon: before everything else that waits, what is on the screen first (the blasters, blast.js) */
+  function invalidate(dir, ang, soon = false) {
     const walk = n => {
       if (Math.acos(clamp(n.dir.dot(dir), -1, 1)) > ang + (n.level ? (n.width * 0.75) / R : 1.0)) return;
+      if (soon && n.mesh && n.dirty && !n.children) n.prio = Math.min(n.prio, -1);
       if (n.mesh && !n.dirty) {
         n.dirty = true;
-        n.prio = _a.subVectors(n.center, eye).length() / n.width;
+        n.prio = soon ? (n.children ? 1e6 : -1) : _a.subVectors(n.center, eye).length() / n.width;
         if (!n.queued) {
           n.queued = true;
           queue.push(n);
@@ -525,7 +741,7 @@ export function makeTerrain(B, cfg) {
       uPurple: { value: 0 },
       uReach: { value: 1e9 },
       uAx: { value: new V3() },
-      tGround: { value: null },
+      tGround: Atlas,
       tNz,
     },
     vertexShader:
@@ -798,6 +1014,7 @@ void main(){ float ahead=uReach-dot(vPl,uAx); if(ahead<0.0) discard; ` +
     B.Waves.clear();
     B.Lava.clear();
     B.Sea.clear();
+    if (Fields) Fields.clear();
     Deform.clear();
     tubes.children.forEach(m => m.geometry.dispose());
     tubes.clear();
@@ -867,6 +1084,7 @@ void main(){ float ahead=uReach-dot(vPl,uAx); if(ahead<0.0) discard; ` +
   /** the maps of a world without seas (cfg.maps; the Moon's if there are none given); the ground and rock atlases are
       the Earth's (cfg.share) */
   async function initMoon(onProgress, renderer) {
+    setCard(renderer);
     if (cfg.gas) {
       let t = null;
       if (!cfg.maps.painted) {
@@ -880,7 +1098,6 @@ void main(){ float ahead=uReach-dot(vPl,uAx); if(ahead<0.0) discard; ` +
       black.needsUpdate = true;
       U.tDay.value = t || B.paint(renderer).day;
       U.tNight.value = U.tWater.value = U.tCity.value = U.tCloudMap.value = black;
-      U.tGround.value = cfg.share().U.tGround.value;
       setMap(new Uint8Array(2), 1, 1);
       if (cfg.rings) await makeRings();
       resetScars();
@@ -913,7 +1130,6 @@ void main(){ float ahead=uReach-dot(vPl,uAx); if(ahead<0.0) discard; ` +
         })
         .catch(() => {});
     U.tCloudMap.value = cfg.share().U.tCloudMap.value;
-    U.tGround.value = cfg.share().U.tGround.value;
     if (cfg.air && cfg.air.shell) {
       const c = await loadTex(cfg.air.shell.map);
       c.wrapS = THREE.RepeatWrapping;
@@ -987,41 +1203,92 @@ void main(){ float ahead=uReach-dot(vPl,uAx); if(ahead<0.0) discard; ` +
       eyeL.copy(worldEye).divideScalar(g);
     };
   }
+  /** a small copy of a picture from loadTex (those are upside down, as the graphics chip wants them) */
+  const pixelsUp = (im, w, h) => {
+    const c = document.createElement('canvas');
+    c.width = w;
+    c.height = h;
+    const g = c.getContext('2d', { willReadFrequently: true });
+    if (typeof ImageBitmap !== 'undefined' && im instanceof ImageBitmap) {
+      g.translate(0, h);
+      g.scale(1, -1);
+    }
+    g.drawImage(im, 0, 0, w, h);
+    return g.getImageData(0, 0, w, h).data;
+  };
   async function init(onProgress, renderer) {
     if (cfg.airless) return initMoon(onProgress, renderer);
-    const L = new THREE.TextureLoader(),
-      tex = async (url, srgb) => {
-        const t = await L.loadAsync(url);
+    setCard(renderer);
+    const tex = async url => {
+        const t = await loadTex(url); // unpacked away from the page
         t.wrapS = THREE.RepeatWrapping;
         t.anisotropy = 8;
         onProgress();
         return t;
-      };
-    tex('assets/nyc.jpg').then(t => {
-      t.wrapS = THREE.ClampToEdgeWrapping;
-      U.tCity.value = squash(renderer, t, 'city');
-    });
+      },
+      pack = (t, name) => squashSoon(renderer, t, name, nextFrame);
+    // how far it is to the shore, for the terrain generator (landform.js); unpacked in a worker
+    const shores = Switch.LAND_OLD
+      ? null
+      : Promise.all([heights('assets/earth_coast2.webp'), Switch.PHOTO ? loadImage('assets/nyc_coast.webp') : null]).catch(e => {
+          console.warn('no map of the shores: the ground as it was', e);
+          return null;
+        });
+    const OLD_RELIEF = Switch.LAND_OLD || Switch.RELIEF_OLD,
+      runs = OLD_RELIEF
+        ? null
+        : fetch('assets/earth_rivers.bin')
+            .then(r => (r.ok ? r.arrayBuffer() : Promise.reject(new Error('rivers ' + r.status))))
+            .then(readRivers)
+            .catch(e => {
+              console.warn('no rivers', e);
+              return null;
+            });
+    const coverIm = loadImage('assets/cover.webp');
     const [day, night, water, cloud, elevIm, groundIm, kitIm] = await Promise.all([
-      tex('assets/earth_day.jpg'),
+      tex(Switch.LAND_OLD ? 'assets/earth_day.jpg' : 'assets/earth_true.webp'),
       tex('assets/earth_night.webp'),
-      tex('assets/earth_water.webp'),
+      tex(Switch.LAND_OLD ? 'assets/earth_water.webp' : 'assets/earth_sea2.webp'),
       tex('assets/earth_clouds.webp'),
-      loadImage('assets/earth_elev.png').then(i => (onProgress(), i)),
+      loadImage(OLD_RELIEF ? 'assets/earth_elev.png' : 'assets/earth_height.webp').then(i => (onProgress(), i)),
       loadImage('assets/ground.webp').then(i => (onProgress(), i)),
-      loadImage('assets/matkit.webp').then(i => (onProgress(), i)),
+      loadImage('assets/matkit2.webp').then(i => (onProgress(), i)),
     ]);
+    // small copies the page itself reads, taken before the pictures go to the graphics chip and are let go
+    const seaPx = pixelsUp(water.image, 1024, 512),
+      landPx = pixelsUp(day.image, 512, 256);
     cloud.generateMipmaps = false;
     cloud.minFilter = THREE.LinearFilter;
-    const sky = squash(renderer, cloud, 'clouds');
-    U.tDay.value = squash(renderer, day, 'day');
-    U.tNight.value = squash(renderer, night, 'night');
-    U.tWater.value = squash(renderer, water, 'water');
+    // one after the other, with the page free in between
+    const sky = await pack(cloud, 'clouds');
+    U.tDay.value = await pack(day, 'day');
+    U.tNight.value = await pack(night, 'night');
+    U.tWater.value = await pack(water, 'water');
     U.tCloudMap.value = sky;
+    // the big photo of New York comes last: it is the only thing the start can do without
+    B.city = (Switch.PHOTO ? tex('assets/nyc.jpg') : Promise.reject())
+      .then(async t => {
+        t.wrapS = THREE.ClampToEdgeWrapping;
+        U.tCity.value = await pack(t, 'city');
+      })
+      .catch(() => {});
+    await nextFrame();
     {
       const px = imagePixels(elevIm),
         e = new Uint8Array(elevIm.naturalWidth * elevIm.naturalHeight);
       for (let i = 0; i < e.length; i++) e[i] = px[i * 4];
-      setMap(e, elevIm.naturalWidth, elevIm.naturalHeight);
+      setMap(e, elevIm.naturalWidth, elevIm.naturalHeight, !OLD_RELIEF);
+    }
+    const shore = await shores;
+    if (shore) {
+      const [a, b] = shore,
+        px = b && imagePixels(b),
+        c = b && { d: Uint8Array.from({ length: px.length / 4 }, (_, i) => px[i * 4]), w: b.naturalWidth, h: b.naturalHeight },
+        m = { E: a.E, w: a.w, h: a.h };
+      const r = await runs;
+      H.setLand(m, c, r); // c: the finer coast that goes with the photo of New York
+      Jobs.land(m, c, r);
+      U.uLand.value = 1;
     }
     loadImage('assets/earth_bath.png')
       .then(im => {
@@ -1032,21 +1299,18 @@ void main(){ float ahead=uReach-dot(vPl,uAx); if(ahead<0.0) discard; ` +
         Jobs.seabed(b, im.naturalWidth, im.naturalHeight);
       })
       .catch(() => {}); // the sea floor, for where the sea is gone. Without it the bed is flat, as before
-    const gs = groundIm.naturalWidth,
-      gp = imagePixels(groundIm),
-      kp = imagePixels(kitIm), // the Material Manager's follow the game's own (materials.js)
+    lands = landPx;
+    seas = { w: 1024, h: 512, px: Uint8Array.from({ length: 1024 * 512 }, (_, i) => seaPx[i * 4]) };
+    await nextFrame();
+    const gp = imagePixels(groundIm);
+    await nextFrame();
+    const kp = imagePixels(kitIm), // the Material Manager's follow the game's own (materials.js)
       all = new Uint8Array(gp.length + kp.length);
     all.set(gp);
     all.set(kp, gp.length);
-    const ga = new THREE.DataArrayTexture(all, gs, gs, all.length / (gs * gs * 4));
-    ga.format = THREE.RGBAFormat;
-    ga.wrapS = ga.wrapT = THREE.RepeatWrapping;
-    ga.minFilter = THREE.LinearMipmapLinearFilter;
-    ga.magFilter = THREE.LinearFilter;
-    ga.generateMipmaps = true;
-    ga.anisotropy = 4;
-    ga.needsUpdate = true;
-    U.tGround.value = ga;
+    await nextFrame();
+    beginAtlas(all);
+    also(new Uint8Array(imagePixels(await coverIm).buffer), COVER, renderer);
     resetScars();
     Fire.init((x, y, z) => elevAt(x, y, z) > 0.003);
     roots = FACES.map((_, f) => new Node(f, 0, -1, -1, null));
@@ -1071,6 +1335,10 @@ void main(){ float ahead=uReach-dot(vPl,uAx); if(ahead<0.0) discard; ` +
     }
   }
   const api = {
+    calmSea,
+    set sub(v) {
+      sub = v;
+    },
     iceAt,
     thaw,
     noIce: () => (ice.length = 0),
@@ -1087,9 +1355,25 @@ void main(){ float ahead=uReach-dot(vPl,uAx); if(ahead<0.0) discard; ` +
     },
     Jobs,
     bed: H.bed,
+    rivers: H.rivers,
+    lava: H.lava,
+    volc: H.volc,
+    get land() {
+      return H.land;
+    },
     sampleGround,
     isSea,
-    heightAt,
+    /** km to the shore, + on land (landform.js) */
+    shoreAt: d => (H.land.on ? H.land.shore(d.x, d.y, d.z, 0.01, Math.atan2(d.y, d.x), Math.asin(clamp(d.z, -1, 1))) : 99),
+    isWater,
+    /** the ground itself, under the sea where there is sea, km */
+    floorAt: d => H.floorAt(d.x, d.y, d.z, 0.008),
+    landAt,
+    settleDirt,
+    Fields,
+    /** under water it is the floor that things land on */
+    heightAt: (x, y, z, cell) =>
+      sub ? H.floorAt(x, y, z, cell) + (Fields && Fields.list.length ? Fields.moved(x, y, z) : 0) : heightAt(x, y, z, cell),
     setSurface,
     groundAt,
     altitude,
@@ -1105,6 +1389,8 @@ void main(){ float ahead=uReach-dot(vPl,uAx); if(ahead<0.0) discard; ` +
     stats,
     update,
     settle,
+    settleSoon,
+    check,
     invalidate,
     addTunnel,
     capTunnel,

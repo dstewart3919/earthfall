@@ -93,6 +93,7 @@ const U = {
   uWe: { value: Array.from({ length: NW }, () => new THREE.Vector4(99, 0, 0, 0)) },
   uDef: { value: V4() },
   tH: { value: null },
+  uBack: { value: new THREE.Vector4(0, 0, 1, -2) },
   uFade: { value: 1 },
   uStar: { value: new V3(1, 1, 1) },
   uOld: { value: 0 },
@@ -144,7 +145,7 @@ float hS(vec3 u){
   gW=0.0;
   for(int i=0;i<${NW};i++){
     vec4 e=uWe[i];
-    if(e.x>40.0) continue;
+    if(e.x>40.0) break; // those at work come first (step)
     float d=length(P-uWd[i].xyz), r=uWd[i].w, k=d/r;
     if(e.w!=0.0 && k<3.0){
       vec3 q=P*(6.0/r);
@@ -228,7 +229,9 @@ vec3 carried(vec3 p, float size, float cyc, float far_, float off, vec3 w, vec3 
   float x=uT/cyc+off, k=floor(x), f=x-k, y=x+0.5, k2=floor(y), f2=y-k2;
   float m=abs(f*2.0-1.0);
   m=smoothstep(0.08,0.92,m);
-  vec3 a=tri((p-gFl*far_*(f-0.5))/size+vec3(0.31,0.57,0.83)*mod(k,16.0),w,dx/size,dy/size), b=tri((p-gFl*far_*(f2-0.5))/size+vec3(0.73,0.19,0.41)*mod(k2,16.0)+0.5,w,dx/size,dy/size);
+  vec3 a=vec3(0.0), b=vec3(0.0);
+  if(m<1.0) a=tri((p-gFl*far_*(f-0.5))/size+vec3(0.31,0.57,0.83)*mod(k,16.0),w,dx/size,dy/size);
+  if(m>0.0) b=tri((p-gFl*far_*(f2-0.5))/size+vec3(0.73,0.19,0.41)*mod(k2,16.0)+0.5,w,dx/size,dy/size);
   vec3 c=mix(a,b,m);
   return (c-0.5)/sqrt(m*m+(1.0-m)*(1.0-m))*0.96+0.5;
 }
@@ -326,7 +329,7 @@ void main(){
       }
     heat=mix(H,G+(H-0.5)*0.35,low); relief=g; }
   heat=mix(heat,(0.10+0.72*pow(fil,1.5))*(0.75+0.25*low),pen*0.92);
-  heat=mix(heat,0.06+low*(0.34*pow(tri(p/9.0,w,dx/9.0,dy/9.0).b,3.0)+0.20*pow(relief,2.0)*tri(p/31.0,w,dx/31.0,dy/31.0).b)+0.05*A.g,um);
+  if(um>0.0) heat=mix(heat,0.06+low*(0.34*pow(tri(p/9.0,w,dx/9.0,dy/9.0).b,3.0)+0.20*pow(relief,2.0)*tri(p/31.0,w,dx/31.0,dy/31.0).b)+0.05*A.g,um);
   {
     vec3 q=p-uFl.xyz;
     float d=length(q), k=uFl.w;
@@ -399,7 +402,7 @@ export function bake(r, anyway = false) {
         depthWrite: false,
         vertexShader: 'varying vec2 vU; void main(){ vU=position.xy; gl_Position=vec4(position.xy,0.0,1.0); }',
         fragmentShader:
-          swap(HEAD, 'varying vec3 vD;', 'varying vec2 vU;') +
+          swap(HEAD, 'varying vec3 vD;', 'varying vec2 vU; uniform vec4 uBack;') +
           SHAPE +
           `
 void main(){
@@ -408,7 +411,9 @@ void main(){
   if(abs(p.y)>1.0) p=vec2(-p.x,sign(p.y)*2.0-p.y);
   vec3 u=vec3(p,1.0-abs(p.x)-abs(p.y));
   if(u.z<0.0) u.xy=(1.0-abs(u.yx))*vec2(u.x>=0.0 ? 1.0 : -1.0,u.y>=0.0 ? 1.0 : -1.0);
-  float h=hS(normalize(u));
+  u=normalize(u);
+  if(dot(u,uBack.xyz)<uBack.w){ gl_FragColor=vec4(0.0,0.0,0.0,1.0); return; } // the side no line of sight can reach (bake)
+  float h=hS(u);
   gl_FragColor=vec4(h,gW,0.0,1.0);
 }`,
       }),
@@ -417,6 +422,14 @@ void main(){
     sc.add(m);
     baker = { rt, sc, cam: new THREE.Camera(), m };
   }
+  // how far round the star a line of sight can get: past the lowest ground on the rim, out to the highest behind it
+  const D = U.uDef.value,
+    d = _o.length(),
+    lowest = Math.max(1, RM - D.w),
+    highest = RM + D.x,
+    far = !anyway && d > highest ? Math.acos(lowest / d) + Math.acos(lowest / highest) + 0.12 : 9;
+  if (far < Math.PI) U.uBack.value.set(_o.x / d, _o.y / d, _o.z / d, Math.cos(far));
+  else U.uBack.value.w = -2;
   const was = r.getRenderTarget(),
     t = U.tH.value;
   U.tH.value = null;
@@ -450,7 +463,7 @@ void main(){
   if(uLk>0.0 && uDef.x>0.0) r=max(r-hS(n)/RM,0.0); /* it stands on the star as it is now, towers, hollows and all (lobes.js) */
   vec3 none=vec3(0.002);
   // corona: rays fan out from the surface, brighter over the spots
-  if(!hit){
+  if(!hit && r<4.2){
     vec3 w=wts(n);
     vec3 a=triE(n*0.55+vec3(sin(uT*0.05)*0.03,uT*0.0016,uPh*0.004),w,0.02), c=triE(n*(1.7-0.10*sin(uT*0.09))+vec3(uT*0.0035,0.0,0.0),w,0.012);
     float str=smoothstep(0.30,0.85,a.b*0.65+c.b*0.35), fine=c.b, act=0.0;
@@ -466,7 +479,7 @@ void main(){
     if(t1>t0){
       const int N=${MOBILE ? 12 : 18};
       bool inside=cs<0.0;
-      int NN=hit && !inside && sqrt(disc)>RM*0.42 ? 4 : N; /* looking steeply down through them a few steps are enough */
+      int NN=hit && !inside && sqrt(disc)>RM*0.42 ? 4 : inside ? 6 : N; /* looking steeply down through them a few steps are enough */
       float jit=0.25+0.5*fract(52.9829189*fract(dot(gl_FragCoord.xy,vec2(0.06711056,0.00583715)))), sum=0.0, hot=0.0, base=0.0;
       float len=t1-t0;
       for(int i=0;i<N;i++){
@@ -478,6 +491,7 @@ void main(){
         vec3 m=p/l, w=wts(m);
         float px=t*uPx;
         float g=px*0.7;
+        if(h>=12.18){ base+=exp(-h/0.8)*dt; continue; } // no jet is as tall as that
         vec3 q=m*RM;
         vec3 Bq=triE(q/96.0+0.2,w,g/96.0);
         float top=3.0+7.5*Bq.b;
@@ -487,7 +501,10 @@ void main(){
         vec3 S=triE(q/19.0+vec3(0.21)*floor(uPh*0.5),w,g/19.0);
         float hair;
         if(inside && !${PLAIN}) hair=S.b*0.62+S.g*0.38;
-        else hair=S.g*0.60+triE(q/5.2,w,g/5.2).g*0.40;
+        else {
+          hair=S.g*0.60+0.40;
+          if(hair>th) hair=S.g*0.60+triE(q/5.2,w,g/5.2).g*0.40; // else nothing the finer picture says makes it a jet
+        }
         float s=smoothstep(th,th+(inside && !${PLAIN} ? 0.36 : 0.16),hair)*exp(-h/top*1.3); /* v80: from among them the jets are soft glowing columns, not hairlines */
         sum+=s*dt;
         base+=exp(-h/0.8)*dt;
@@ -938,7 +955,8 @@ export function update(dt, viewH) {
   rough += (restless * restless * 22 + restless * 4 - rough) * Math.min(1, dt * 0.6);
   let top = rough * 1.45,
     low = rough * 1.45,
-    busy = rough > 0.05;
+    busy = rough > 0.05,
+    n = 0;
   for (let i = 0; i < NW; i++) {
     const w = wounds[i],
       was = w.t;
@@ -950,8 +968,9 @@ export function update(dt, viewH) {
     }
     const D = w.t > 40 ? 0 : deep(w);
     w.k = w.t < 0 ? 0 : Math.max(0, Math.min(1, (D / Math.max(1, w.dep)) * 1.25));
-    U.uWd.value[i].set(w.d.x * RM, w.d.y * RM, w.d.z * RM, w.r);
-    U.uWe.value[i].set(w.t, w.t < 0 ? 0 : w.big, w.k, Math.abs(D) < 0.02 ? 0 : D);
+    if (w.t > 40) continue;
+    U.uWd.value[n].set(w.d.x * RM, w.d.y * RM, w.d.z * RM, w.r);
+    U.uWe.value[n++].set(w.t, w.t < 0 ? 0 : w.big, w.k, Math.abs(D) < 0.02 ? 0 : D);
     if (w.t < 40) {
       busy = true;
       top += D > 0 ? D * 0.32 : -D;
@@ -959,6 +978,7 @@ export function update(dt, viewH) {
       if (w.t > 0) top += w.big * 30 * Math.exp(-w.t * 0.11);
     }
   }
+  for (; n < NW; n++) U.uWe.value[n].set(99, 0, 0, 0);
   const lob = Lobes.reach(),
     wild = lob[0] > 0.001 || lob[1] < -0.001;
   if (wild) {

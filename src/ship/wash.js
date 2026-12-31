@@ -2,6 +2,7 @@
    water. Puffs are thrown out and back from under the nozzles, stay where they were made, swell and thin out. One
    pool, one draw call. Positions in true km. */
 import * as THREE from 'three';
+import { SPLASH_OLD } from '../engine/settings.js';
 import { MOBILE, V3, eye, sunDir, rand, clamp, LOG_PARS_V, LOG_V, LOG_PARS_F, LOG_F } from '../engine/world.js';
 import { noiseTex } from '../destroy/billow.js';
 import { movers } from '../engine/world.js';
@@ -127,7 +128,9 @@ export function update(dt, S, k, alt, gear) {
   due += dt * reach * (MOBILE ? 46 : 80);
   due = Math.min(due, 6);
   if (reach > 0) {
-    const sea = S.at.ground.isSea(S.at.toLocal(S.pos, l).normalize()) ? 1 : 0;
+    const sea = (S.at.ground.isWater || S.at.ground.isSea)(S.at.toLocal(S.pos, l).normalize()) ? 1 : 0;
+    if (!sea && !SPLASH_OLD && S.at.River && S.at.River.level(l) !== null) due = 0;
+    if (sea && !SPLASH_OLD && S.at.Surf && S.at.Surf.near > 0.6 && S.at.ground.calmSea()) due = 0; // the sea near by has its own (seafx.js)
     while (due >= 1) {
       due -= 1;
       const i = next;

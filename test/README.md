@@ -93,4 +93,8 @@ Any other test runs on the timed build too with BENCH=1; `__T.begin()` and `__T.
 - `passab` two versions of a screen pass (air, final picture, glow) timed in turns in the same page, and their pictures compared. Trust this over two separate runs: the machine changes speed between runs.
 - `matab` the same for a change of text in the worlds' materials.
 - `shipparts` what each part of the ship costs. `shipab` the hull as it was (both sides) against as it is.
-- `shipback` finds the hull faces seen from behind (writes shots/backs.json, from which src/ship/backs.js was made).
+- `shipback` finds the hull faces seen from behind (writes shots/backs.json; for a new ship copy it to tools/dagger_backs.json and run tools/dagger.mjs again).
+- `dagger` the ship from six sides. `shipcost` what it costs a frame (SW="ship=first" for the Dagger of v99).
+- `countdown` the clock before a jump, what it showed against how long was really left (TO = world number).
+- `blaster` the ship's blasters on each kind of target (S = low, sea, orbit, moon, rock, ice, sun, jup, gone, strafe, fps). `blastbtn` the button by touch with the stick held, the cockpit, the E key, Rebuild, a jump.
+- The offline worker is blocked in tests (it fetched past the local copy of three.js); OFFLINE=1 or the test `off` lets it run.

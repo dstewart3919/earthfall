@@ -10,7 +10,7 @@ import { R, MOBILE } from '../engine/world.js';
 import { LIGHT_GLSL } from '../engine/light.js';
 
 /* v86: the layer is 7 km thick. From well above it, 26 steps through it are finer than a pixel, so there half as many
-   do, eased in between 40 and 160 km up. localStorage earthfall-clouds = many: always all of them */
+   do, eased in between 40 and 160 km up. localStorage space-engine-clouds = many: always all of them */
 const MANY = CLOUDS_MANY,
   FEW = 0.5;
 

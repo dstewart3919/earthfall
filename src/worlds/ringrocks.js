@@ -69,6 +69,7 @@ void main(){ ` +
   }`;
 
 let dens = null;
+const c = new V3();
 
 const parts = [],
   loc = new V3(),
@@ -121,7 +122,7 @@ function make() {
     const m = new THREE.Mesh(g, new THREE.ShaderMaterial({ uniforms: U, vertexShader: VS, fragmentShader: FS }));
     m.frustumCulled = false;
     group.add(m);
-    parts.push({ L, U, S, Q });
+    parts.push({ L, U, S, Q, aS: g.attributes.aS, worn: new Map() });
   }
   const im = new Image();
   im.onload = () => {
@@ -165,6 +166,7 @@ export function update(dt) {
   if (near && !parts.length) make();
   if (!on) return;
   UT.value = state.t % 5000;
+  if (gone.length) heal(dt);
   Glare.on(eye, glow.value, _g);
   group.quaternion.copy(SATURN.Q);
   loc.copy(eye).sub(SATURN.C).applyQuaternion(SATURN.Qi);
@@ -180,9 +182,81 @@ export function update(dt) {
   }
 }
 
-/** does the ship run into one? p: true km, moved out of it if so. Returns the size of what it hit, or 0 */
-const c = new V3();
+/* ----- shot at (blaster.js) ----- */
+const gone = []; // broken ones, back in the field after a while: it is endless, so nobody sees them come
 
+const spot = (P, i, l, out) => {
+  const m = P.L.box,
+    q = P.S[i * 4 + 2] * 2 - 1;
+  let x = P.S[i * 4] - l.x / m + 0.5,
+    y = P.S[i * 4 + 1] - l.y / m + 0.5;
+  x = (x - Math.floor(x) - 0.5) * m;
+  y = (y - Math.floor(y) - 0.5) * m;
+  return out.set(x, y, q * Math.abs(q) * P.L.thick - l.z);
+};
+
+/** the first piece of ice in the way of a shot. p: true km, dir: true direction. at(out) says where it is */
+export function aim(p, dir, reach = 45) {
+  if (!group.visible) return null;
+  const l = new V3().copy(p).sub(SATURN.C).applyQuaternion(SATURN.Qi),
+    d = c.copy(dir).applyQuaternion(SATURN.Qi).clone(),
+    o = new V3();
+  let best = null,
+    least = reach;
+  for (const P of parts) {
+    if (P.L.hi < 0.03) continue;
+    for (let i = 0; i < P.L.n; i++) {
+      const s = P.S[i * 4 + 3];
+      if (s < 0.015 || P.Q[i * 4 + 3] > P.U.uDen.value) continue;
+      spot(P, i, l, o);
+      const along = o.dot(d),
+        far = o.length();
+      if (along <= s || far - s > least || far > P.L.box * 0.42) continue;
+      const miss = Math.sqrt(Math.max(0, far * far - along * along)) - s * 0.9;
+      if (miss > along * 0.02) continue;
+      least = far - s;
+      best = { P, i, s, l: far };
+    }
+  }
+  return best;
+}
+
+/** where a piece is now, true km, nearest to p */
+export function placeOf(r, p, out) {
+  loc.copy(p).sub(SATURN.C).applyQuaternion(SATURN.Qi);
+  return spot(r.P, r.i, loc, out).applyQuaternion(SATURN.Q).add(p);
+}
+
+export const whole = r => r.P.S[r.i * 4 + 3] > 0;
+
+/** a bolt lands on it. True: that broke it */
+export function chip(r) {
+  const o = r.i * 4 + 3,
+    s = r.P.S[o];
+  if (!s) return true;
+  const n = (r.P.worn.get(r.i) || 0) + 1;
+  if (n < clamp(Math.ceil(s * 14), 1, 18)) {
+    r.P.worn.set(r.i, n);
+    return false;
+  }
+  r.P.worn.delete(r.i);
+  r.P.S[o] = 0;
+  r.P.aS.needsUpdate = true;
+  gone.push({ r, s, t: 50 });
+  return true;
+}
+
+function heal(dt) {
+  for (let i = gone.length - 1; i >= 0; i--) {
+    const q = gone[i];
+    if ((q.t -= dt) > 0) continue;
+    q.r.P.S[q.r.i * 4 + 3] = q.s;
+    q.r.P.aS.needsUpdate = true;
+    gone.splice(i, 1);
+  }
+}
+
+/** does the ship run into one? p: true km, moved out of it if so. Returns the size of what it hit, or 0 */
 export function bump(p, r) {
   if (!group.visible) return 0;
   loc.copy(p).sub(SATURN.C).applyQuaternion(SATURN.Qi);

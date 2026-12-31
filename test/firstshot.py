@@ -1,0 +1,6 @@
+# does the first shot build any shader? the count of programs before and after; and the samplers of every program
+await ef("__ef.warm.then(()=>1)"); await steps(3)
+await ef("(__ef.place(40.75,-73.95,.469),__ef.Ship.landed=false,__ef.Ship.speed=0,1)"); await steps(3); await ef("new Promise(r=>setTimeout(()=>r(1),4000))"); await steps(20,1/30)
+N="(()=>{const P=__ef.renderer.info.programs;window.was=window.was||new Set();const n=P.filter(p=>!was.has(p.cacheKey)).map(p=>(p.name||'')+' '+p.cacheKey.length+' '+p.usedTimes);P.forEach(p=>was.add(p.cacheKey));return JSON.stringify([P.length,n.slice(0,20)])})()"
+print('before',(await ef(N))[:40]); await ef("(__ef.Blasters.Blaster.hold(true),1)"); await steps(60,1/30); await ef("(__ef.Blasters.Blaster.hold(false),1)"); await steps(30,1/30); print('after',await ef(N))
+print(await ef("(()=>{const g=__ef.renderer.getContext(),o=[];for(const p of __ef.renderer.info.programs){let n=0;const c=g.getProgramParameter(p.program,g.ACTIVE_UNIFORMS);for(let i=0;i<c;i++){const u=g.getActiveUniform(p.program,i);if([g.SAMPLER_2D,g.SAMPLER_3D,g.SAMPLER_CUBE,g.SAMPLER_2D_ARRAY,g.SAMPLER_2D_SHADOW].includes(u.type))n+=u.size}o.push(n)}return JSON.stringify([Math.max(...o),o.filter(n=>n>14).length,g.getParameter(g.MAX_VERTEX_TEXTURE_IMAGE_UNITS)])})()"))

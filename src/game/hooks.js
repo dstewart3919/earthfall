@@ -19,6 +19,8 @@ import * as Skip from '../ship/skip.js';
 import * as Edge from '../deep/edge.js';
 import * as Nav from '../ui/nav.js';
 import * as Trails from '../air/trails.js';
+import * as Blasters from '../ship/blaster.js';
+import * as Countdown from '../ui/countdown.js';
 import * as Skyfall from '../air/skyfall.js';
 import { Sound, makeSound } from '../ui/sound.js';
 import * as Ice from '../worlds/ringrocks.js';
@@ -164,6 +166,8 @@ export function testHooks() {
     auto,
     go,
     Jump,
+    Blasters,
+    Countdown,
     Nav,
     Skyfall,
     Trails,

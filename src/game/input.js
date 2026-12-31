@@ -2,6 +2,7 @@
 import { R, MOBILE, V3, state, clamp } from '../engine/world.js';
 import { NEBULA } from '../worlds/worlds.js';
 import { Ship } from '../ship/ship.js';
+import { Blaster } from '../ship/blaster.js';
 import { Jump } from '../jump/jump.js';
 import * as Deep from '../deep/deepsky.js';
 import { Sound } from '../ui/sound.js';
@@ -26,11 +27,15 @@ addEventListener('keydown', e => {
   if (e.key === 'm') setMode(state.mode === 'flight' ? 'strike' : 'flight');
   if (e.key === 'f' && state.mode === 'flight') fireFromShip();
   if (e.key === 'c' && state.mode === 'flight') $('bView').click();
+  if (e.key === 'e') Blaster.hold(true);
 });
 
 addEventListener('keyup', e => {
   keys[e.key.toLowerCase()] = false;
+  if (e.key.toLowerCase() === 'e') Blaster.hold(false);
 });
+
+addEventListener('blur', () => Blaster.hold(false));
 const touchStick = { x: 0, y: 0 };
 
 export function bindStick() {
@@ -94,6 +99,18 @@ export function bindStick() {
   };
   b.addEventListener('pointerup', off);
   b.addEventListener('pointercancel', off);
+  // the blasters fire for as long as the button is held
+  const g = $('bBlast'),
+    cease = () => {
+      Blaster.hold(false);
+      g.classList.remove('on');
+    };
+  g.addEventListener('pointerdown', e => {
+    g.setPointerCapture(e.pointerId);
+    Blaster.hold(true);
+    g.classList.add('on');
+  });
+  for (const k of ['pointerup', 'pointercancel', 'lostpointercapture']) g.addEventListener(k, cease);
 }
 
 export function readInput(dt) {

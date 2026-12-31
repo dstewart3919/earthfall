@@ -3,7 +3,7 @@
      BENCH=1 ESBUILD=... ACORN=... node tools/pack.mjs     writes bench/ instead of pack/
      python3 test/bench.py                                 is not run by itself: BENCH=1 python3 test/run.py bench
    Each function counts its calls, its whole time and its own time (without what it called). Functions that wait
-   (async, generators) are kept apart: from start to end, waiting included. The workers are packed as they are. */
+   (async, generators) are kept apart: from start to end, waiting included. Each worker has a stopwatch of its own (__T there). */
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import fs from 'node:fs';

@@ -1,6 +1,6 @@
-# Earthfall
+# Space Engine
 
-**Live:** https://dstewart3919.github.io/earthfall/
+**Live:** https://dstewart3919.github.io/space-engine/
 
 Take off in the Obsidian Dagger, climb through the clouds into orbit, and go on: to the Moon, the planets, the sun, other
 stars, a black hole, out to the whole galaxy. In strike view, break any of it. One simulation at every scale: the planet
@@ -17,6 +17,12 @@ The page runs the packed code in `pack/`; add `?code=plain` to run `src/` as it 
 | --- | --- |
 | `src/` | The source: plain ES modules, sorted by what they are about. **[src/README.md](src/README.md) lists every file.** |
 | `src/engine/settings.js` | Every switch in one place, with the older looks they bring back. |
+| `src/ground/cells.js`, `src/ground/fields.js`, `src/destroy/dirt.js`, `src/destroy/blow.js` | Craters, slides, thrown earth and dust of small craft, from [terrain-destruction-systems](https://github.com/dstewart3919/terrain-destruction-systems), fitted to round worlds. |
+| `src/ground/landform.js`, `src/ground/erode.js` | The terrain generator: shore lines, beaches, cliffs, sea floor, dunes, valleys, from the true coast lines (`tools/make_coast.py`); and what running water cuts into a mountain. |
+| `src/ground/rivers.js`, `src/ground/river.js` | 1,700 rivers along their true courses, and the water in them, after [river-systems](https://github.com/dstewart3919/river-systems). Made by `tools/make_rivers.py`, then `tools/make_river_levels.mjs`. |
+| `src/ground/landlook.js` | What the land is covered with: materials of the [material-manager](https://github.com/dstewart3919/material-manager) (`tools/matkit.py`), woods, bush and fields (`tools/make_cover.py`). |
+| `src/ground/surf.js`, `src/ground/swell.js` | The sea from near by: open-sea waves after [sea-state-ocean](https://github.com/dstewart3919/sea-state-ocean), surf, wash and the shallow-water solver from [shoreline-systems](https://github.com/dstewart3919/shoreline-systems). |
+| `src/ground/wake.js`, `src/ship/seafx.js`, `src/ship/spume.js`, `src/ship/wade.js`, `src/picture/undersea.js` | What the ship and its weapons do to the sea (the wake of a low, fast pass, blasts on and under the water), diving into it, and the picture down there. After the low jet and the blasts of the Sea State Ocean app. |
 | `src/vendor/` | Voronoi fracture and rocks from [rock-smasher](https://github.com/dstewart3919/rock-smasher), unchanged. |
 | `pack/` | Made from `src/` by `tools/pack.mjs`. Do not edit. |
 | `assets/` | Maps, textures, the ship. |
@@ -61,7 +67,7 @@ artifact, which may not fetch from other sites. There the built-in Earth is used
 
 ## Credits
 
-Earth imagery, elevation, water mask and clouds: NASA Blue Marble / Visible Earth (via turban/webgl-earth);
-night lights: NASA Black Marble (via three.js examples). Ship: Obsidian Dagger from rig-motion-lab.
+Earth's land colours: NASA Blue Marble (public domain, via @freetiler/nasa-bluemarble); water mask and clouds: NASA Visible Earth (via turban/webgl-earth);
+heights of the land: ITU-R P.1511-2 (1/12 degree, from the PyPI package itur 0.4.0); rivers and coast lines: [Natural Earth](https://www.naturalearthdata.com/) (public domain; the coasts via world-atlas); night lights: NASA Black Marble (via three.js examples). Ship: Obsidian Dagger from rig-motion-lab.
 Mercury, Venus, Mars, Jupiter, Saturn and its rings, Uranus, Neptune, Milky Way: colour maps by [Solar System Scope](https://www.solarsystemscope.com/textures/) (CC BY 4.0, from NASA data; toned and
 shaded here). Hills on Mercury and Venus are estimated from those maps. Mars heights from NASA's MOLA laser altimeter (via jaanga/mars-heightmaps-128p). Moon: NASA CGI Moon Kit.

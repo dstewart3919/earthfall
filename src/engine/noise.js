@@ -6,7 +6,7 @@
    Which way is quicker depends on the graphics chip, and the two look alike, so both are here: while the page loads,
    each is timed on a scrap of canvas and the quicker one is built into every shader. `?noise=texture` or `?noise=math`
    in the address picks one by hand. */
-import { asked } from './settings.js';
+import { asked, measured } from './settings.js';
 import * as THREE from 'three';
 
 const S = 96; // it repeats after this many cells
@@ -142,7 +142,7 @@ let ms = null;
 
 if (ask !== 'texture' && ask !== 'math') {
   try {
-    ms = race();
+    ms = measured('noise', race);
   } catch (e) {
     ms = null;
   }

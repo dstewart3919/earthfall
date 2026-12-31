@@ -13,7 +13,7 @@ import * as Sun from './sun.js';
    Now: about a thousand hair-thin streams that wind in, a veil of fine gas being drawn in round the whole star (one
    picture that always faces you: threads running inwards along a spiral), shells that are torn wisps with no outline,
    and at the very end the light gathers into one small fierce point with a ring closing on it. OLD is as it was
-   (localStorage earthfall-infall = old) */
+   (localStorage space-engine-infall = old) */
 export const OLD = INFALL_OLD;
 
 const N = OLD ? (MOBILE ? 130 : 240) : MOBILE ? 900 : 1700,

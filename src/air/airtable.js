@@ -9,8 +9,8 @@
         shader still adds it up on the spot.
      2. Where no air is in view (at the sun, the black hole, most of space) the pass that draws it is a plain copy;
         where the air takes up part of the screen, only that part is worked out.
-   localStorage earthfall-air = sum: as it was up to v84. */
-import { AIR_SUM, asked } from '../engine/settings.js';
+   localStorage space-engine-air = sum: as it was up to v84. */
+import { AIR_SUM, asked, measured } from '../engine/settings.js';
 import * as THREE from 'three';
 import { R, ATMO_TOP, V3 } from '../engine/world.js';
 
@@ -178,7 +178,7 @@ export function choose(NL) {
     return true;
   }
   try {
-    const b = race(NL);
+    const b = measured('air', () => race(NL));
     if (b) {
       [info.table, info.sum] = b;
       info.way = b[0] < b[1] * 0.95 ? 'table' : 'sum';

@@ -59,7 +59,7 @@ export const makeJobs = B => {
       const msg = {
         op: 'map',
         world: B.name,
-        arg: { cfg: { airless: !!cfg.airless, s: cfg.s, relief: cfg.relief }, E: m.E, EW: m.EW, EH: m.EH },
+        arg: { cfg: { airless: !!cfg.airless, s: cfg.s, relief: cfg.relief }, E: m.E, EW: m.EW, EH: m.EH, fine: m.fine },
       };
       if (up) worker.postMessage(msg);
       else later.push(msg);
@@ -68,6 +68,12 @@ export const makeJobs = B => {
     seabed(B_, BW, BH) {
       if (!worker) return;
       const msg = { op: 'seabed', world: B.name, arg: { B: B_, BW, BH } };
+      if (up) worker.postMessage(msg);
+      else later.push(msg);
+    },
+    land(m, c, r) {
+      if (!worker) return;
+      const msg = { op: 'land', world: B.name, arg: { m, c, r } };
       if (up) worker.postMessage(msg);
       else later.push(msg);
     },

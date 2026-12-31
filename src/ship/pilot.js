@@ -379,7 +379,8 @@ export const Pilot = {
         return { yaw: 0, pitch: 0, thr, boost };
       }
     } else {
-      const home = this.at.outw(this.at.home),
+      const spot = this.auto === 'place' ? this.dest : null,
+        home = this.at.outw(spot ? spot.up : this.at.home),
         ang = Math.acos(clamp(up.dot(home), -1, 1)),
         arc = ang * this.at.R;
       // heading: turn toward home along the ground
@@ -391,7 +392,9 @@ export const Pilot = {
         yaw = clamp(Math.atan2(_d.crossVectors(fl, flat).dot(up), fl.dot(flat)) * 2.5, -1, 1);
       }
       // glide slope: hold a height that shrinks with the distance left
-      const wantAlt = clamp(arc * 0.22, 0.05, 1200 * Math.max(1, this.at.s)) + (arc < 3 ? 0 : 0.15);
+      let wantAlt = clamp(arc * 0.22, 0.05, 1200 * Math.max(1, this.at.s)) + (arc < 3 ? 0 : 0.15);
+      // to a place: never below the height it is best seen from
+      if (spot) wantAlt = Math.max(arc * 0.22, spot.high - (this.pos.distanceTo(this.at.C) - this.at.R - alt), 0.35);
       wantElev = clamp((wantAlt - alt) / Math.max(alt * 0.9, 0.4), -1.0, 0.6);
       if (Math.abs(yaw) > 0.6 && alt < 2) wantElev = Math.max(wantElev, 0.05);
       boost = arc > 6;
@@ -401,7 +404,14 @@ export const Pilot = {
           top = this.vmax(alt) * (boost ? 3 : 1);
         if (far > 3) thr = Math.min(thr, Math.max(0.12, far * 0.11) / top);
       } // on a giant it would otherwise be past the place before it had turned
-      if (arc < 0.4 + alt * (this.at.small || this.at.star ? 0.6 : 0.15) && alt < (this.at.star ? 1e7 : this.at.small ? 4000 : 45))
+      if (spot) {
+        if (arc < spot.off) {
+          this.auto = null;
+          this.throttle = 0.06;
+          thr = 0.06;
+          boost = false;
+        }
+      } else if (arc < 0.4 + alt * (this.at.small || this.at.star ? 0.6 : 0.15) && alt < (this.at.star ? 1e7 : this.at.small ? 4000 : 45))
         this.auto = 'land';
     }
     if (this.auto) this.throttle = thr;

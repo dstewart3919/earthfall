@@ -4,6 +4,7 @@
 // is made.
 import { makeDeform, meltAt } from './deform.js';
 import { makeHeight } from './height.js';
+import { film } from './swell.js';
 
 const worlds = new Map();
 
@@ -12,13 +13,17 @@ onmessage = e => {
   if (op === 'map') {
     const D = makeDeform(),
       H = makeHeight(arg.cfg, D);
-    H.setMap(arg.E, arg.EW, arg.EH);
+    H.setMap(arg.E, arg.EW, arg.EH, arg.fine);
     worlds.set(world, { D, H });
     return;
   }
   const w = worlds.get(world);
   if (op === 'sea') {
     if (w) w.H.setSea(arg);
+    return;
+  }
+  if (op === 'land') {
+    if (w) w.H.setLand(arg.m, arg.c, arg.r);
     return;
   }
   if (op === 'seabed') {
@@ -32,9 +37,24 @@ onmessage = e => {
     w.D.extra = arg.melted ? (x, y, z, lo, la) => meltAt(w.melt, x, y, z, lo, la) : null;
     return;
   }
+  if (op === 'film') {
+    const f = film(arg);
+    postMessage({ id, res: f }, [f.a.buffer, f.b.buffer]);
+    return;
+  }
   if (op === 'patch') {
     const p = w.H.patch(arg);
-    postMessage({ id, res: p }, [p.pos.buffer, p.nor.buffer, p.uv.buffer, p.aH.buffer, p.aCut.buffer, p.aBurn.buffer]);
+    postMessage({ id, res: p }, [p.pos.buffer, p.nor.buffer, p.uv.buffer, p.aH.buffer, p.aCut.buffer, p.aBurn.buffer, p.aS.buffer]);
+    return;
+  }
+  if (op === 'rivers') {
+    const g = w.H.rivers(arg);
+    postMessage({ id, res: g }, g ? [g.pos.buffer, g.riv.buffer, g.show.buffer, g.idx.buffer] : []);
+    return;
+  }
+  if (op === 'lava') {
+    const g = w.H.lava(arg);
+    postMessage({ id, res: g }, [g.pos.buffer, g.lav.buffer, g.kin.buffer, g.idx.buffer]);
     return;
   }
   if (op === 'bed') {

@@ -1,6 +1,7 @@
 /* The shaders of the picture's passes (post.js runs them): the edges smoothed, the air, the glow, the sun's rays, light
    shafts, heat haze, and the last pass that puts it all together. */
 import { WEATHER_GLSL } from '../air/weather.js';
+import { LOOK_OLD } from '../engine/settings.js';
 import { LIGHT_GLSL } from '../engine/light.js';
 import { FOLD_GLSL } from '../jump/rift.js';
 import { CRUSH_GLSL } from '../sun/crush.js';
@@ -220,7 +221,7 @@ void main(){
     float L=t1-t0, pw=mix(1.0,2.1,(1.0-smoothstep(20.0,90.0,eR-R))*smoothstep(60.0,400.0,L));
     vec3 sR=vec3(0.0), sM=vec3(0.0), sS=vec3(0.0);
     float oR=0.0, oM=0.0, oO=0.0;
-    const vec3 OZ=vec3(0.65e-3,1.88e-3,0.085e-3)*1.35;
+    const vec3 OZ=vec3(0.65e-3,1.88e-3,0.085e-3)*0.95;
     /* v85: a short way through air that hardly changes along it needs two or three steps, not all of them. half_: how much of a step's own air stands before it; it makes a few long steps dim the light exactly as many short ones did */
     float ns_=${Air.OLD ? `float(${NS})` : `clamp(ceil(max(L/18.0,abs(length(uEye+rd*t0)-length(uEye+rd*t1))/${(30 / NS).toFixed(1)})),2.0,float(${NS}))`}, half_=0.5+0.5*ns_/float(${NS});
     float xb=0.0;
@@ -265,7 +266,7 @@ void main(){
     float pR=0.0596831*(1.0+mu*mu), pM=0.1193662*((1.0-g*g)*(1.0+mu*mu))/((2.0+g*g)*pow(1.0+g*g-2.0*g*mu,1.5));
     vec3 trans=exp(-(uBR*oR+uBM*1.1*oM+OZ*oO));
     if(tScene>1e8) trans=mix(vec3(dot(trans,vec3(0.15,0.6,0.25))),trans,smoothstep(-0.25,-0.02,dot(uEye/eR,uSun)));   // by night the stars fade towards the horizon, they do not turn orange
-    float Isun=15.0*(gr.x>0.0 ? mix(1.0,0.10,smoothstep(40.0,600.0,length(uEye)-R))*(1.0-0.85*ash)*(tScene>gr.x+25.0 ? 0.3 : 1.0) : 1.0);     // looking down from orbit: less haze over the ground, so burnt land reads dark; the limb keeps its glow
+    float Isun=15.0*(gr.x>0.0 ? mix(${LOOK_OLD ? '1.0' : 'mix(1.0,mix(0.26,1.0,smoothstep(70.0,620.0,t1-t0)),smoothstep(0.3,9.0,length(uEye)-R))'},0.10,smoothstep(40.0,600.0,length(uEye)-R))*(1.0-0.85*ash)*(tScene>gr.x+25.0 ? 0.3 : 1.0) : 1.0);     // looking down from orbit: less haze over the ground, so burnt land reads dark; the limb keeps its glow
     col=mix(col,col*trans+Isun*(sS*uMs*0.42+sR*uBR*pR+sM*uBM*(uClouds>0.5 ? vec3(pM) : mix(uMc,vec3(0.50,0.66,0.98),0.8*smoothstep(0.86,0.995,mu))*(0.040+0.030*mu*mu+0.10*smoothstep(0.80,1.0,mu)))),uAtmoK);
   }
   if(inLid>0.0) col=mix(col,lidC,inLid);
@@ -408,7 +409,11 @@ void main(){
     if(uFold.w>0.0) o+=fold(vUv,uAspect);
     if(uBend>0.0){
       o=texture2D(tBend,vUv).rg;
-      if(uBend>1.0) o*=1.0-smoothstep(0.02,0.35,max(texture2D(tBend,vUv+o).b,texture2D(tBend,vUv+o*0.55).b));
+      if(uBend>1.0){
+        o*=1.0-smoothstep(0.02,0.35,max(texture2D(tBend,vUv+o).b,texture2D(tBend,vUv+o*0.55).b));
+        /* bent a little less it may still land on the ship: then not at all, or bits of wing hang in the air */
+        if(max(texture2D(tBend,vUv+o*1.06).b,texture2D(tBend,vUv+o*0.9).b)>0.02) o=vec2(0.0);
+      }
     }
     if(uPuN>0) o+=pulse(vUv,uAspect,crest,edge);
     if(uWvN>0){

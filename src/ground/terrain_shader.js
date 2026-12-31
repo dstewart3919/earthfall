@@ -3,15 +3,19 @@
    destroy.js), so nothing changes its look when it breaks. terrain.js feeds it.
    A world's own numbers never go into the text, only into uniforms: one shader then serves every world of a kind. */
 import { ROCK_GLSL, GROUND_POM_GLSL } from './pom.js';
-import { WEATHER_GLSL, SLOW_GLSL } from '../air/weather.js';
+import { LOOK_GLSL } from './landlook.js';
+import { WEATHER_GLSL } from '../air/weather.js';
 import { LAVA_GLSL } from './lava.js';
 import { SEA_GLSL } from './sea.js';
+import { SEAFAR_GLSL } from './seafar.js';
+import { WATER_OLD } from '../engine/settings.js';
 import { LIGHT_GLSL } from '../engine/light.js';
 import { JAG_GLSL } from '../destroy/jag.js';
 import { WAVE_GLSL, WAVE_V } from '../destroy/waves.js';
 import { NOISE_GLSL } from '../engine/noise.js';
 import { CUT_GLSL } from '../destroy/slice.js';
 import { GAS_GLSL, GAS_SWIRL } from './gasfx.js';
+import { WN_V, WN_F } from './fields.js';
 import { LAMP_GLSL } from '../air/skyfall.js';
 import { STORM_GLSL, BOLT_GLSL } from '../air/storms.js';
 import { R, HEIGHT_EXAG, LOG_PARS_V, LOG_V, LOG_PARS_F, LOG_F, state } from '../engine/world.js';
@@ -26,6 +30,7 @@ export function groundShaders(gas, seam = false) {
     LOG_PARS_V +
     `
 attribute float aH, aCut, aBurn;
+uniform float uLand, uSeaNear;
 varying vec2 vUv;
 varying vec3 vN, vP, vDir;
 varying float vH, vDist, vCut, vBurn;
@@ -33,10 +38,10 @@ uniform vec3 uEyeUp;
 uniform float uHeave, uTime, uFlat;
 uniform vec4 uBulge;
 uniform vec2 uBs;
-${gas ? '' : 'varying vec4 vSlow; uniform vec3 uSun;' + SLOW_GLSL}
+${gas ? '' : 'varying vec4 vSlow; uniform vec3 uSun; uniform float uCell; varying float vCs;' + WEATHER_GLSL}
 ${SEA_GLSL}
 ${WAVE_V}
-${gas ? GAS_GLSL : ''}
+${gas ? GAS_GLSL : WN_V}
 void main(){
   vUv=uv;
   vec3 position=position;
@@ -58,8 +63,10 @@ void main(){
     position+=u*uHeave*w*clamp(length((modelViewMatrix*vec4(position,1.0)).xyz)*uBs.y/3500.0-0.03,0.0,1.0);
   }
   // a dying world heaves
-  if(uSeaOn>0.5 && aH<0.003 && aH>-0.5 && aCut<0.02) position+=normalize(position+uEyeUp)*texture2D(tSea,uv).r*6.0;   // big waves lift the sea itself
-  ${gas ? '' : 'vSlow=cloudSlow(normalize(position+uEyeUp+uSun*7.6));'} // 7.6 km: 0.0012 of the radius
+  if(uSeaOn>0.5 && aH<0.003 && (aH>-0.5 || uLand>0.5) && aCut<0.02) position+=normalize(position+uEyeUp)*texture2D(tSea,uv).r*6.0;   // big waves lift the sea itself
+  ${gas ? '' : 'if(uSeaNear>0.0 && aH<0.0 && aCut<0.02) position+=normalize(position+uEyeUp)*aH*uSeaNear;'} // where surf.js draws the sea, this is its floor
+  ${gas ? '' : 'if(uWnN>0) position+=normalize(position+uEyeUp)*wnLift(position+uWp.xyz);'} // what small craft have dug (fields.js)
+  ${gas ? '' : 'vSlow=cloudSlow(normalize(position+uEyeUp+uSun*7.6)); vCs=uCell<CLOUDS_AT ? cloudShade(normalize(position+uEyeUp),uSun,vSlow) : -1.0;'} // 7.6 km: 0.0012 of the radius
   vN=normal; vP=position; vH=aH; vCut=aCut; vBurn=aBurn; vec4 mv=modelViewMatrix*vec4(position,1.0); vDist=length(mv.xyz)*uBs.y;
   vDir=normalize(((modelMatrix*vec4(position,1.0)).xyz-cameraPosition)*mat3(modelMatrix)); gl_Position=projectionMatrix*mv; ` +
     LOG_V +
@@ -76,10 +83,12 @@ void main(){
 uniform sampler2D tDay, tNight, tWater, tScar, tCity, tFire, tSharp;
 uniform vec4 uShC; /* sharper Earth (sharp.js): the window's corner and width on the Mercator map, and how much of it to show */
 uniform vec4 uCity;
+uniform float uLand, uSeaNear, uSub;
 uniform vec4 uCr[${NCR}], uCrH[${NCR}];
 uniform highp sampler2DArray tGround;
 uniform vec4 uMl, uMm;
 uniform vec3 uMp;   // which materials this world is made of (materials.js)
+#define tRock tGround
 ${ROCK_GLSL}
 ${GROUND_POM_GLSL}
 ${WEATHER_GLSL}
@@ -273,6 +282,11 @@ vec3 peeled(vec3 up, vec3 N, vec3 V, vec3 sun, float day){
   return col; }
 #endif
 float gShade=1.0;                    // shadow of other pieces of the planet, set by the pieces' own shader
+#ifndef GAS
+#ifndef CLEAN
+${WN_F}
+#endif
+#endif
 // Each layer of the fire is turned its own way, so the square grid the noise is made on never shows
 const mat3 FA=mat3(0.36,0.48,-0.80, -0.80,0.60,0.00, 0.48,0.64,0.60), FB=mat3(0.60,0.00,0.80, 0.64,0.60,-0.48, -0.48,0.80,0.36);
 float flameI(vec3 fp){ vec3 a=FA*fp, b=FB*fp, warp=vno4(a*0.5+vec3(uTime*0.12,-uTime*0.10,uTime*0.09)).xyz-0.5;
@@ -303,12 +317,22 @@ float airNow(){ return uTe.w; }
 #endif
 // the cloud over a spot. slow: cloudSlow(there), from the corners of the mesh where there is one to carry it
 float shadeOf(vec3 p, Wx w, vec4 slow){ return cloudQuick(p,slow.xyz,w,cloudPreB(p,w,slow.w)); }
+#ifndef CLOUDS_HERE
+#define CLOUDS_HERE -1.0
+#endif
 #ifndef SLOWAT
 #define SLOWAT(p) cloudSlow(p)
 #endif
 // where this is on the whole world, in its own km. localP+uOff is finer, but starts again with each patch of ground: textures repeat
 // across that unseen, noise does not (it left straight seams, up to v92). So: broad patterns from here, anything under 30 m from there
 #define WIDE (up*${R}.0)
+${gas ? '' : LOOK_GLSL}
+// light from the sky, and what the sunny ground throws back up: shade is not deep blue
+${WATER_OLD ? '' : SEAFAR_GLSL}
+vec3 skyLight(vec3 n, vec3 up, float sun){
+  float u=dot(n,up);
+  return vec3(0.180,0.215,0.268)*(0.62+0.38*u)+vec3(0.150,0.130,0.096)*max(sun,0.0)*(1.25-0.6*u);
+}
 vec3 shadeGround(vec2 uv, vec3 N, vec3 up, vec3 localP, float h, float dist, vec3 V, float cut, float burn){
 #ifdef GAS
   // bands sliding past each other: the map is carried along by winds that change with latitude, two copies half a cycle apart fading into each other, with curls where the winds shear
@@ -370,8 +394,19 @@ vec3 shadeGround(vec2 uv, vec3 N, vec3 up, vec3 localP, float h, float dist, vec
 
 #endif
   float seaMask=water, wet=step(1.5,burn);
+  float tinyK=smoothstep(1.03,1.2,burn)*(1.0-wet); // a small hole from the ship's blasters: it shows from any height
   burn=min(burn,1.0)*(1.0-wet);
   if(wet>0.5) cut=0.0;    // wet: a hole in the sea bed that the sea has run back into (deform.js)
+  float bed=h, beach=0.0, damp=0.0; // bed: the ground's height, and below 0 the sea floor's (landform.js)
+#ifndef GAS
+  if(uLand>0.5 && !AIRLESS){
+    if(cut<0.02) h=max(h,0.0);
+    float byMap=smoothstep(150.0,600.0,dist);
+    water=(cut<0.02 || wet>0.5) ? mix(step(bed,0.0),step(0.5,water),step(0.5,byMap+0.6*(vno(up*900.0)-0.5)*step(0.01,byMap)*step(byMap,0.99))) : 0.0;
+    seaMask=water;
+    if(uSeaNear>0.995 && bed<0.0 && (bed>-0.034 || uSub>0.5) && wet<0.5) water=0.0; // seen through the water that surf.js draws
+  } else
+#endif
   water*=step(h,0.004)*max(step(cut,0.02),wet);
   // a sharper satellite picture where one is bundled
   float city=0.0;
@@ -379,12 +414,29 @@ vec3 shadeGround(vec2 uv, vec3 N, vec3 up, vec3 localP, float h, float dist, vec
   sat*=vec3(0.92,0.70,0.52);
 
   sat*=uTone;
+#ifndef GAS
+  if(uLook>1.5 && uWide>0.6) sat=mix(vec3(dot(sat,vec3(0.3,0.6,0.1))),sat,0.45); // grey worlds: their maps have more colour than they do
+  if(uLand>0.5) sat*=1.0+0.5*smoothstep(60.0,1500.0,dist)*(1.0-smoothstep(0.25,0.7,sat.g)); // seen through less air, and by an eye used to the dark
+#endif
   if(!AIRLESS && dot(up,uCityAt)>0.9998){
   vec2 cu=vec2((atan(up.y,up.x)-uCity.x)/uCity.y,(0.5*log((1.0+up.z)/(1.0-up.z))-uCity.z)/uCity.w)*0.5+0.5;
   if(cu.x>0.0 && cu.x<1.0 && cu.y>0.0 && cu.y<1.0){ city=smoothstep(0.0,0.05,min(min(cu.x,1.0-cu.x),min(cu.y,1.0-cu.y)));
     sat=mix(sat,pow(texture(tCity,cu).rgb,vec3(2.2))*1.15,city); water*=1.0-city; }
   }
 #ifndef GAS
+  if(uLand>0.5 && !AIRLESS && water<0.5 && cut<0.02 && dist<300.0 && bed<0.016){ // sand, from the sea floor to the feet of the dunes
+    vec3 q=localP+uOff;
+    float port=city*step(0.6508,up.z), a=vno(q*5.0), b=vno(q*31.0), st=1.0-clamp(dot(N,up),0.0,1.0);
+    beach=(1.0-smoothstep(0.0075,0.0125,bed+0.006*(a-0.5)+0.003*(b-0.5)))*(1.0-smoothstep(0.05,0.16,st)*step(0.0,bed))*(1.0-smoothstep(25.0,90.0,dist));
+    float warm=1.0-smoothstep(0.42,0.62,abs(up.z)), cold=smoothstep(0.80,0.90,abs(up.z));
+    vec3 sandC=mix(mix(vec3(0.44,0.345,0.225),vec3(0.62,0.53,0.40),warm),vec3(0.17,0.16,0.15),cold);
+    sandC=mix(sandC,vec3(0.075,0.070,0.045),port);
+    if(port>0.0) beach*=step(bed,0.0);
+    sat=mix(sat,sandC*(0.82+0.24*a+0.12*b),beach);
+    city*=1.0-beach;
+    damp=beach*step(0.0,bed)*(1.0-smoothstep(0.0016,0.0034,bed+0.0016*(a-0.5)+0.0012*(b-0.5)));
+    sat*=mix(vec3(1.0),vec3(0.50,0.47,0.45),max(damp,beach*step(bed,0.0)*0.8));
+  }
   float iceK=0.0, newSea=0.0, deep=0.0, flood=0.0;   // flood: frozen sea, not snow on land
   vec3 iceC=vec3(0.0);
   if(uTe.x>-9000.0 || uTe.y>0.001 || uTe.z>0.001){
@@ -422,8 +474,42 @@ vec3 shadeGround(vec2 uv, vec3 N, vec3 up, vec3 localP, float h, float dist, vec
 #ifdef GAS
   near=0.0;
 #endif
-  float seamA=1.0;
+  float seamA=1.0, skyK=1.0;
   vec3 seamE=vec3(0.0);
+#ifndef GAS
+  float far_=1.0-smoothstep(45.0,170.0,dist);
+  bool look=uLook>0.5 && !AIRLESS && uSeam<=0.0 && city<0.99;
+  if((look || uLook>1.5) && water<0.5 && uVoN>0.5) for(int i=0;i<4;i++){ // black ground round a volcano at work
+    if(uVo[i].w<=0.0) break;
+    float r=length(up-uVo[i].xyz)*6371.0, B=uVo[i].w;
+    if(r>B*1.3) continue;
+    float a=vno(up*1500.0), b=vno(up*5200.0), f=smoothstep(1.15,0.15,r/B+(a-0.5)*0.75+(b-0.5)*0.25);
+    gAsh=max(gAsh,f);
+    sat=mix(sat,mix(vec3(0.034,0.030,0.029),vec3(0.066,0.050,0.042),b)*(0.75+0.5*a)*(uLook>1.5 ? 1.7 : 1.0),f*0.93);
+    alb=sat;
+  }
+  if(look && far_>0.0 && water<0.5 && newSea<0.5){
+    vec3 a_=sat, n_=N;
+    if(iceK>0.0) a_=mix(a_,iceC,iceK);
+    landLook(up,N,localP,localP+uOff,uGo+vec2(dot(localP,uGa),dot(localP,uGb)),h,a_,dist,beach,a_,n_,skyK);
+    alb=mix(sat,a_,far_*(1.0-city));
+    n=normalize(mix(N,n_,far_*(1.0-city)*(1.0-smoothstep(14.0,55.0,dist))));
+    skyK=mix(1.0,skyK,far_*(1.0-city));
+  }
+  if(look && beach<=0.0) near=0.0;
+  if(uLook>1.5 && AIRLESS && uSeam<=0.0 && far_>0.0 && water<0.5 && newSea<0.5){
+    vec3 a_=sat, n_=N;
+    float ao=1.0;
+    dryLook(up,N,localP,localP+uOff,uGo+vec2(dot(localP,uGa),dot(localP,uGb)),h,sat,dist,a_,n_,ao);
+    alb=mix(sat,a_*mix(1.0,ao,0.6),far_*(1.0-0.9*iceK));
+    n=normalize(mix(N,n_,far_*(1.0-smoothstep(14.0,55.0,dist))));
+    if(iceK<0.01) near=0.0;
+  }
+  if(uWide>0.0 && uLook>1.5 && dist>40.0 && dist<3200.0 && cut<0.02){
+    float k=uWide*smoothstep(40.0,170.0,dist)*(1.0-smoothstep(1300.0,3200.0,dist));
+    if(k>0.0) wideLook(up,N,localP,dist,k,alb,n);
+  }
+#endif
   if(near>0.0 && water<0.5 && newSea<0.5 && uSeam<=0.0){
     // close up: ground materials from the parallax tool, tinted by the satellite colour
     vec3 wp=localP+uOff; vec3 w=pow(abs(N),vec3(4.0)); w/=w.x+w.y+w.z;
@@ -442,7 +528,8 @@ vec3 shadeGround(vec2 uv, vec3 N, vec3 up, vec3 localP, float h, float dist, vec
     }
     if(uMm.w>5.5) snow=max(snow,flood);   // a frozen sea is ice, not snow
     float fine=1.0-smoothstep(0.5,5.0,dist);
-    vec3 sdm=AIRLESS ? (DUSTY ? vec3(uMl.w,0.6,3.2) : vec3(uMl.w,0.5,2.2)) : vec3(uMl.w,0.8,5.0); float snL=flood>0.5 ? uMm.w : uMl.z;
+    vec3 sdm=beach>0.35 ? vec3(uMl.w,2.6,9.0) : AIRLESS ? (DUSTY ? vec3(uMl.w,0.6,3.2) : vec3(uMl.w,0.5,2.2)) : vec3(uMl.w,0.8,5.0);
+    float snL=flood>0.5 ? uMm.w : uMl.z;
     float pat=uMp.x<0.0 || sand<=0.0 ? 0.0 : smoothstep(0.52,0.66,vno(WIDE*0.37)*0.62+vno(WIDE*1.9+7.0)*0.26+vno(WIDE*9.0)*0.12); /* where the second drift shows */  ${
       state.groundAll
         ? `vec4 g=tri(uMl.x,wp*mix(2.0,11.0,fine),w), rk=tri(uMl.y,wp*mix(0.75,6.0,fine),w), sn=tri(snL,wp*1.2,w), sd=tri(sdm.x,wp*mix(sdm.y,sdm.z,fine),w);`
@@ -481,6 +568,9 @@ vec3 shadeGround(vec2 uv, vec3 N, vec3 up, vec3 localP, float h, float dist, vec
     float hd=mix(mix(mix(0.6,g.a,uMp.z),rk.a,rock),sn.a,clamp(snow,0.0,1.0));
     vec3 dpx=dFdx(localP), dpy=dFdy(localP), r1=cross(dpy,N), r2=cross(N,dpx); float dj=dot(dpx,r1);
     n=normalize(abs(dj)*N-0.006*near*sign(dj)*(dFdx(hd)*r1+dFdy(hd)*r2));
+    // the hidden walls between patches stand upright but are lit as the ground beside them: no tilt there
+    float wall=smoothstep(0.35,0.12,abs(dj)/max(length(cross(dpx,dpy)),1e-20));
+    n=normalize(mix(n,N,wall));
     // and within a few kilometres, real relief: the leading material is marched for parallax, with its own shadows
     float pk=(1.0-smoothstep(1.2,5.0,dist))*(1.0-city);
     if(DUSTY)
@@ -488,8 +578,8 @@ vec3 shadeGround(vec2 uv, vec3 N, vec3 up, vec3 localP, float h, float dist, vec
 
     if(pk>0.01){
       float gLay=snow>0.5 ? snL : rock>0.45 ? uMl.y : sand>0.5 ? (pat>0.5 ? uMp.x : uMl.w) : uMl.x;
-      Rk gp=gndMat(wp,N,V,uSun,gLay,gLay==uMl.y ? 4.0 : 7.0,0.075);
-      float gk=pk*(gLay==uMl.x ? 0.4*uMp.z : gLay==uMp.x ? 0.45 : 1.0);
+      Rk gp=gndMat(wp,N,V,uSun,gLay,gLay==uMl.y ? 4.0 : beach>0.35 ? 13.0 : 7.0,beach>0.35 ? 0.05 : 0.075);
+      float gk=pk*(1.0-0.68*beach)*(gLay==uMl.x ? 0.4*uMp.z : gLay==uMp.x ? 0.45 : 1.0);
       if(sand>0.5) gk*=mix(1.0,smoothstep(0.0,0.35,abs(pat-0.5)),step(0.001,pat)*step(rock,0.45)*step(snow,0.5));
       n=normalize(mix(n,gp.n,gk*0.85));
       alb*=mix(1.0,(0.45+0.55*gp.sh)*(0.55+0.85*gp.h),gk);
@@ -535,7 +625,9 @@ vec3 shadeGround(vec2 uv, vec3 N, vec3 up, vec3 localP, float h, float dist, vec
     float sp=pow(max(dot(n,H),0.0),38.0)*max(dot(n,uSun),0.0)*sh*gm.b;
     seamE+=(vec3(0.30,0.42,0.70)*0.30+sat*2.0)*sp;
   }
-  if(AIRLESS && uSeam<=0.0)
+  // craters by arithmetic, where the dust's own do not show (dryLook, wideLook)
+  float pitK=uLook<1.5 ? 1.0 : uWide>0.0 ? smoothstep(900.0,1700.0,dist) : smoothstep(60.0,170.0,dist);
+  if(AIRLESS && uSeam<=0.0 && pitK>0.0)
   {
     float w0=max(dist*0.05,0.004), k=log2(w0), a=fract(k), s0=exp2(floor(k));
     vec3 q=up*${R}.0;
@@ -544,8 +636,8 @@ vec3 shadeGround(vec2 uv, vec3 N, vec3 up, vec3 localP, float h, float dist, vec
 #define PIT(sz) pits(((sz)<0.03 ? q1 : q)/(sz)+3.1)
     b+=PIT(s0)*(1.0-a)+PIT(s0*2.0)+PIT(s0*4.0)*a;
     b-=up*dot(b,up);
-    n=normalize(n+b*PITS*(1.0-smoothstep(3000.0,14000.0,dist)));
-    alb*=1.0+0.10*dot(b,b);
+    n=normalize(n+b*PITS*pitK*(1.0-smoothstep(3000.0,14000.0,dist)));
+    alb*=1.0+0.10*pitK*dot(b,b);
     }
 #endif
   if(iceK>0.0 && near<1.0) alb=mix(alb,iceC,iceK*(1.0-near*0.8)*(1.0-0.55*smoothstep(0.25,0.6,1.0-dot(n,up))));
@@ -553,6 +645,7 @@ vec3 shadeGround(vec2 uv, vec3 N, vec3 up, vec3 localP, float h, float dist, vec
   float rag=smoothstep(60.0,900.0,dist), molten=0.0, cutK=mix(smoothstep(0.004,0.06,cut),cut>1.0 && rag>0.0 ? smoothstep(1.0,5.0,cut-9.0*vno(up*55.0)-5.0*vno(up*190.0)) : 0.0,rag), // seen from high up, the edge of open ground is broken by noise
      rkHot=0.0, farHot=0.0; vec3 rkSpec=vec3(0.0);
 #ifndef CLEAN
+  cutK=max(cutK,tinyK*smoothstep(0.004,0.06,cut));
   if(cutK>0.0 || burn>0.01){
     float depth=cut/${R}.0, band=0.5+0.5*sin(cut*2.6+vno(up*900.0)*4.0);
     vec3 rock=mix(vec3(0.20,0.15,0.11),vec3(0.075,0.062,0.058),band)*(0.75+0.5*vno(up*2600.0));
@@ -607,6 +700,14 @@ vec3 shadeGround(vec2 uv, vec3 N, vec3 up, vec3 localP, float h, float dist, vec
     }
     // the sea pours over the rim
 #endif
+#ifndef GAS
+#ifndef CLEAN
+  if(gWi>=0){ // dug by small craft: soil, clay, rubble and rock in columns (cells.js)
+    float gone=wnEarth(N,up,alb,n);
+    water*=1.0-gone;
+  }
+#endif
+#endif
   float farHotK=smoothstep(0.0,0.3,farHot);                         // open rock does not go black with char
   float ndl=dot(n,uSun), day=smoothstep(-0.12,0.22,ndl);
   vec3 sL=sunAt(up*(${R}.0+h),uSun);
@@ -651,12 +752,12 @@ vec3 shadeGround(vec2 uv, vec3 N, vec3 up, vec3 localP, float h, float dist, vec
   } else {
   // cloud shadow
   if(dot(up,uSun)>-0.02 && (ndl>0.0 || water>0.0) || uLvN>0 || uWvN>0 || uIceN>0 || uFrost.w>0.0) /* v85: on the night side, and on slopes facing away, there is no sunlight for a cloud to take */ {
-    vec3 sp=normalize(up+uSun*0.0012); vec4 slow=SLOWAT(sp);
-    Wx wx=wxAt(sp);
-    cs*=1.0-0.55*smoothstep(0.32,0.75,shadeOf(sp,wx,slow));
+    if(CLOUDS_HERE>=0.0) cs*=CLOUDS_HERE;
+    else cs*=cloudShade(up,uSun,SLOWAT(normalize(up+uSun*0.0012)));
   }
   sunCol=mix(vec3(1.0,0.42,0.18),vec3(1.0,0.96,0.9),smoothstep(0.0,0.35,dot(up,uSun)))*sL;
-  col=alb*(sunCol*max(ndl,0.0)*1.9*cs*smoothstep(-0.02,0.1,dot(up,uSun))+vec3(0.10,0.14,0.22)*day);
+  col=alb*(sunCol*max(ndl,0.0)*1.9*cs*smoothstep(-0.02,0.1,dot(up,uSun))+(uLook>0.5 && uLook<1.5 ? skyLight(n,up,dot(up,uSun))*skyK : vec3(0.10,0.14,0.22))*day);
+  if(damp>0.0) col+=damp*(0.02+0.65*pow(1.0-clamp(dot(N,V),0.0,1.0),4.0))*vec3(0.42,0.56,0.74)*day; // wet sand shines
   }
 #endif
 #ifndef GAS
@@ -700,7 +801,7 @@ vec3 shadeGround(vec2 uv, vec3 N, vec3 up, vec3 localP, float h, float dist, vec
       wv+=D1*cos(dot(sp,D1)*k4.x+uTime*0.7+ph)*0.055*f4.x+D2*cos(dot(sp,D2)*k4.y+uTime*0.95+ph*1.3)*0.05*f4.y+D3*cos(dot(sp,D3)*k4.z+uTime*1.2-ph)*0.045*f4.z+D4*cos(dot(sp,D4)*k4.w+uTime*1.5+ph*1.7)*0.04*f4.w
         +D5*cos(dot(sp,D5)*370.0+uTime*2.0+ph*2.1)*0.035*(1.0-smoothstep(350.0,900.0,370.0*dist)); }
     if(w2>0.0) wv+=w2*0.09*(vno4(sp*5.0+vec3(uTime*0.12,uTime*0.1,0.0)).xyz-0.5);
-    if(w3>0.0) wv+=w3*0.05*(vno4(up*900.0+vec3(uTime*0.03,0.0,-uTime*0.03)).xyz-0.5);
+    ${WATER_OLD ? '' : '// '}if(w3>0.0) wv+=w3*0.05*(vno4(up*900.0+vec3(uTime*0.03,0.0,-uTime*0.03)).xyz-0.5);
     float tsF=0.0, tsH=0.0;
     if(uSeaOn>0.5){
       const vec2 tx=vec2(1.0/512.0,1.0/256.0);
@@ -714,7 +815,9 @@ vec3 shadeGround(vec2 uv, vec3 N, vec3 up, vec3 localP, float h, float dist, vec
       tsF=clamp(S0.b*1.2,0.0,1.0)*smoothstep(0.75-0.36*S0.b,1.05-0.36*S0.b,web+0.25); /* never a solid sheet: even the thickest foam keeps its web, or the grid's cells show */
       /* foam in a web, thinning as it dies */
     }
-    // tsunamis (sea.js)
+${
+  WATER_OLD
+    ? `    // tsunamis (sea.js)
     vec3 wn=normalize(up+wv), hv=normalize(uSun+V); float fr=0.02+0.98*pow(1.0-max(dot(wn,V),0.0),5.0), sunUp=max(dot(up,uSun),0.0);
     float coast=0.0;
     if(textureLod(tWater,uv,5.0).r<0.998) /* open sea all round, as most of it is: no coast to look for */
@@ -725,7 +828,9 @@ vec3 shadeGround(vec2 uv, vec3 N, vec3 up, vec3 localP, float h, float dist, vec
     }
     float shelf=clamp(coast/2.4,0.0,1.0)*(0.75+0.5*vno(up*160.0));
     if(newSea>0.0) shelf=mix(shelf,exp(-deep*1.6)*0.8,newSea); /* the map has no depths, so shallows are where land is near */
+    float lagoon=uLand>0.5 && cut<0.02 ? exp(max(bed,-1.0)*50.0)*(1.0-smoothstep(120.0,500.0,dist)) : 0.0; // the shallows, as surf.js has them from nearer by
     vec3 body=mix(vec3(0.004,0.020,0.055)*(0.75+0.6*vno(up*7.0)),vec3(0.03,0.16,0.19),shelf*(1.0-wet));
+    body=mix(body,mix(vec3(0.04,0.15,0.16),vec3(0.05,0.32,0.33),1.0-smoothstep(0.42,0.66,abs(up.z))),lagoon);
     float churn=wet<=0.0 ? 0.0 : wet*0.4*smoothstep(0.4,0.8,vno(FA*up*90.0+uTime*0.12)*0.7+vno(FB*up*230.0-uTime*0.1)*0.4); /* turned two ways, so the noise's own grid does not show as squares */
     body=mix(body,vec3(0.5,0.6,0.62),churn);            // where the sea has just closed over a hole it stays white for a while
     body=mix(body,vec3(0.03,0.21,0.23),clamp(tsH*1.35,0.0,0.65));
@@ -737,7 +842,29 @@ vec3 shadeGround(vec2 uv, vec3 N, vec3 up, vec3 localP, float h, float dist, vec
     vec3 skyC=mix(vec3(0.30,0.48,0.75),vec3(0.75,0.45,0.30),1.0-smoothstep(0.0,0.35,dot(up,uSun)))*day;
     col=mix(col,skyC*0.7,fr*mix(0.9,0.5,w3));
     float gl=pow(max(dot(wn,hv),0.0),mix(900.0,70.0,w3)); col+=sunCol*gl*mix(7.0,0.22,w3)*cs*step(0.0,dot(up,uSun));
-    if(w1>0.0) col+=sunCol*(w1*step(0.985,vno(sp*240.0+uTime*3.0))*pow(max(dot(up,hv),0.0),24.0))*14.0*cs; }
+    if(w1>0.0) col+=sunCol*(w1*step(0.985,vno(sp*240.0+uTime*3.0))*pow(max(dot(up,hv),0.0),24.0))*14.0*cs; `
+    : `    // the same water as surf.js draws from nearer by (seafar.js)
+    Swell sw=swellAt(up,dist,uTime,smoothstep(5.0,40.0,dist));
+    float sunH=dot(up,uSun), sunUp=max(sunH,0.0), warmS=1.0-smoothstep(0.42,0.66,abs(up.z)), depS=newSea>0.5 ? deep*1000.0 : bed<0.0 ? -bed*1000.0 : 34.0;
+    vec3 wn=normalize(up+wv+sw.tilt);
+    float mu=dot(wn,V);
+    if(mu<0.04){ wn=normalize(wn+V*(0.04-mu)); mu=0.04; }
+    vec3 litS=sunCol*sunUp*1.9*cs+vec3(0.10,0.14,0.22)*day, sandS=mix(vec3(0.40,0.32,0.21),vec3(0.60,0.52,0.40),warmS), absS=mix(vec3(0.24,0.085,0.085),vec3(0.18,0.034,0.028),warmS);
+    float pathS=depS*(1.0/max(sqrt(1.0-(1.0-mu*mu)*0.5625),0.35)+0.7), varS=0.030*mix(1.0,sw.rough,smoothstep(1.5,12.0,dist)), roughS=sqrt(varS);
+    vec3 body=seaHue(depS,sw.green,warmS)*1.15*(1.0-exp(-pathS*0.17))+sandS*exp(-absS*pathS);
+    float churn=wet<=0.0 ? 0.0 : wet*0.4*smoothstep(0.4,0.8,vno(FA*up*90.0+uTime*0.12)*0.7+vno(FB*up*230.0-uTime*0.1)*0.4);
+    body=mix(body,vec3(0.5,0.6,0.62),churn);
+    body=mix(body,vec3(0.03,0.21,0.23),clamp(tsH*1.35,0.0,0.65));
+    body*=1.0-clamp(-tsH*1.6,0.0,0.6);
+    col=body*litS;
+    float frS=(0.02+0.98*pow(1.0-mu,5.0))*mix(1.0,0.62,smoothstep(0.02,0.16,roughS));
+    vec3 rS=reflect(-V,wn);
+    col=mix(col,skyOf(vec3(0.0,abs(dot(rS,up))+roughS*0.35,0.0),sunH,dot(normalize(rS),uSun))*day*mix(1.0,0.72,1.0-cs)*0.86,clamp(frS,0.0,1.0));
+    if(sunH>-0.02) col+=sunCol*cs*sunIn(wn,V,uSun,mu,varS)*smoothstep(-0.02,0.05,sunH);
+    float cap=w1<=0.0 ? 0.0 : w1*smoothstep(0.80,0.95,vno(sp*9.0+vec3(uTime*0.25,0.0,0.0))*0.6+vno(sp*60.0+uTime*0.8)*0.5)*0.5;
+    col=mix(col,vec3(0.72,0.78,0.80)*litS,max(cap,clamp(tsF,0.0,0.85)));
+    `
+} }
   if(uSeaOn>0.5 && water<0.5 && cut<0.02){
     float hi=texture(tSea,uv).a;
     if(hi>0.01){
@@ -756,6 +883,9 @@ vec3 shadeGround(vec2 uv, vec3 N, vec3 up, vec3 localP, float h, float dist, vec
     float nl=night>0.0 ? pow(max(texture(tNight,uv).r-0.20,0.0)*1.25,1.25)*1.3*night*(1.0-iceK) : 0.0;
     if(nl>0.003 && uBoN>0) nl*=lampsOn(up);
     nl*=1.0-smoothstep(0.02,0.35,uCrack);
+#ifndef GAS
+    nl*=1.0-gAsh; // nobody lives on a volcano at work
+#endif
     float cl=1.0-smoothstep(40.0,400.0,dist);
     if(cl>0.0 && nl>0.003){
       vec3 q=localP+uOff;
@@ -816,6 +946,14 @@ vec3 shadeGround(vec2 uv, vec3 N, vec3 up, vec3 localP, float h, float dist, vec
     float vein=smoothstep(0.10,0.26,flow);                                  // lava runs in channels across dark crust
     hot+=heat*(floorK*(0.10+1.1*vein)+wallK*0.35*vein)*(0.2+0.8*cutK);
     fireLight+=heat*exp(-t*t*0.6)*(0.75+0.25*sin(uTime*6.0+t*5.0)); }
+#endif
+#ifndef GAS
+#ifndef CLEAN
+  if(gWi>=0){
+    float gl=wnGlow();
+    if(gl>0.0) emit(col,mix(vec3(1.7,0.26,0.03),vec3(3.6,1.35,0.26),clamp(gl,0.0,1.0))*gl*1.5);
+  }
+#endif
 #endif
   hot=min(hot,1.4)*(1.0-0.93*wet)*(uSeam>0.0 ? 0.25 : 1.0);
   fireLight*=1.0-0.6*wet;
@@ -995,7 +1133,7 @@ vec3 shadeGround(vec2 uv, vec3 N, vec3 up, vec3 localP, float h, float dist, vec
 }`;
   const FRAG =
     LOG_PARS_F +
-    (gas ? '' : 'varying vec4 vSlow;\n#define SLOWAT(p) vSlow\n') +
+    (gas ? '' : 'varying vec4 vSlow;\nvarying float vCs;\n#define SLOWAT(p) vSlow\n#define CLOUDS_HERE vCs\n') +
     GROUND_GLSL +
     CUT_GLSL +
     `
@@ -1014,7 +1152,19 @@ void main(){ vec3 Pp=vP+uEyeUp; if(bored(Pp) || cutOff(Pp/${R}.0)) discard; // o
 ` +
     LOG_F +
     `
+#ifndef GAS
+  if(uSeaNear>0.995 && uSub<0.5 && vH<-0.003 && VCUT<0.02){
+    gl_FragColor=vec4(0.004,0.02,0.05,1.0);
+    return;
+  }
+  // under the sea that surf.js draws, where it cannot be seen through
+#endif
   vec3 N=normalize(vN); vec3 up=normalize(vP+uEyeUp);
+#ifndef GAS
+#ifndef CLEAN
+  if(uWnN>0) wnLook(vP+uWp.xyz,up,N);
+#endif
+#endif
   gl_FragColor=vec4(shadeGround(vUv,N,up,vP,vH,vDist,-normalize(vDir),VCUT,VBURN),1.0);
   gl_FragColor.a=1.0+gEm;
   if(uCutG>0.0) gl_FragColor.rgb+=cutGlow(Pp/${R}.0);

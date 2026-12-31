@@ -13,8 +13,9 @@ import { noiseTex } from '../destroy/billow.js';
 
 const lerp3 = (a, b, t) => a + (b - a) * t;
 
+export const CHARGE = 3.9;
+
 const PULL = 2.6,
-  CHARGE = 3.9,
   TUNNEL = 5.6,
   OUT = 1.9,
   // PULL: the drive is at full strength. NEAR: for the last seconds of the tunnel the new world itself is seen through
@@ -49,6 +50,9 @@ const HUE = {
   beyond: [0.7, 0.75, 1.0],
   hole: [1.0, 0.62, 0.25],
 };
+
+/** the colour of the way to a world, each 0 to 1 */
+export const hue = w => HUE[w.name] || HUE.nebula;
 
 export const Jump = {
   phase: null,

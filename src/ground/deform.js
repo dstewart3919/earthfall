@@ -107,6 +107,38 @@ export const makeDeform = () => ({
     if (c.stack) this.maxCut = Math.max(this.maxCut, Math.min(R * 0.97, floor + depth));
     return this.file(c);
   },
+  /** a bite whose floor is given outright, below the ground as it was born (drill.js): bites that overlap make one
+      hole, and never add up. It starts flat; sink() lowers it */
+  bite(dir, r, depth, now, sea) {
+    this.version++;
+    const c = {
+      seed: Math.random() * 90,
+      x: dir.x,
+      y: dir.y,
+      z: dir.z,
+      r,
+      a: r / R,
+      total: 0,
+      depth: 0,
+      rim: 0,
+      bore: false,
+      gouge: true,
+      t0: now,
+      through: false,
+      sea,
+    };
+    return this.file(c);
+  },
+  sink(c, depth, now) {
+    if (depth <= c.depth) return;
+    this.version++;
+    c.depth = c.total = Math.min(depth, R * 0.97);
+    c.rim = Math.min(c.depth * 0.1, 6);
+    c.t0 = now;
+    c.wetT = 0;
+    c.lim = undefined;
+    this.maxCut = Math.max(this.maxCut, c.depth);
+  },
   file(c) {
     if (c.id === undefined) c.id = ++serial;
     this.list.push(c);
@@ -189,6 +221,15 @@ export const makeDeform = () => ({
     }
     return n;
   },
+  /** forget one hole: the ground there is as it was before it */
+  drop(c) {
+    this.version++;
+    c.dead = true;
+    this.list = this.list.filter(q => q !== c);
+    this.grid.forEach((g, i) => {
+      if (g.includes(c)) this.grid[i] = g.filter(q => q !== c);
+    });
+  },
   melted: false,
   extra: null, // extra(x, y, z) -> km of ground eaten by fire there (set by the fire model)
   /** a beam held on one spot: deepen the bore that is already there, or start one */
@@ -215,6 +256,7 @@ export const makeDeform = () => ({
       this.tunnels.push(c);
     } // a hole clean through
   },
+  small: [], // the newest holes of the blasters: the ground is made fine enough to show them (visit in terrain.js)
   tunnels: [],
   /** distance to the wall if point p (km, planet-centred) is inside a through-hole, else -1 */
   inTunnel(p) {
@@ -300,6 +342,7 @@ export const makeDeform = () => ({
     out.cut = out.rim = out.burn = 0;
     out.r = 0;
     out.wet = false;
+    out.land = false;
     out.melt = 0;
     out.soft = 0;
     out.hard = 0;
@@ -337,7 +380,8 @@ export const makeDeform = () => ({
         continue;
       }
       let chunk = 0;
-      if (!c.bore && c.r > 12) {
+      // tiny: made by the blasters (blast.js). A hole like the big ones in every way, only small
+      if (!c.bore && (c.r > 12 || c.tiny)) {
         // a real hole is not a bowl: the edge is ragged where slabs came away, and the walls drop in broken steps
         const px = (x - c.x) / c.a,
           py = (y - c.y) / c.a,
@@ -350,10 +394,11 @@ export const makeDeform = () => ({
         chunk = bite;
       }
       if (t >= 2.6) continue;
+      if (c.tiny && !c.sea) out.land = true;
       if (t < 1) {
         const u = 1 - (c.bore ? t * t * t * t : t * t);
         let p = c.bore ? u : u * u;
-        if (!c.bore && c.r > 12) {
+        if (!c.bore && (c.r > 12 || c.tiny)) {
           const v = p * 5 + chunk * 1.6,
             fl = Math.floor(v),
             fr = v - fl,
@@ -376,7 +421,8 @@ export const makeDeform = () => ({
           h = c.rim * Math.exp(-e * e);
         if (h > out.rim) out.rim = h;
       }
-      const b = t < 1.15 ? 1 : 1 - (t - 1.15) / 1.45;
+      // 1.3: open ground that shows from any height, however shallow (cutK in terrain_shader.js)
+      const b = t < 1.15 ? (c.tiny && t < 1.02 ? 1.3 : 1) : 1 - (t - 1.15) / 1.45;
       if (b > out.burn) out.burn = b;
       if (!out.r) out.r = c.r;
     }
@@ -410,6 +456,7 @@ export const makeDeform = () => ({
   },
   /** how hot is a crater now? fresh ones glow, big ones stay molten for good */
   heat(c, now) {
+    if (c.tiny) return 0.75 * Math.exp(-(now - c.t0) / 5); // a small hole cools in seconds
     const age = now - c.t0,
       tau = 20 + Math.min(c.r, 400) * 0.25;
     return Math.max(c.r > 80 || c.depth > 60 ? 0.3 : 0, Math.exp(-age / tau));
@@ -417,6 +464,7 @@ export const makeDeform = () => ({
   clear() {
     this.melted = false;
     this.list.length = 0;
+    this.small.length = 0;
     this.tunnels.length = 0;
     this.grid.forEach(g => (g.length = 0));
     this.maxCut = 0;

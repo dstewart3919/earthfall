@@ -358,6 +358,15 @@ export const zoomBy = f => {
 
 export function go(kind, w, spot = null) {
   if (state.mode !== 'flight' || Jump.on) return;
+  if (kind === 'place') {
+    Jump.wait = null;
+    Ship.dest = spot;
+    if (spot && spot.above !== undefined) spot.high = w.groundAt(spot.up) + spot.above;
+    Ship.auto = 'place';
+    Ship.landed = false;
+    syncAuto();
+    return;
+  }
   if (w.far) {
     tip('Setting course for ' + w.the + '…');
     (w === NEBULA ? Neb.load() : Promise.resolve()).then(

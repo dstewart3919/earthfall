@@ -7,6 +7,7 @@
    Earth-centred).
    `eye` is the camera seen from inside those units. For the Earth s = 1 and C = 0, so its units are kilometres.
    A new planet is one more makeWorld() call with its maps. */
+import { RELIEF_OLD } from '../engine/settings.js';
 import { R, V3, state, eye, sunDir, sunPos, SUN_DIST, SUN_AT, SUN_KM, AU, llToDir, HOME, HEIGHT_EXAG } from '../engine/world.js';
 import { Group, Quaternion, Euler, Matrix4 } from 'three';
 import * as Orb from './orbits.js';
@@ -17,6 +18,9 @@ import { Weather } from '../air/weather.js';
 import { makeLava } from '../ground/lava.js';
 import { makeWaves } from '../destroy/waves.js';
 import { makeSea } from '../ground/sea.js';
+import { makeSurf } from '../ground/surf.js';
+import { makeVolcano } from '../ground/volcano.js';
+import { makeRiver } from '../ground/river.js';
 import { makeTerrain } from '../ground/terrain.js';
 import { makeLight } from '../engine/light.js';
 
@@ -133,6 +137,9 @@ function makeWorld(o) {
     B.Lava = makeLava(B);
     B.Sea = makeSea(B);
     B.ground = makeTerrain(B, o);
+    B.Surf = makeSurf(B);
+    B.River = makeRiver(B);
+    B.Volcano = makeVolcano(B);
     B.end = ctx.end(B);
     return true;
   };
@@ -189,6 +196,7 @@ export const MOON = makeWorld({
   C: new V3(),
   top: (11.5 * HEIGHT_EXAG) / (1737.4 / R),
   airless: true,
+  relief: RELIEF_OLD ? null : { lo: -9.5, span: 21, pits: 0.25, deep: 1, kind: 'moon' },
   share: () => EARTH.ground,
   home: llToDir(0.67, MOON_LON + 180 + 23.47),
   pads: [
@@ -230,7 +238,7 @@ export const MARS = makeWorld({
   au: 1.52,
   sky: 0.0085,
   maps: { color: 'assets/mars_color.webp', elev: 'assets/mars_elev.png', key: 'mars' },
-  relief: { lo: -8.5, span: 30, pits: 0.66, deep: 0.55 },
+  relief: RELIEF_OLD ? { lo: -8.5, span: 30, pits: 0.66, deep: 0.55 } : { lo: -8.5, span: 30, pits: 0.6, deep: 0.75, kind: 'mars' },
   air: {
     R: [0.5e-3, 0.55e-3, 0.6e-3],
     M: [5.2e-3, 5.8e-3, 7.0e-3],
@@ -265,7 +273,7 @@ export const MERCURY = makeWorld({
   sky: 0.0045,
   home: llToDir(-10, -118),
   maps: { color: 'assets/mercury_color.webp', elev: 'assets/mercury_elev.png', key: 'mercury' },
-  relief: { lo: -3.5, span: 7, pits: 0.3, deep: 1 },
+  relief: RELIEF_OLD ? { lo: -3.5, span: 7, pits: 0.3, deep: 1 } : { lo: -3.5, span: 7, pits: 0.28, deep: 1, kind: 'mercury' },
 });
 
 export const VENUS = makeWorld({
@@ -283,7 +291,7 @@ export const VENUS = makeWorld({
   sky: 0.0075,
   home: llToDir(2, -128),
   maps: { color: 'assets/venus_color.webp', elev: 'assets/venus_elev.png', key: 'venus' },
-  relief: { lo: -1.5, span: 9, pits: 0.93, deep: 0.5 },
+  relief: RELIEF_OLD ? { lo: -1.5, span: 9, pits: 0.93, deep: 0.5 } : { lo: -1.5, span: 9, pits: 0.95, deep: 0.8, kind: 'venus' },
   air: {
     R: [1.5e-3, 2.2e-3, 3.4e-3],
     M: [7e-3, 9e-3, 14e-3],
@@ -426,7 +434,7 @@ export const CERES = makeWorld({
     [-35, 80],
   ],
   maps: { color: 'assets/ceres_color.webp', elev: 'assets/ceres_elev.png', key: 'ceres' },
-  relief: { lo: -4, span: 8.9, pits: 0.3, deep: 0.8 },
+  relief: RELIEF_OLD ? { lo: -4, span: 8.9, pits: 0.3, deep: 0.8 } : { lo: -4, span: 8.9, pits: 0.3, deep: 0.8, kind: 'ice' },
 });
 
 /* The sun is a place too, but has no ground to dig and no weapons work on it: it draws itself (sun.js), and here it
@@ -552,7 +560,7 @@ export const EXO = makeWorld({
   sky: 0,
   home: llToDir(10, 0),
   maps: { key: 'exo', painted: true },
-  relief: { lo: -5, span: 13, pits: 0.72, deep: 0.6 },
+  relief: RELIEF_OLD ? { lo: -5, span: 13, pits: 0.72, deep: 0.6 } : { lo: -5, span: 13, pits: 0.72, deep: 0.6, kind: 'exo' },
 });
 
 export const EXOG = giant(

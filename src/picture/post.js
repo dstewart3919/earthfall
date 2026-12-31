@@ -14,10 +14,12 @@ import { CLOUD_FS } from '../air/clouds.js';
 import { U as STORM, now as storm } from '../air/storms.js';
 import * as Heat from '../destroy/heatwave.js';
 import * as Air from '../air/airtable.js';
+import * as Sea from './undersea.js';
 import * as Sun from '../sun/sun.js';
 import * as Mach from '../ship/mach.js';
 import * as Fog from '../destroy/wreckfog.js';
 import * as Depths from '../ship/depths.js';
+import { Lens, LENS_FS, U as LU } from './lens.js';
 import * as SunDive from '../sun/sundive.js';
 import { FS as THROAT_FS, Fall } from '../deep/plunge.js';
 import * as Edge from '../deep/edge.js';
@@ -126,6 +128,8 @@ export const Post = {
     this.atmo = {};
     for (const [k, defines] of Object.entries(AIRS)) this.atmo[k] = mat(ATMO_FS, this.uA, { defines });
     this.plain = mat(Air.COPY, this.uA);
+    this.sea = mat(Sea.SEA_FS, { ...this.uA, ...Sea.U, ...LU });
+    this.lens = mat(LENS_FS, { t: { value: null }, uWet: { value: 0 }, ...LU });
     this.cloud = mat(CLOUD_FS, this.uA, { glslVersion: THREE.GLSL3 });
     this.down = mat(DOWN_FS, { t: { value: null }, px: { value: new THREE.Vector2() }, thr: { value: 0 }, one: { value: 0 } });
     this.up = mat(UP_FS, { t: { value: null }, tAdd: { value: null }, px: { value: new THREE.Vector2() } });
@@ -245,6 +249,9 @@ export const Post = {
     this.volRT = rt(Math.max(2, Math.round(w / 2.6)), Math.max(2, Math.round(h / 2.6)));
     this.scene = rt(w, h, 'tex');
     this.lit = rt(w, h, true);
+    if (this.lit2) this.lit2.dispose();
+    this.lit2 = null;
+    LU.uLr.value.set(1 / w, 1 / h);
     this.chain = [];
     let cw = w >> 1,
       ch = h >> 1;
@@ -436,6 +443,12 @@ export const Post = {
     const A = this.uA;
     return this.atmo[A.uShell.value.z > 0.5 ? 'lid' : !(A.uClouds.value > 0.5) ? 'bare' : A.uHalf.value > 0.5 ? 'half' : 'march'];
   },
+  /** the passes any picture may need, for warm.js to have built before the first one is drawn */
+  first() {
+    return [...Object.values(this.final), ...Object.values(this.atmo)].concat(
+      Object.values(this).filter(m => m && m.isMaterial && m !== this.hyper && m !== this.throat),
+    );
+  },
   warm(target) {
     if (!this.vol) this.volumes();
     this.uF.tBend.value = null;
@@ -512,6 +525,7 @@ void main(){
         r.clear();
       }
       this.porthole(win, camera);
+      const wet = !!(at.Surf && at.Surf.deep > 0);
       r.setRenderTarget(this.scene); // at the end of the tunnel only the window has to be drawn
       const C2 = at.cut && at.cut.on ? at.cut : null,
         g2 = C2 && at.ground.group;
@@ -568,8 +582,9 @@ void main(){
       {
         const w = at.air ? at : EARTH,
           half = w.air.clouds > 0 && w.state.atmoK * (w.airK ?? 1) > 0.001 && w.eye.length() < R + 900;
-        A.uHalf.value = half ? 1 : 0;
-        if (half) pass(this.cloud, this.cl);
+        const half_ = half && !wet;
+        A.uHalf.value = half_ ? 1 : 0;
+        if (half_) pass(this.cloud, this.cl);
         A.tCl0.value = this.cl.textures[0];
         A.tCl1.value = this.cl.textures[1];
       }
@@ -587,8 +602,11 @@ void main(){
                 R + (A.uWmax.value > 1 ? 1100 : ATMO_TOP + 1),
                 this.h / 2,
               ));
-        this.airIn = none;
-        if (none === null) pass(this.plain, this.lit);
+        this.airIn = wet ? null : none;
+        if (wet) {
+          Sea.aim(at, at.Surf, fx.ship || null, state.t, eye);
+          pass(this.sea, this.lit);
+        } else if (none === null) pass(this.plain, this.lit);
         else if (none === true || none === false) pass(this.air(), this.lit);
         else {
           pass(this.plain, this.lit);
@@ -602,6 +620,13 @@ void main(){
           );
           pass(this.air(), L);
           L.scissorTest = false;
+        }
+        if (at.Surf && at.Surf.cross) {
+          // the part of the picture that is under water, over the one from the air (lens.js)
+          Sea.aim(at, at.Surf, fx.ship || null, state.t, eye);
+          r.autoClear = false;
+          pass(this.sea, this.lit);
+          r.autoClear = true;
         }
       } /* only where there is air to see (airtable.js) */
       if (at.deep === 'hole') {
@@ -629,9 +654,11 @@ void main(){
               ? 'edge'
               : Depths.now.k > 0 && Depths.now.w === at
                 ? 'deep'
-                : at.deep
-                  ? 'sky:' + at.deep
-                  : Neb.what(at) || (Fog.aim(camera, at) ? 'fog' : null);
+                : wet
+                  ? null
+                  : at.deep
+                    ? 'sky:' + at.deep
+                    : Neb.what(at) || (Fog.aim(camera, at) ? 'fog' : null);
         if (k) {
           if (!this.vol) this.volumes();
           if (k === 'fog') Fog.U.tDepth.value = this.scene.depthTexture;
@@ -684,8 +711,25 @@ void main(){
       r.setRenderTarget(this.lit);
       r.clearDepth();
     }
+    const foam = at.Surf && !Jump.on ? at.Surf.fx.Spume.U : null; // white water stands before the ship or behind the land
+    if (foam) {
+      foam.tSceneD.value = this.scene.depthTexture;
+      foam.uScene.value.set(1 / this.w, 1 / this.h, Math.log2(camera.far + 1), 1);
+    }
     r.render(front, camera);
+    if (foam) {
+      foam.tSceneD.value = null;
+      foam.uScene.value.w = 0;
+    }
     r.autoClear = true;
+    if (at.Surf && !deep && !Jump.on && (Lens.wet > 0.004 || at.Surf.cross)) {
+      // the waterline, and water on the glass
+      this.lit2 ||= rt(this.w, this.h, true);
+      this.lens.uniforms.t.value = this.lit.texture;
+      this.lens.uniforms.uWet.value = Lens.wet;
+      pass(this.lens, this.lit2);
+      [this.lit, this.lit2] = [this.lit2, this.lit];
+    }
     // bright pass + bloom chain
     const C = this.chain,
       n = C.length / 2;

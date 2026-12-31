@@ -1,0 +1,9 @@
+# the coast from low down. P=places  A=altitude km  OUT=prefix
+import os
+await ef("__ef.warm.then(()=>1)"); await steps(3); await ef("new Promise(r=>setTimeout(()=>r(1),2500))")
+C={'rockaway':(40.565,-73.87,0),'florida':(27.0,-80.09,90),'bigsur':(36.25,-121.83,90),'sahara':(23.0,-16.2,90),'nice':(43.66,7.2,0),'hawaii':(20.9,-156.45,0),'normandy':(49.36,-0.8,0)}
+for n in (os.environ.get('P') or ','.join(C)).split(','):
+    la,lo,hd=C[n]; A=float(os.environ.get('A','.45')); dip=float(os.environ.get('DIP','.3'))
+    await ef(f"(()=>{{const W=__ef.WORLDS[0],a=Math.atan2(W.sun.y,W.sun.x)*57.2958;__ef.Clock.t+=((((a-({lo})-32)%360)+360)%360)/360;return 1}})()"); await steps(2)
+    await ef(f"""(()=>{{__ef.place({la},{lo},{A},__ef.WORLDS[0]);const S=__ef.Ship,W=__ef.WORLDS[0];S.landed=false;S.speed=0;S.throttle=0;const u=S.pos.clone().sub(W.C).normalize(),e=new __ef.V3(0,0,1).cross(u).normalize(),no=u.clone().cross(e),h={hd}*Math.PI/180,f=no.multiplyScalar(Math.cos(h)).addScaledVector(e,Math.sin(h)).addScaledVector(u,-{dip}).normalize();__ef.face(S.pos.clone().addScaledVector(f,900));S.landed=false;S.speed=0;S.snapCamera();return 1}})()"""); await steps(2); await ef("new Promise(r=>setTimeout(()=>r(1),2000))"); await steps(50,1/30); await ef("new Promise(r=>{let n=0;const f=()=>{const S=__ef.WORLDS[0].Surf;if(!S||S.U.tWa.value||n++>40)r(1);else{__ef.step(8,1/30);setTimeout(f,200)}};f()})"); await steps(int(os.environ.get('N','40')),1/30); await ef("new Promise(r=>setTimeout(()=>r(1),1200))"); await steps(int(os.environ.get('N','40')),1/30); await ef("(__ef.settle(),1)"); await steps(2,1/30); await shot('co_'+os.environ.get('OUT','')+n)
+    print(n,await ef("(()=>{const g=__ef.Ship.at.ground,p=__ef.Ship.pos.clone().normalize();const S=__ef.WORLDS[0].Surf;return JSON.stringify([S&&S.near,S&&S.window&&[S.window.on,S.window.any,S.window.fade],g.groundAt(p),g.isWater&&g.isWater(p),g.natural(p.x,p.y,p.z)])})()"))

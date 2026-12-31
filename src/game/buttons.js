@@ -321,7 +321,7 @@ export function wireButtons() {
     const ok = await Tiles.probe();
     $('menuMsg').textContent = ok
       ? 'Stream real terrain as you fly. Satellite and Roads need no key. For 3D cities, paste your own Google Maps key (Map Tiles API on) or your Cesium ion token. Keys stay in this browser.'
-      : 'This page is not allowed to reach outside map servers, so the built-in Earth is used. Open the GitHub Pages copy of Earthfall to stream live maps.';
+      : 'This page is not allowed to reach outside map servers, so the built-in Earth is used. Open the GitHub Pages copy of Space Engine to stream live maps.';
     for (const id of ['mSat', 'mRoads', 'mGoogle', 'mCesium', 'gkey', 'ckey']) $(id).disabled = !ok;
   };
   const live = async opt => {
@@ -337,7 +337,7 @@ export function wireButtons() {
   $('mSat').onclick = () => live({ layer: 'satellite' });
   $('mRoads').onclick = () => live({ layer: 'roads' });
   // keys belong to the player: typed here, kept only in this browser, never part of the game's files
-  const KEYS = { gkey: 'earthfall-google-key', ckey: 'earthfall-cesium-token' };
+  const KEYS = { gkey: 'space-engine-google-key', ckey: 'space-engine-cesium-token' };
   for (const id in KEYS) {
     try {
       $(id).value = localStorage.getItem(KEYS[id]) || '';
