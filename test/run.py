@@ -19,7 +19,7 @@ async def main():
     try:
         async with async_playwright() as p:
             b = await p.chromium.launch(executable_path=os.environ.get('CHROME', '/usr/bin/google-chrome'), args=['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'])
-            pg = await b.new_page(viewport={'width': w, 'height': h}, has_touch=w < 700, service_workers='allow' if os.environ.get('OFFLINE') or sys.argv[1] == 'off' else 'block')  # the offline worker (sw.js) would fetch past route() below, and now and then the page never started
+            pg = await b.new_page(viewport={'width': w, 'height': h}, has_touch=w < 700, device_scale_factor=float(os.environ.get('DPR','1')), service_workers='allow' if os.environ.get('OFFLINE') or sys.argv[1] == 'off' else 'block')  # the offline worker (sw.js) would fetch past route() below, and now and then the page never started
             pg.on('console', lambda m: print('[console]', m.type, m.text[:400]) if m.type in ('error', 'warning') and 'GPU stall' not in m.text else None)
             pg.on('pageerror', lambda e: print('[pageerror]', str(e)[:300], (getattr(e,'stack','') or '')[:700]))
             async def route(r):
@@ -45,7 +45,7 @@ async def main():
               G.useProgram=function(p){if(p)look(this,p);return use.call(this,p&&bad.has(p)?null:p)}})()""")
             if os.environ.get('SEED'): await pg.add_init_script('{let s=%s;Math.random=()=>{s=(s*1664525+1013904223)%%4294967296;return s/4294967296}}' % os.environ['SEED'])
             if os.environ.get('SEED'): await pg.add_init_script('Date.now=()=>1798300800000')  # the worlds stand where they stood on 27 Dec 2026, whatever the day of the test
-            for kv in os.environ.get('SW', '').split(): await pg.add_init_script("try{localStorage.setItem('space-engine-%s','%s')}catch(e){}" % tuple(kv.split('=')))  # SW="ship=full air=sum": switches (engine/settings.js)
+            for kv in os.environ.get('SW', '').replace(',',' ').split(): await pg.add_init_script("try{localStorage.setItem('space-engine-%s','%s')}catch(e){}" % tuple(kv.split('=')))  # SW="ship=full air=sum": switches (engine/settings.js)
             await pg.goto('http://127.0.0.1:8793/index.html' + (os.environ.get('QS','') or '?') + ('' if os.environ.get('PACK') else '&code=plain'))
             try: await pg.wait_for_function('window.__ef', timeout=240000 if BENCH else 70000)
             except Exception as e: print('never started:', e); print(await pg.inner_text('#loadMsg')); return

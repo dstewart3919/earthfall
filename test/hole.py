@@ -1,14 +1,9 @@
-import os
-P=os.environ.get('P','h')
-async def m(n,s=2.5,k=25):
-    for i in range(k): await ef(f"__ef.mapFrame({s/k})")
-    await pg.wait_for_timeout(60); await ef("__ef.mapFrame(0.001)"); await pg.screenshot(path='shots/'+n+'.png')
-await steps(3); await ef("__ef.warm||0"); await pg.wait_for_timeout(500)
-await ef("__ef.openMap()"); await m('x',.4,3)
-await ef("(()=>{const f=document.getElementById('mapFind');f.value='Sagittarius A*';f.dispatchEvent(new Event('change'))})()"); await m(P+"0",6,40)
-await ef("[...document.querySelectorAll('#mapGo button')].pop().click()"); await ef("__ef.Galaxy.choose(null)"); await m(P+'1',6,40); print(await ef("JSON.stringify([__ef.Galaxy.Map.S,__ef.Galaxy.Map.pitch,__ef.Galaxy.CLOSE])"))
-async def pit(p,n,y=None,S=None):
-    await ef(f"__ef.Galaxy.Map.pitch={p}"+(f";__ef.Galaxy.Map.yaw={y}" if y is not None else '')+(f";__ef.Galaxy.Map.to={S};__ef.Galaxy.Map.hand=true" if S else '')); await m(n,3 if S else .03,30 if S else 1)
-await pit(.05,P+'2'); await pit(.6,P+'3'); await pit(1.4,P+'4'); await pit(.12,P+'5',None,7.9); await pit(.12,P+'6',None,9.6); await pit(.2,P+'7',None,11.5)
-T="(()=>{const g=__ef.renderer.getContext(),b=new Uint8Array(4),a=[];for(let i=0;i<7;i++){const t=performance.now();__ef.mapFrame(.001);g.readPixels(0,0,1,1,g.RGBA,g.UNSIGNED_BYTE,b);a.push(performance.now()-t)}a.sort((x,y)=>x-y);return Math.round(a[3])})()"
-await pit(.2,P+'x',None,8.67); print('hole frame',await ef(T),'ms')
+import json
+await steps(3); await ef("__ef.warm.then(()=>1)"); await pg.wait_for_timeout(1500); await ef("document.querySelectorAll('body>div').forEach(e=>e.style.visibility='hidden')")
+i=0
+for la,lo in ((12,88),(12,-55),(0,80),(-20,75)):
+    await ef(f"(__ef.place({la},{lo},0.3),__ef.Ship.landed=false,__ef.Ship.speed=0,1)"); await steps(20)
+    for k in range(20): await ef("(__ef.step(6,1/60),__ef.render(),1)"); await pg.wait_for_timeout(50)
+    await ef("__ef.settle()"); await shot(f'ho_{i}'); i+=1
+    print('H',await ef("""(()=>{const e=__ef.EARTH||__ef.WORLDS[0],g=e.ground.group,o={n:0,vis:0,l0:0,seaVis:0,both0:0};for(const m of g.children){if(!m.isMesh||!m.geometry.attributes.aH)continue;o.n++;if(!m.visible)continue;o.vis++;const s=m.children[0];if(m.layers.mask===0)o.l0++;if(s&&s.visible)o.seaVis++;if(m.layers.mask===0&&!(s&&s.visible))o.both0++}
+    o.sub=e.ground.U.uSub.value;o.near=e.ground.U.uSeaNear.value;o.alt=__ef.Ship.alt;return JSON.stringify(o)})()"""))

@@ -6,6 +6,7 @@ import fs from 'node:fs';
 const src = path.join(path.dirname(path.dirname(fileURLToPath(import.meta.url))), 'src');
 const about = {
   '.': 'Start here',
+  systems: 'The parts of a frame, one file each, in the form of the Predator Engine. SYSTEMS.md lists them',
   game: 'The game itself: the loop, hands, the screen, getting about',
   engine: 'Shared by everything: units, switches, light, noise, loading of maps',
   ground: 'The ground of a world: its shape, its look, damage, lava, sea, fire',
@@ -41,3 +42,23 @@ for (const d of Object.keys(about)) {
 const missing = fs.readdirSync(src, { withFileTypes: true }).filter(e => e.isDirectory() && e.name !== 'vendor' && !about[e.name]);
 if (missing.length) console.log('no description for: ' + missing.map(e => e.name).join(', '));
 fs.writeFileSync(path.join(src, 'README.md'), out);
+
+// src/SYSTEMS.md: every system, what it needs, its settings, and the order of the frame
+const dir = path.join(src, 'systems'),
+  S = fs.readdirSync(dir).filter(f => f.endsWith('.js') && f !== 'index.js').map(f => {
+    const t = fs.readFileSync(path.join(dir, f), 'utf8'),
+      list = re => ((t.match(re) || [])[1] || '').replace(/['\s]/g, '').split(',').filter(Boolean).join(', ');
+    return {
+      f,
+      key: (t.match(/static key = '(\w+)'/) || [])[1],
+      label: (t.match(/label: '([^']+)'/) || [])[1],
+      needs: list(/static needs = \[([^\]]*)\]/),
+      groups: list(/groups: \[([^\]]*)\]/),
+      steps: [...t.matchAll(/core\.step\(\s*'\w+',\s*'([^']+)',[^;]*?(\d+),?\s*\);/g)].map(m => [+m[2], m[1]]),
+    };
+  });
+let sy = '# Systems\n\nMade by `node tools/map.mjs`. The form is the Predator Engine’s: a class with `key`, `needs`, `init(R)`, steps with their place in the frame, `line()` for the report. To add one: a file in `systems/` that ends with `Predator.auto(...)`, and its line in `systems/index.js`.\n\n| System | Key | Needs | Settings (`localStorage space-engine-…`) |\n| --- | --- | --- | --- |\n';
+for (const s of S) sy += `| [${s.label}](systems/${s.f}) | \`${s.key}\` | ${s.needs || 'nothing'} | ${s.groups || 'none'} |\n`;
+sy += '\n## The order of a frame\n\n| Place | System | What it does |\n| --- | --- | --- |\n';
+for (const [at, what, l] of S.flatMap(s => s.steps.map(q => [...q, s.label])).sort((a, b) => a[0] - b[0])) sy += `| ${at} | ${l} | ${what} |\n`;
+fs.writeFileSync(path.join(src, 'SYSTEMS.md'), sy);
