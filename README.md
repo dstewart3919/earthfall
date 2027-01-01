@@ -16,6 +16,8 @@ The page runs the packed code in `pack/`; add `?code=plain` to run `src/` as it 
 | Folder | What is in it |
 | --- | --- |
 | `src/` | The source: plain ES modules, sorted by what they are about. **[src/README.md](src/README.md) lists every file.** |
+| `src/systems/`, `src/engine/predator.js` | The parts of a frame, one file each, in the form of the Predator Engine (fx-lab). **[src/SYSTEMS.md](src/SYSTEMS.md)** lists them, what each needs, its settings, and the order of a frame. |
+| `src/engine/budget.js` | How much work a frame may do, and what each kind of job costs. |
 | `src/engine/settings.js` | Every switch in one place, with the older looks they bring back. |
 | `src/ground/cells.js`, `src/ground/fields.js`, `src/destroy/dirt.js`, `src/destroy/blow.js` | Craters, slides, thrown earth and dust of small craft, from [terrain-destruction-systems](https://github.com/dstewart3919/terrain-destruction-systems), fitted to round worlds. |
 | `src/ground/landform.js`, `src/ground/erode.js` | The terrain generator: shore lines, beaches, cliffs, sea floor, dunes, valleys, from the true coast lines (`tools/make_coast.py`); and what running water cuts into a mountain. |
@@ -27,6 +29,7 @@ The page runs the packed code in `pack/`; add `?code=plain` to run `src/` as it 
 | `pack/` | Made from `src/` by `tools/pack.mjs`. Do not edit. |
 | `assets/` | Maps, textures, the ship. |
 | `test/` | Scenarios played in headless Chrome. [test/README.md](test/README.md) says what each group is for. |
+| `tools/recorder/` | A separate copy of the game that writes down every jolt (`make.sh`). Never part of the game. |
 | `tools/` | `pack` (before every release), `tidy` (layout of the code), `map` (writes src/README.md), and the makers of the baked maps. |
 
 ## Changing something
